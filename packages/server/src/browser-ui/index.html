@@ -91,6 +91,44 @@
         background: rgba(124, 109, 250, 0.08);
       }
 
+      /* Preparing overlay — shown while iOS loads/transcodes assets */
+      .drop-zone.preparing .preparing-overlay {
+        display: flex;
+      }
+      .drop-zone.preparing .drop-icon,
+      .drop-zone.preparing h2,
+      .drop-zone.preparing p {
+        visibility: hidden;
+      }
+      .preparing-overlay {
+        display: none;
+        position: absolute;
+        inset: 0;
+        align-items: center;
+        justify-content: center;
+        flex-direction: column;
+        gap: 10px;
+        pointer-events: none;
+        border-radius: var(--radius);
+        background: rgba(var(--surface-rgb, 30,30,40), 0.6);
+        backdrop-filter: blur(4px);
+        -webkit-backdrop-filter: blur(4px);
+      }
+      .preparing-spinner {
+        width: 28px;
+        height: 28px;
+        border: 3px solid rgba(124,109,250,0.25);
+        border-top-color: var(--accent);
+        border-radius: 50%;
+        animation: spin 0.75s linear infinite;
+      }
+      .preparing-label {
+        font-size: 13px;
+        font-weight: 500;
+        color: var(--text-muted);
+        letter-spacing: 0.01em;
+      }
+
       .drop-zone input[type='file'] {
         position: absolute;
         inset: 0;
@@ -168,6 +206,23 @@
       }
       .upload-item-status.error {
         color: var(--error);
+      }
+
+      .retry-btn {
+        margin-top: 6px;
+        background: none;
+        border: 1px solid var(--accent);
+        color: var(--accent);
+        border-radius: 6px;
+        padding: 4px 12px;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: background 0.15s;
+      }
+
+      .retry-btn:hover {
+        background: rgba(124, 109, 250, 0.12);
       }
 
       .progress-bar {
@@ -397,6 +452,10 @@
       <span class="drop-icon">📂</span>
       <h2>Drop files here</h2>
       <p>or tap to browse · any file type · any size</p>
+      <div class="preparing-overlay">
+        <div class="preparing-spinner"></div>
+        <span class="preparing-label">Preparing files…</span>
+      </div>
     </div>
 
     <div id="upload-queue"></div>
@@ -581,7 +640,22 @@
         }
       });
 
+      // Show 'Preparing…' immediately on tap — iOS loads/transcodes assets
+      // before the change event fires, leaving an otherwise silent gap.
+      fileInput.addEventListener('click', () => {
+        dropZone.classList.add('preparing');
+      });
+      // Also cancel preparing if user dismisses picker without selecting
+      window.addEventListener('focus', () => {
+        setTimeout(() => {
+          if (dropZone.classList.contains('preparing') && !fileInput.files.length) {
+            dropZone.classList.remove('preparing');
+          }
+        }, 300);
+      }, { once: false });
+
       fileInput.addEventListener('change', () => {
+        dropZone.classList.remove('preparing');
         if (fileInput.files.length) {
           uploadFiles(fileInput.files);
           fileInput.value = '';
@@ -653,11 +727,11 @@
             fillEl.style.width = '100%';
             showToast(`✓ ${file.name} uploaded`);
             setTimeout(() => loadFiles(), 500);
-            // Auto-remove from queue after 5s
             setTimeout(() => item.remove(), 5000);
           } else {
             statusEl.textContent = '✗ Failed';
             statusEl.className = 'upload-item-status error';
+            addRetryButton(item, file);
             showToast(`✗ Failed to upload ${file.name}`, 'error');
           }
         });
@@ -666,12 +740,25 @@
           const statusEl = document.getElementById(`${itemId}-status`);
           statusEl.textContent = '✗ Network error';
           statusEl.className = 'upload-item-status error';
+          addRetryButton(item, file);
           showToast(`✗ Network error uploading ${file.name}`, 'error');
         });
 
         xhr.send(formData);
       }
 
+      function addRetryButton(item, file) {
+        // Remove any existing retry button first (avoid duplicates on multiple errors)
+        item.querySelector('.retry-btn')?.remove();
+        const btn = document.createElement('button');
+        btn.className = 'retry-btn';
+        btn.textContent = '↻ Retry';
+        btn.onclick = () => {
+          item.remove();
+          uploadSingleFile(file);
+        };
+        item.appendChild(btn);
+      }
       /* ------------------------------------------------------------------ */
       /*  Socket.IO — reconnection, server events, upload errors             */
       /* ------------------------------------------------------------------ */
@@ -692,12 +779,11 @@
           });
 
           // ── Reconnection overlay helpers ────────────────────────────────
-          const overlay   = document.getElementById('reconnect-overlay');
-          const titleEl   = document.getElementById('reconnect-title');
+          const overlay    = document.getElementById('reconnect-overlay');
+          const titleEl    = document.getElementById('reconnect-title');
           const subtitleEl = document.getElementById('reconnect-subtitle');
-          const reloadBtn = document.getElementById('reconnect-reload-btn');
+          const reloadBtn  = document.getElementById('reconnect-reload-btn');
           let reconnectAttempt = 0;
-          let sessionExpired = false;
 
           function showReconnectOverlay(reason) {
             if (!overlay) return;
@@ -733,14 +819,31 @@
             }
           });
 
-          sock.on('connect', () => {
-            if (sessionExpired) {
-              // Session was invalidated (DropLAN restarted) — need re-auth
-              window.location.href = '/';
+          sock.on('connect', async () => {
+            // Verify session is still valid before restoring the UI.
+            // When DropLAN restarts the session store resets — the socket
+            // reconnects fine (we accept all phone sockets) but the session
+            // cookie is now invalid. Detect this immediately instead of
+            // waiting for an upload to fail with 401.
+            try {
+              const r = await fetch('/api/files');
+              if (r.status === 401) {
+                // Session expired — redirect to auth instead of hiding overlay
+                titleEl.textContent = 'Session expired';
+                subtitleEl.textContent = 'DropLAN was restarted. Re-scan the QR code or tap Reload.';
+                reloadBtn.style.display = 'block';
+                if (overlay) overlay.style.display = 'flex';
+                return;
+              }
+            } catch {
+              // fetch failed — server may still be starting; overlay stays visible,
+              // socket.io will fire reconnect_attempt again shortly
               return;
             }
+
+            // Session valid — restore the UI
             hideReconnectOverlay();
-            // Re-enable upload zone if it was disabled by reconnect (not by server:stopping)
+            loadFiles(); // refresh file list from new server state
             const zone = document.getElementById('drop-zone');
             const input = document.getElementById('file-input');
             if (zone && zone.dataset.stoppedByServer !== 'true') {
@@ -784,23 +887,6 @@
             showToast(`⚠️ ${message}`, 'error');
           });
 
-          // ── Session expiry detection ────────────────────────────────────
-          // After reconnect, XHR uploads may get 401 if DropLAN was restarted
-          // (new server process = new session store). Intercept XHR errors to detect this.
-          const origOpen = XMLHttpRequest.prototype.open;
-          XMLHttpRequest.prototype.open = function (method, url, ...rest) {
-            this.addEventListener('load', function () {
-              if (this.status === 401 && url.toString().includes('/api/upload')) {
-                sessionExpired = true;
-                // Show overlay with a message about session expiry
-                titleEl.textContent = 'Session expired';
-                subtitleEl.textContent = 'DropLAN was restarted. You need to re-scan the QR code or reload the page.';
-                reloadBtn.style.display = 'block';
-                if (overlay) overlay.style.display = 'flex';
-              }
-            });
-            return origOpen.call(this, method, url, ...rest);
-          };
         };
         document.head.appendChild(script);
       })();

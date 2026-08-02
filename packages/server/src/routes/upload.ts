@@ -7,7 +7,7 @@ import { Router, type Request, type Response, type NextFunction } from 'express'
 import multer from 'multer';
 import { join } from 'path';
 import { homedir } from 'os';
-import { mkdirSync, existsSync, unlink } from 'fs';
+import { mkdirSync, existsSync } from 'fs';
 import { randomUUID } from 'crypto';
 import { registerFile, markUploading, unmarkUploading } from '../store/fileStore.js';
 import { logger } from '../logger.js';
@@ -162,18 +162,20 @@ export function createUploadRouter(io: SocketIOServer): Router {
 
       const uploadedFiles = (req.files as Express.Multer.File[]) ?? [];
 
-      if (aborted) {
-        // Connection dropped mid-upload — delete partial files, emit error
-        uploadedFiles.forEach((f) => {
-          unmarkUploading(f.path);
-          unlink(f.path, () => {}); // best-effort delete
-          logger.warn(`Deleted partial file after abort: ${f.path}`);
-        });
+      if (aborted && uploadedFiles.length === 0) {
+        // Genuine abort: connection dropped before multer received any file data
         io.emit('upload:error', {
           message: 'Upload interrupted — connection was lost',
           code: 'ECONNABORTED',
         });
         return; // don't send response; connection is already gone
+      }
+
+      if (aborted && uploadedFiles.length > 0) {
+        // iOS (and some Android) close the request stream immediately after
+        // sending the last byte, before the server responds. Multer still
+        // receives the full file, so treat this as a successful upload.
+        logger.info('req closed before response (iOS behaviour) — upload complete, continuing');
       }
 
       if (err) { next(err); return; }
