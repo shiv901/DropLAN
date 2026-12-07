@@ -28,6 +28,7 @@ Priority: 🔴 Critical → 🟠 High → 🟡 Medium → 🟢 Future/Parked
 
 ## 🟡 Medium Priority
 
+- [x] **Upload progress & speed UX (mobile + Mac)** — 2-line cards (L1: filename + total size; L2: `%` + transferred + speed), 1s UI/socket throttle, 4s rolling EMA speed (`>= KB/s`, no `B/s` noise)
 - [ ] **Image/video thumbnails** — generate base64 thumbnail on server after upload, send with `file:received`
 - [ ] **Right-click context menu** — native macOS context menu on file rows (`ipcMain` + `Menu.buildFromTemplate`)
 - [ ] **Sort & filter file list** — sort by name/size/date; search by filename

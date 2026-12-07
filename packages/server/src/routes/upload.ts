@@ -165,6 +165,7 @@ function trackProgress(
     let received = 0;
     let filename = 'file';
     let headerParsed = false;
+    let lastEmitAt = 0;
 
     io.emit('upload:progress', { uploadId, filename, pct: 0, received: 0, total });
 
@@ -178,13 +179,17 @@ function trackProgress(
         if (match?.[1]) filename = decodeURIComponent(match[1]);
       }
 
-      io.emit('upload:progress', {
-        uploadId,
-        filename,
-        pct: Math.min(99, Math.round((received / total) * 100)),
-        received,
-        total,
-      });
+      const now = Date.now();
+      if (now - lastEmitAt >= 1000) {
+        lastEmitAt = now;
+        io.emit('upload:progress', {
+          uploadId,
+          filename,
+          pct: Math.min(99, Math.round((received / total) * 100)),
+          received,
+          total,
+        });
+      }
     });
 
     req.on('end', () => {
@@ -415,7 +420,7 @@ export function createUploadRouter(io: SocketIOServer): Router {
         chunkBytes += buf.length;
 
         const now = Date.now();
-        if (now - session.lastProgressAt >= 250) {
+        if (now - session.lastProgressAt >= 1000) {
           session.lastProgressAt = now;
           const current = Math.min(session.totalSize, offset + chunkBytes);
           io.emit('upload:progress', {
@@ -439,14 +444,18 @@ export function createUploadRouter(io: SocketIOServer): Router {
       }
 
       session.receivedBytes = Math.min(session.totalSize, offset + chunkBytes);
-      const pct = Math.min(99, Math.round((session.receivedBytes / session.totalSize) * 100));
-      io.emit('upload:progress', {
-        uploadId,
-        filename: session.fileName,
-        pct,
-        received: session.receivedBytes,
-        total: session.totalSize,
-      });
+      const nowEnd = Date.now();
+      if (nowEnd - session.lastProgressAt >= 1000) {
+        session.lastProgressAt = nowEnd;
+        const pct = Math.min(99, Math.round((session.receivedBytes / session.totalSize) * 100));
+        io.emit('upload:progress', {
+          uploadId,
+          filename: session.fileName,
+          pct,
+          received: session.receivedBytes,
+          total: session.totalSize,
+        });
+      }
       res.json({ ok: true, receivedBytes: session.receivedBytes });
     } catch (err) {
       const mapped = mapDiskError(err as Error & { code?: string });

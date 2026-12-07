@@ -219,5 +219,7 @@ describe('Server Auth, QR Auto-Login & Browser UI', () => {
     expect(indexHtml).toContain('/api/upload/complete');
     expect(indexHtml).toContain('resumePausedUploads');
     expect(indexHtml).toContain('acquireWakeLock');
+    expect(indexHtml).toContain('upload-item-meta');
+    expect(indexHtml).toContain('formatSpeed');
   });
 });

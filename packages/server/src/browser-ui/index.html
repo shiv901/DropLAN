@@ -174,13 +174,14 @@
         display: flex;
         align-items: center;
         gap: 8px;
-        margin-bottom: 8px;
+        margin-bottom: 4px;
       }
 
       .upload-item-name {
         font-size: 14px;
         font-weight: 500;
         flex: 1;
+        min-width: 0;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
@@ -192,9 +193,24 @@
         flex-shrink: 0;
       }
 
+      .upload-item-meta {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 8px;
+      }
+
       .upload-item-status {
         font-size: 12px;
         font-weight: 500;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .upload-item-speed {
+        font-size: 12px;
+        color: var(--text-muted);
+        font-variant-numeric: tabular-nums;
         flex-shrink: 0;
       }
 
@@ -817,6 +833,14 @@
         pumpUploadQueue();
       }
 
+      function formatSpeed(bps) {
+        if (!bps || bps < 1024) return '';
+        const k = 1024;
+        const sizes = ['B/s', 'KB/s', 'MB/s', 'GB/s', 'TB/s'];
+        const i = Math.max(1, Math.min(sizes.length - 1, Math.floor(Math.log(bps) / Math.log(k))));
+        return parseFloat((bps / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
+      }
+
       function createUploadEntry(file) {
         const itemId = 'u-' + Math.random().toString(36).slice(2);
         const uploadId = genUploadId();
@@ -828,7 +852,10 @@
           <div class="upload-item-header">
             <span class="upload-item-name" title="${escHtml(file.name)}">${fileIcon(file.name)} ${escHtml(file.name)}</span>
             <span class="upload-item-size">${formatBytes(file.size)}</span>
+          </div>
+          <div class="upload-item-meta">
             <span class="upload-item-status uploading" id="${itemId}-status">Queued…</span>
+            <span class="upload-item-speed" id="${itemId}-speed"></span>
           </div>
           <div class="progress-bar">
             <div class="progress-fill" id="${itemId}-fill"></div>
@@ -843,27 +870,57 @@
           cancelled: false,
           isChunked: file.size > CHUNK_THRESHOLD,
           lastPct: 0,
+          lastUiAt: 0,
+          speedSamples: [],
+          emaSpeed: 0,
         };
 
         enqueueUpload(() => runUpload(state));
       }
 
-      function updateProgressUI(state, loadedBytes, speedBps) {
+      function computeSmoothedSpeed(state, loadedBytes, now) {
+        const samples = state.speedSamples;
+        if (samples.length > 0 && loadedBytes < samples[samples.length - 1].bytes) {
+          samples.length = 0;
+          state.emaSpeed = 0;
+        }
+        samples.push({ t: now, bytes: loadedBytes });
+        while (samples.length > 2 && now - samples[0].t > 4000) {
+          samples.shift();
+        }
+        if (samples.length < 2) return state.emaSpeed;
+        const dt = (now - samples[0].t) / 1000;
+        if (dt < 0.8) return state.emaSpeed;
+        const inst = Math.max(0, (loadedBytes - samples[0].bytes) / dt);
+        state.emaSpeed = state.emaSpeed > 0 ? state.emaSpeed * 0.4 + inst * 0.6 : inst;
+        return state.emaSpeed;
+      }
+
+      function setSpeedText(state, text) {
+        const speedEl = document.getElementById(`${state.itemId}-speed`);
+        if (speedEl) speedEl.textContent = text;
+      }
+
+      function updateProgressUI(state, loadedBytes, force = false) {
+        const now = Date.now();
+        if (!force && state.lastUiAt && now - state.lastUiAt < 1000) return;
+        state.lastUiAt = now;
+
         const total = state.file.size || 1;
         const pct = Math.min(100, Math.round((loadedBytes / total) * 100));
         state.lastPct = pct;
+
+        const speedBps = computeSmoothedSpeed(state, loadedBytes, now);
 
         const fillEl = document.getElementById(`${state.itemId}-fill`);
         if (fillEl) fillEl.style.width = pct + '%';
 
         const statusEl = document.getElementById(`${state.itemId}-status`);
         if (statusEl) {
-          const loaded = formatBytes(loadedBytes);
-          const totalStr = formatBytes(state.file.size);
-          const speed = speedBps > 0 ? ' · ' + formatBytes(speedBps) + '/s' : '';
           statusEl.className = 'upload-item-status uploading';
-          statusEl.textContent = `${pct}% · ${loaded} / ${totalStr}${speed}`;
+          statusEl.textContent = `${pct}% · ${formatBytes(loadedBytes)} / ${formatBytes(state.file.size)}`;
         }
+        setSpeedText(state, formatSpeed(speedBps));
       }
 
       function markUploadSuccess(state) {
@@ -875,6 +932,7 @@
           statusEl.textContent = '✓ Done';
           statusEl.className = 'upload-item-status done';
         }
+        setSpeedText(state, '');
         if (fillEl) fillEl.style.width = '100%';
         showToast(`✓ ${state.file.name} uploaded`);
         scheduleLoadFiles();
@@ -896,6 +954,7 @@
               : label;
           statusEl.className = 'upload-item-status error';
         }
+        setSpeedText(state, '');
         addUploadActions(state, allowRetry);
         if (toastMsg) showToast(toastMsg, 'error');
       }
@@ -944,6 +1003,11 @@
       async function runUpload(state) {
         if (state.cancelled) return;
 
+        state.lastUiAt = 0;
+        state.speedSamples = [];
+        state.emaSpeed = 0;
+        setSpeedText(state, '');
+
         const statusEl = document.getElementById(`${state.itemId}-status`);
         if (statusEl) {
           statusEl.className = 'upload-item-status uploading';
@@ -978,9 +1042,6 @@
           xhr.open('POST', '/api/upload');
           xhr.timeout = 45000;
 
-          let lastLoaded = 0;
-          let lastTime = Date.now();
-          let speedBps = 0;
           let settled = false;
           let stallTimer = null;
 
@@ -1014,14 +1075,7 @@
           xhr.upload.addEventListener('progress', (e) => {
             resetWatchdog();
             if (!e.lengthComputable) return;
-            const now = Date.now();
-            const dt = (now - lastTime) / 1000;
-            if (dt >= 0.5) {
-              speedBps = (e.loaded - lastLoaded) / dt;
-              lastLoaded = e.loaded;
-              lastTime = now;
-            }
-            updateProgressUI(state, e.loaded, speedBps);
+            updateProgressUI(state, e.loaded);
           });
 
           xhr.addEventListener('load', () => {
@@ -1075,9 +1129,6 @@
           xhr.setRequestHeader('X-File-Size', String(state.file.size));
           xhr.setRequestHeader('X-Chunk-Offset', String(offset));
 
-          let lastLoaded = 0;
-          let lastTime = Date.now();
-          let speedBps = 0;
           let settled = false;
           let stallTimer = null;
 
@@ -1108,14 +1159,7 @@
           xhr.upload.addEventListener('progress', (e) => {
             resetWatchdog();
             if (!e.lengthComputable) return;
-            const now = Date.now();
-            const dt = (now - lastTime) / 1000;
-            if (dt >= 0.4) {
-              speedBps = (e.loaded - lastLoaded) / dt;
-              lastLoaded = e.loaded;
-              lastTime = now;
-            }
-            updateProgressUI(state, offset + e.loaded, speedBps);
+            updateProgressUI(state, offset + e.loaded);
           });
 
           xhr.addEventListener('load', () => {
@@ -1149,7 +1193,7 @@
           if (probe.ok) {
             const data = await probe.json();
             offset = Number(data.receivedBytes) || 0;
-            if (offset > 0) updateProgressUI(state, offset, 0);
+            if (offset > 0) updateProgressUI(state, offset, true);
           }
         } catch {
           markUploadFailed(state, '✗ Network error', `✗ Cannot reach server for ${file.name}`, true, true);
@@ -1178,7 +1222,7 @@
             // Server offset mismatch / restarted session — sync offset & continue
             if (res.status === 409) {
               offset = Number(res.body?.expectedOffset) || 0;
-              updateProgressUI(state, offset, 0);
+              updateProgressUI(state, offset, true);
               break;
             }
 

@@ -8,7 +8,7 @@
  *  - 'stopped'      → user stopped the server via the Stop Sharing button
  */
 
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import { io as connectSocket, type Socket } from 'socket.io-client';
 import { QRPanel } from './components/QRPanel';
 import { FileList } from './components/FileList';
@@ -23,7 +23,42 @@ export interface UploadProgress {
   pct: number;
   received: number;
   total: number;
+  speedBps?: number;
   updatedAt?: number;
+}
+
+export interface SpeedTracker {
+  samples: Array<{ t: number; bytes: number }>;
+  emaSpeed: number;
+  lastUiAt: number;
+}
+
+export function updateSpeedTracker(tracker: SpeedTracker, bytes: number, now: number): number {
+  const { samples } = tracker;
+  const last = samples[samples.length - 1];
+  if (last && bytes < last.bytes) {
+    samples.length = 0;
+    tracker.emaSpeed = 0;
+  }
+  samples.push({ t: now, bytes });
+  while (samples.length > 2 && samples[0] && now - samples[0].t > 4000) {
+    samples.shift();
+  }
+  const first = samples[0];
+  if (samples.length < 2 || !first) return tracker.emaSpeed;
+  const dt = (now - first.t) / 1000;
+  if (dt < 0.8) return tracker.emaSpeed;
+  const inst = Math.max(0, (bytes - first.bytes) / dt);
+  tracker.emaSpeed = tracker.emaSpeed > 0 ? tracker.emaSpeed * 0.4 + inst * 0.6 : inst;
+  return tracker.emaSpeed;
+}
+
+export function formatSpeed(bps?: number): string {
+  if (!bps || bps < 1024) return '';
+  const k = 1024;
+  const sizes = ['B/s', 'KB/s', 'MB/s', 'GB/s', 'TB/s'];
+  const i = Math.max(1, Math.min(sizes.length - 1, Math.floor(Math.log(bps) / Math.log(k))));
+  return `${parseFloat((bps / Math.pow(k, i)).toFixed(1))} ${sizes[i]}`;
 }
 
 export default function App(): JSX.Element {
@@ -37,6 +72,7 @@ export default function App(): JSX.Element {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [downloadFolder, setDownloadFolder] = useState<string | null>(null);
   const [errorToast, setErrorToast] = useState<string | null>(null);
+  const speedTrackersRef = useRef<Map<string, SpeedTracker>>(new Map());
 
   // ── IPC: get server info ──────────────────────────────────────────────────
   useEffect(() => {
@@ -84,16 +120,30 @@ export default function App(): JSX.Element {
       query: { type: 'renderer' },
     });
 
-    // Real-time upload progress
+    // Real-time upload progress (throttled to 1s with 4s rolling speed avg)
     sock.on('upload:progress', (data: UploadProgress) => {
-      const entry = { ...data, updatedAt: Date.now() };
+      const now = Date.now();
+      let tracker = speedTrackersRef.current.get(data.uploadId);
+      if (!tracker) {
+        tracker = { samples: [], emaSpeed: 0, lastUiAt: 0 };
+        speedTrackersRef.current.set(data.uploadId, tracker);
+      }
+
+      const speedBps = updateSpeedTracker(tracker, data.received, now);
+      const isTerminal = data.pct >= 100;
+      if (!isTerminal && tracker.lastUiAt > 0 && now - tracker.lastUiAt < 1000) {
+        return;
+      }
+      tracker.lastUiAt = now;
+
+      const entry: UploadProgress = { ...data, speedBps, updatedAt: now };
       setActiveUploads((prev) => {
         const existing = prev.find((u) => u.uploadId === data.uploadId);
         if (!existing) return [...prev, entry];
         return prev.map((u) => (u.uploadId === data.uploadId ? entry : u));
       });
-      // Clear completed uploads after a short delay
-      if (data.pct >= 100) {
+      if (isTerminal) {
+        speedTrackersRef.current.delete(data.uploadId);
         setTimeout(() => {
           setActiveUploads((prev) => prev.filter((u) => u.uploadId !== data.uploadId));
         }, 2000);
@@ -130,6 +180,7 @@ export default function App(): JSX.Element {
     // Upload error (disk full, permission denied etc.) — show dismissible banner
     sock.on('upload:error', ({ message, uploadId }: { message: string; uploadId?: string }) => {
       if (uploadId) {
+        speedTrackersRef.current.delete(uploadId);
         setActiveUploads((prev) => prev.filter((u) => u.uploadId !== uploadId));
       }
       setErrorToast(message);
@@ -293,25 +344,31 @@ export default function App(): JSX.Element {
           {/* Active uploads progress */}
           {activeUploads.length > 0 && (
             <div className="active-uploads">
-              {activeUploads.map((u) => (
-                <div key={u.uploadId} className="active-upload-item">
-                  <div className="active-upload-header">
-                    <span className="active-upload-label">
-                      ⬆ {u.filename.length > 30 ? u.filename.slice(0, 28) + '…' : u.filename}
-                    </span>
-                    <span className="active-upload-pct">{u.pct}%</span>
-                    <span className="active-upload-bytes">
-                      {formatBytes(u.received)} / {formatBytes(u.total)}
-                    </span>
+              {activeUploads.map((u) => {
+                const speed = formatSpeed(u.speedBps);
+                return (
+                  <div key={u.uploadId} className="active-upload-item">
+                    <div className="active-upload-header">
+                      <span className="active-upload-label" title={u.filename}>
+                        ⬆ {u.filename}
+                      </span>
+                      <span className="active-upload-total">{formatBytes(u.total)}</span>
+                    </div>
+                    <div className="active-upload-meta">
+                      <span className="active-upload-bytes">
+                        {u.pct}% · {formatBytes(u.received)} / {formatBytes(u.total)}
+                      </span>
+                      {speed && <span className="active-upload-speed">{speed}</span>}
+                    </div>
+                    <div className="active-upload-bar">
+                      <div
+                        className="active-upload-fill"
+                        style={{ width: `${u.pct}%` }}
+                      />
+                    </div>
                   </div>
-                  <div className="active-upload-bar">
-                    <div
-                      className="active-upload-fill"
-                      style={{ width: `${u.pct}%` }}
-                    />
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
 
