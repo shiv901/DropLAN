@@ -21,6 +21,7 @@ npm run dev
 ```
 
 This runs (via `concurrently`):
+
 - Builds `packages/electron` and `packages/server` (TypeScript → `dist/`)
 - Starts Express server on port 3000
 - Starts Vite dev server on port 5173
@@ -54,24 +55,27 @@ npm run package:mac  # build .dmg via electron-builder
 ```
 
 The packaged `.app` bundles:
+
 - `dist/electron/` → Electron main + preload
 - `dist/client/` → built React app (as `extraResources`)
 - `dist/server/` → Express server (as `extraResources`)
 
 ## Environment Variables
 
-| Variable | Default | Used by |
-|---|---|---|
-| `SERVER_PORT` | `3000` | `packages/electron/src/main.ts` |
-| `PORT` | `3000` | `packages/server/src/config.ts` |
+| Variable              | Default         | Used by                                                  |
+| --------------------- | --------------- | -------------------------------------------------------- |
+| `SERVER_PORT`         | `3000`          | `packages/electron/src/main.ts`                          |
+| `PORT`                | `3000`          | `packages/server/src/config.ts`                          |
 | `VITE_DEV_SERVER_URL` | (unset in prod) | Electron: if set, loads Vite URL instead of built bundle |
 
 ## Download Folder
 
 Files received from phones land in:
+
 ```
 ~/Downloads/DropLAN/
 ```
+
 Created automatically on first run. External drops (Finder, AirDrop) into this folder are also detected via `fs.watch`.
 
 > **macOS `fs.watch` quirk**: On macOS, `fs.watch` emits `'rename'` events for both file creation and deletion, not `'change'`. The watcher calls `seedFromDisk()` on every event to reconcile the full file list.

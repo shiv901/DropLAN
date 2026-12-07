@@ -105,7 +105,9 @@ export function QRPanel({ connectedDevices = 0 }: Props): JSX.Element {
           <span className="pin-display-label">No camera? Enter this code at the URL above</span>
           <div className="pin-display-boxes">
             {info.sessionCode.split('').map((digit, i) => (
-              <span key={i} className="pin-display-box">{digit}</span>
+              <span key={i} className="pin-display-box">
+                {digit}
+              </span>
             ))}
           </div>
         </div>

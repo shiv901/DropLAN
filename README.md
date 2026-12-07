@@ -65,16 +65,16 @@ The Electron window will open automatically. Scan the QR code and start dropping
 
 ### Development
 
-| Command | What it does |
-|---|---|
-| `npm run dev` | **Start everything** — server + client + Electron |
-| `npm run build` | Production build of all packages |
-| `npm test` | Run all 51 unit tests |
-| `npm run type-check` | TypeScript validation (zero errors) |
-| `npm run lint` | ESLint across all packages |
-| `npm run lint:fix` | Auto-fix lint errors |
-| `npm run format` | Prettier auto-format |
-| `npm run ci` | Full pipeline: type-check → lint → format check |
+| Command              | What it does                                      |
+| -------------------- | ------------------------------------------------- |
+| `npm run dev`        | **Start everything** — server + client + Electron |
+| `npm run build`      | Production build of all packages                  |
+| `npm test`           | Run all 51 unit tests                             |
+| `npm run type-check` | TypeScript validation (zero errors)               |
+| `npm run lint`       | ESLint across all packages                        |
+| `npm run lint:fix`   | Auto-fix lint errors                              |
+| `npm run format`     | Prettier auto-format                              |
+| `npm run ci`         | Full pipeline: type-check → lint → format check   |
 
 ### Verify the server is running
 
@@ -130,15 +130,15 @@ DropLAN/
 
 ## 🏗️ Technology Stack
 
-| Layer | Technology | Purpose |
-|---|---|---|
-| Desktop | Electron 27 | Native macOS window |
-| UI Framework | React 18 + Vite | Hot-reload React dashboard |
-| Styling | Vanilla CSS | Custom dark-theme design |
-| State | Zustand + React Query | Client + server state |
-| Backend | Express 4 + Socket.IO | File API + real-time events |
-| Language | TypeScript (strict) | Type safety across all packages |
-| Testing | Vitest | 51 tests, all passing |
+| Layer        | Technology            | Purpose                         |
+| ------------ | --------------------- | ------------------------------- |
+| Desktop      | Electron 27           | Native macOS window             |
+| UI Framework | React 18 + Vite       | Hot-reload React dashboard      |
+| Styling      | Vanilla CSS           | Custom dark-theme design        |
+| State        | Zustand + React Query | Client + server state           |
+| Backend      | Express 4 + Socket.IO | File API + real-time events     |
+| Language     | TypeScript (strict)   | Type safety across all packages |
+| Testing      | Vitest                | 51 tests, all passing           |
 
 ---
 
@@ -159,6 +159,7 @@ DropLAN is designed for **trusted LAN use** (home/office network):
 ## 🗺️ Roadmap
 
 ### ✅ Done (MVP)
+
 - Electron desktop window with macOS native titlebar
 - QR code generated from LAN IP
 - Mobile-friendly browser upload page
@@ -167,6 +168,7 @@ DropLAN is designed for **trusted LAN use** (home/office network):
 - 51 unit tests, zero TypeScript errors
 
 ### 🔜 Next Up
+
 - [ ] **File persistence** — SQLite so file list survives server restarts
 - [ ] **Upload progress bar** — real-time % in the phone browser UI
 - [ ] **Production packaging** — `.dmg` installer (no Node.js required)
@@ -174,6 +176,7 @@ DropLAN is designed for **trusted LAN use** (home/office network):
 - [ ] **File preview** — thumbnail for images in the Electron file list
 
 ### 💡 Future Ideas
+
 - [ ] mDNS/Bonjour — find DropLAN on network without QR code
 - [ ] Optional password protection
 - [ ] Folder upload (zipped on-the-fly)
@@ -201,11 +204,11 @@ Tests cover: IPC security, server config, logger, Electron audit, type definitio
 
 ## 🐛 Known Issues
 
-| Issue | Workaround |
-|---|---|
+| Issue                                                                                                                                                 | Workaround                                  |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
 | Electron Chromium renderer network service can crash on very large transfers (>1GB) via the renderer's DevTools network tab — core upload still works | Avoid loading DevTools during heavy uploads |
-| File list resets on server restart | Planned fix: SQLite persistence |
-| macOS font warning (`CoreText note`) in Electron logs | Cosmetic only, no impact |
+| File list resets on server restart                                                                                                                    | Planned fix: SQLite persistence             |
+| macOS font warning (`CoreText note`) in Electron logs                                                                                                 | Cosmetic only, no impact                    |
 
 ---
 
@@ -224,4 +227,4 @@ MIT — see [LICENSE](LICENSE)
 
 ---
 
-*Built with Electron, React, Express, and TypeScript. Files transferred in testing: photos, videos up to 1.68 GB.*
+_Built with Electron, React, Express, and TypeScript. Files transferred in testing: photos, videos up to 1.68 GB._

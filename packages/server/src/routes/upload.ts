@@ -354,7 +354,9 @@ export function createUploadRouter(io: SocketIOServer): Router {
       offset < 0 ||
       offset >= totalSize
     ) {
-      logger.warn(`Chunk rejected (bad size/offset): ${fileName} size=${totalSize} offset=${offset}`);
+      logger.warn(
+        `Chunk rejected (bad size/offset): ${fileName} size=${totalSize} offset=${offset}`
+      );
       res.status(400).json({ error: 'Invalid file size or chunk offset' });
       return;
     }
@@ -394,7 +396,9 @@ export function createUploadRouter(io: SocketIOServer): Router {
         return;
       }
       if (offset > session.receivedBytes) {
-        logger.warn(`Chunk 409 (offset mismatch): ${fileName} got=${offset} expected=${session.receivedBytes}`);
+        logger.warn(
+          `Chunk 409 (offset mismatch): ${fileName} got=${offset} expected=${session.receivedBytes}`
+        );
         res.status(409).json({
           error: 'Chunk offset ahead of received bytes',
           code: 'OFFSET_MISMATCH',
@@ -405,7 +409,9 @@ export function createUploadRouter(io: SocketIOServer): Router {
     }
 
     let aborted = false;
-    const onAborted = () => { aborted = true; };
+    const onAborted = () => {
+      aborted = true;
+    };
     req.on('aborted', onAborted);
 
     let chunkBytes = 0;
@@ -438,7 +444,9 @@ export function createUploadRouter(io: SocketIOServer): Router {
           `Chunk incomplete (${session.fileName} offset=${offset}): got=${chunkBytes} expected=${expectedLen} complete=${req.complete} aborted=${aborted}`
         );
         if (!res.headersSent) {
-          res.status(499).json({ error: 'Chunk interrupted', receivedBytes: session.receivedBytes });
+          res
+            .status(499)
+            .json({ error: 'Chunk interrupted', receivedBytes: session.receivedBytes });
         }
         return;
       }
@@ -459,7 +467,9 @@ export function createUploadRouter(io: SocketIOServer): Router {
       res.json({ ok: true, receivedBytes: session.receivedBytes });
     } catch (err) {
       const mapped = mapDiskError(err as Error & { code?: string });
-      logger.error(`Chunk upload error (${mapped.code || (err as Error).name}): ${(err as Error).message}`);
+      logger.error(
+        `Chunk upload error (${mapped.code || (err as Error).name}): ${(err as Error).message}`
+      );
       io.emit('upload:error', { uploadId, message: mapped.message, code: mapped.code });
       if (!res.headersSent) res.status(500).json({ error: mapped.message, code: mapped.code });
     } finally {
@@ -585,27 +595,30 @@ export function createUploadRouter(io: SocketIOServer): Router {
   /**
    * Upload error handler — catches multer errors and disk/OS errors.
    */
-  router.use('/upload', (
-    err: Error & { code?: string; field?: string },
-    req: Request,
-    res: Response,
-    _next: NextFunction,
-  ) => {
-    const { message: userMessage, code } = mapDiskError(err);
-    const uploadId = requestUploadIds.get(req);
+  router.use(
+    '/upload',
+    (
+      err: Error & { code?: string; field?: string },
+      req: Request,
+      res: Response,
+      _next: NextFunction
+    ) => {
+      const { message: userMessage, code } = mapDiskError(err);
+      const uploadId = requestUploadIds.get(req);
 
-    logger.error(`Upload error (${code || err.name}): ${err.message}`);
+      logger.error(`Upload error (${code || err.name}): ${err.message}`);
 
-    io.emit('upload:error', {
-      uploadId,
-      message: userMessage,
-      code,
-    });
+      io.emit('upload:error', {
+        uploadId,
+        message: userMessage,
+        code,
+      });
 
-    if (!res.headersSent) {
-      res.status(500).json({ error: userMessage });
+      if (!res.headersSent) {
+        res.status(500).json({ error: userMessage });
+      }
     }
-  });
+  );
 
   return router;
 }

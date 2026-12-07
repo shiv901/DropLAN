@@ -11,6 +11,7 @@ Run `npm run dev` — all three processes are interleaved with prefixes:
 ```
 
 The server logs the session PIN at startup:
+
 ```
 [0] Session PIN: 4753
 ```
@@ -65,7 +66,7 @@ The server logs the session PIN at startup:
 
 ### Device count still shows 0
 
-The device count relies on phones connecting with `query: { type: 'phone' }` in the socket.io handshake. 
+The device count relies on phones connecting with `query: { type: 'phone' }` in the socket.io handshake.
 
 1. Check server logs for `Client connected: ... (type=phone)`.
 2. If you only see `type=unknown` — the `browser-ui/index.html` socket init is missing the query parameter.
@@ -99,11 +100,13 @@ These appear in every Electron dev session on macOS and are **harmless**. They c
 ### Socket connects then disconnects in ~14ms at startup
 
 Logs like:
+
 ```
 Client connected: XxxXxxX (type=renderer)
 Client disconnected: XxxXxxX
 Client connected: YyyYyyY (type=renderer)
 ```
+
 This is **normal in dev mode**. Vite's HMR causes the React app to reload briefly, triggering a socket reconnect. It is not an auth failure. Look for the final stable connection (usually the third entry).
 
 ---

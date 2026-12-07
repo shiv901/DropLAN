@@ -31,24 +31,26 @@ export function SettingsDrawer({ open, onClose, onSettingsChange }: Props): JSX.
     })();
   }, [open]);
 
-  const save = useCallback(async (patch: Partial<AppSettings>) => {
-    setSaving(true);
-    try {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const next = (await (window.electron?.invoke as any)(
-        'app:saveSettings',
-        patch,
-      )) as AppSettings | undefined;
-      if (next) {
-        setSettings(next);
-        onSettingsChange?.(next);
-        setSavedFlash(true);
-        setTimeout(() => setSavedFlash(false), 1800);
+  const save = useCallback(
+    async (patch: Partial<AppSettings>) => {
+      setSaving(true);
+      try {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const next = (await (window.electron?.invoke as any)('app:saveSettings', patch)) as
+          | AppSettings
+          | undefined;
+        if (next) {
+          setSettings(next);
+          onSettingsChange?.(next);
+          setSavedFlash(true);
+          setTimeout(() => setSavedFlash(false), 1800);
+        }
+      } finally {
+        setSaving(false);
       }
-    } finally {
-      setSaving(false);
-    }
-  }, [onSettingsChange]);
+    },
+    [onSettingsChange]
+  );
 
   const pickFolder = useCallback(async () => {
     const folder = (await window.electron?.invoke('app:selectFolder')) as string | null | undefined;
@@ -60,7 +62,9 @@ export function SettingsDrawer({ open, onClose, onSettingsChange }: Props): JSX.
   // Close on Escape
   useEffect(() => {
     if (!open) return;
-    const handler = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
   }, [open, onClose]);
@@ -91,7 +95,6 @@ export function SettingsDrawer({ open, onClose, onSettingsChange }: Props): JSX.
 
         {settings ? (
           <div className="settings-body">
-
             {/* ── Download folder ─────────────────────────────── */}
             <section className="settings-section">
               <h3 className="settings-section-title">Files</h3>
@@ -99,9 +102,7 @@ export function SettingsDrawer({ open, onClose, onSettingsChange }: Props): JSX.
               <div className="settings-row settings-row--column">
                 <div className="settings-row-label">
                   <span className="settings-label-text">Download Folder</span>
-                  <span className="settings-label-hint">
-                    Files from phones are saved here
-                  </span>
+                  <span className="settings-label-hint">Files from phones are saved here</span>
                 </div>
                 <div className="settings-folder-row">
                   <span className="settings-folder-path" title={settings.downloadFolder}>
@@ -126,9 +127,7 @@ export function SettingsDrawer({ open, onClose, onSettingsChange }: Props): JSX.
               <div className="settings-row">
                 <div className="settings-row-label">
                   <span className="settings-label-text">Launch at Login</span>
-                  <span className="settings-label-hint">
-                    Open DropLAN when you log in to macOS
-                  </span>
+                  <span className="settings-label-hint">Open DropLAN when you log in to macOS</span>
                 </div>
                 <label className="settings-toggle" aria-label="Launch at login">
                   <input
@@ -152,9 +151,7 @@ export function SettingsDrawer({ open, onClose, onSettingsChange }: Props): JSX.
               <div className="settings-row settings-row--column">
                 <div className="settings-row-label">
                   <span className="settings-label-text">Connection PIN</span>
-                  <span className="settings-label-hint">
-                    Changes take effect on next restart
-                  </span>
+                  <span className="settings-label-hint">Changes take effect on next restart</span>
                 </div>
                 <div className="settings-pin-options" role="radiogroup" aria-label="PIN length">
                   {([4, 6, 0] as const).map((len) => (
@@ -189,8 +186,8 @@ export function SettingsDrawer({ open, onClose, onSettingsChange }: Props): JSX.
                   <div className="settings-pin-notice">
                     <span className="settings-pin-notice-icon">🔔</span>
                     <span>
-                      In request-to-connect mode, phones must send a join request
-                      that you approve from the DropLAN window.
+                      In request-to-connect mode, phones must send a join request that you approve
+                      from the DropLAN window.
                       <br />
                       <em>This mode is planned for a future release.</em>
                     </span>
@@ -198,7 +195,6 @@ export function SettingsDrawer({ open, onClose, onSettingsChange }: Props): JSX.
                 )}
               </div>
             </section>
-
           </div>
         ) : (
           <div className="settings-loading">
@@ -207,11 +203,7 @@ export function SettingsDrawer({ open, onClose, onSettingsChange }: Props): JSX.
         )}
 
         {/* Saved indicator */}
-        {savedFlash && (
-          <div className="settings-saved-toast">
-            ✓ Saved
-          </div>
-        )}
+        {savedFlash && <div className="settings-saved-toast">✓ Saved</div>}
       </aside>
     </>
   );

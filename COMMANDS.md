@@ -8,11 +8,11 @@ npm run dev
 
 Starts three services concurrently and opens the Electron window:
 
-| Label | Service | Address |
-|---|---|---|
-| `[0]` | Express file server | `http://localhost:3000` |
-| `[1]` | Vite React dev server | `http://localhost:5173` |
-| `[2]` | Electron desktop window | — |
+| Label | Service                 | Address                 |
+| ----- | ----------------------- | ----------------------- |
+| `[0]` | Express file server     | `http://localhost:3000` |
+| `[1]` | Vite React dev server   | `http://localhost:5173` |
+| `[2]` | Electron desktop window | —                       |
 
 > The `predev` script automatically kills any stale processes on ports 3000 and 5173 before starting.
 

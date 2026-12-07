@@ -141,7 +141,7 @@ export function watchUploadDir(dir: string, io: SocketIOServer): ReturnType<type
             io.emit('file:removed', { id: existing.id });
           }
         }
-      }, 250), // 250ms debounce — long enough for large writes to finish renaming
+      }, 250) // 250ms debounce — long enough for large writes to finish renaming
     );
   });
 
@@ -182,7 +182,6 @@ export function changeWatchDir(newDir: string, io: SocketIOServer): void {
   // Notify all connected clients of the reset file list
   io.emit('files:reset', { files: listFiles() });
 }
-
 
 /* ------------------------------------------------------------------ */
 /*  CRUD                                                                */

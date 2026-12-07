@@ -17,13 +17,13 @@
 
 ## Tech Stack
 
-| Layer | Technology |
-|---|---|
-| Desktop app | Electron 28 |
-| Desktop UI | React 18 + Vite 5 + TypeScript |
-| Local server | Express 4 + Socket.IO 4 + Multer |
+| Layer         | Technology                                           |
+| ------------- | ---------------------------------------------------- |
+| Desktop app   | Electron 28                                          |
+| Desktop UI    | React 18 + Vite 5 + TypeScript                       |
+| Local server  | Express 4 + Socket.IO 4 + Multer                     |
 | Build tooling | TypeScript ESM, `npm workspaces`, `electron-builder` |
-| Shared types | `@droplan/types` internal package |
+| Shared types  | `@droplan/types` internal package                    |
 
 ## Non-Goals
 

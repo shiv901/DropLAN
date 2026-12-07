@@ -263,9 +263,7 @@ describe('Upload Routes', () => {
     expect(fin.status).toBe(200);
     expect(readFileSync(join(dir, 'DSC00154.jpeg')).equals(payload)).toBe(true);
     expect(
-      events.some(
-        (e) => e.event === 'upload:progress' && (e.data as { pct: number }).pct === 100
-      )
+      events.some((e) => e.event === 'upload:progress' && (e.data as { pct: number }).pct === 100)
     ).toBe(true);
   });
 
