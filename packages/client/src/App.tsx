@@ -14,8 +14,19 @@ import { QRPanel } from './components/QRPanel';
 import { FileList } from './components/FileList';
 import { StatusBar } from './components/StatusBar';
 import { SettingsDrawer } from './components/SettingsDrawer';
+import { SendToPhoneModal } from './components/SendToPhoneModal';
 import { DropLANLogo } from './components/DropLANLogo';
-import type { ServerInfo } from '@droplan/types';
+import type {
+  ConnectedDevice,
+  PushOfferSummary,
+  PushStatusEvent,
+  ServerInfo,
+} from '@droplan/types';
+
+interface OutgoingPush extends PushOfferSummary {
+  status: 'waiting' | 'downloaded';
+  downloadedBy?: string;
+}
 
 export interface UploadProgress {
   uploadId: string;
@@ -63,16 +74,22 @@ export function formatSpeed(bps?: number): string {
 
 export default function App(): JSX.Element {
   const [serverInfo, setServerInfo] = useState<ServerInfo | null>(null);
-  const [status, setStatus] = useState<'disconnected' | 'connecting' | 'connected' | 'stopped'>('connecting');
+  const [status, setStatus] = useState<'disconnected' | 'connecting' | 'connected' | 'stopped'>(
+    'connecting'
+  );
   const [activeUploads, setActiveUploads] = useState<UploadProgress[]>([]);
   const [socket, setSocket] = useState<Socket | null>(null);
-  const [connectedDevices, setConnectedDevices] = useState(0);
+  const [devices, setDevices] = useState<ConnectedDevice[]>([]);
+  const [activePushes, setActivePushes] = useState<OutgoingPush[]>([]);
+  const [pickerPaths, setPickerPaths] = useState<string[] | null>(null);
+  const [pushSending, setPushSending] = useState(false);
   // Unread count: increments per file received, resets when window regains focus
   const [unreadCount, setUnreadCount] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [downloadFolder, setDownloadFolder] = useState<string | null>(null);
   const [errorToast, setErrorToast] = useState<string | null>(null);
   const speedTrackersRef = useRef<Map<string, SpeedTracker>>(new Map());
+  const connectedDevices = devices.length;
 
   // ── IPC: get server info ──────────────────────────────────────────────────
   useEffect(() => {
@@ -156,15 +173,46 @@ export default function App(): JSX.Element {
       if (!document.hasFocus() && window.electron) {
         void (window.electron.invoke as (ch: string, arg: unknown) => Promise<unknown>)(
           'app:notify',
-          { title: 'DropLAN — File Received', body: file.name },
+          { title: 'DropLAN — File Received', body: file.name }
         );
       }
     });
 
-    // Live phone count (server only counts type=phone sockets now)
-    sock.on('server:connections', ({ count }: { count: number }) => {
-      setConnectedDevices(count);
+    // Live phone count & device list (server only counts type=phone sockets)
+    sock.on(
+      'server:connections',
+      ({ devices: nextDevices }: { count: number; devices?: ConnectedDevice[] }) => {
+        if (Array.isArray(nextDevices)) {
+          setDevices(nextDevices);
+        }
+      }
+    );
+
+    sock.on('push:status', ({ token, status: nextStatus, deviceName }: PushStatusEvent) => {
+      if (nextStatus !== 'downloaded') return;
+      setActivePushes((prev) =>
+        prev.map((p) =>
+          p.token === token ? { ...p, status: 'downloaded', downloadedBy: deviceName } : p
+        )
+      );
     });
+
+    // Hydrate current devices and active pushes on socket init
+    void fetch(`http://localhost:${serverInfo.port}/api/devices`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { devices?: ConnectedDevice[] } | null) => {
+        if (d?.devices) setDevices(d.devices);
+      })
+      .catch(() => {});
+
+    void fetch(`http://localhost:${serverInfo.port}/api/pushes`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { pushes?: PushOfferSummary[] } | null) => {
+        if (d?.pushes) {
+          setActivePushes(d.pushes.map((p) => ({ ...p, status: 'waiting' })));
+        }
+      })
+      .catch(() => {});
 
     // Download folder changed mid-session — server reseeded its file list
     sock.on('files:reset', () => {
@@ -209,6 +257,80 @@ export default function App(): JSX.Element {
 
   const isStopped = status === 'stopped';
 
+  const showError = useCallback((msg: string) => {
+    setErrorToast(msg);
+    setTimeout(() => setErrorToast(null), 8000);
+  }, []);
+
+  const pushFilesToTarget = useCallback(
+    async (filePaths: string[], targetDeviceId: string) => {
+      if (!serverInfo?.port || filePaths.length === 0) return;
+      setPushSending(true);
+      try {
+        const res = await fetch(`http://localhost:${serverInfo.port}/api/push`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ filePaths, targetDeviceId }),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          pushes?: PushOfferSummary[];
+          error?: string;
+        };
+        if (!res.ok) {
+          showError(data.error ?? 'Failed to send file to phone');
+          return;
+        }
+        const created = (data.pushes ?? []).map((p) => ({ ...p, status: 'waiting' as const }));
+        setActivePushes((prev) => [...created, ...prev]);
+        setPickerPaths(null);
+      } catch {
+        showError('Failed to reach server while sending file');
+      } finally {
+        setPushSending(false);
+      }
+    },
+    [serverInfo?.port, showError]
+  );
+
+  const startSendToPhone = useCallback(
+    (filePaths: string[]) => {
+      if (filePaths.length === 0) return;
+      if (devices.length === 0) {
+        showError('Connect a phone first to send files');
+        return;
+      }
+      if (devices.length === 1 && devices[0]) {
+        void pushFilesToTarget(filePaths, devices[0].id);
+        return;
+      }
+      setPickerPaths(filePaths);
+    },
+    [devices, pushFilesToTarget, showError]
+  );
+
+  const handlePickAndSend = useCallback(async () => {
+    if (devices.length === 0) {
+      showError('Connect a phone first to send files');
+      return;
+    }
+    const paths = (await window.electron?.invoke('app:selectFiles')) as string[] | undefined;
+    if (paths && paths.length > 0) {
+      startSendToPhone(paths);
+    }
+  }, [devices.length, showError, startSendToPhone]);
+
+  const cancelOrDismissPush = useCallback(
+    async (push: OutgoingPush) => {
+      setActivePushes((prev) => prev.filter((p) => p.token !== push.token));
+      if (push.status === 'waiting' && serverInfo?.port) {
+        await fetch(`http://localhost:${serverInfo.port}/api/push/${push.token}`, {
+          method: 'DELETE',
+        }).catch(() => {});
+      }
+    },
+    [serverInfo?.port]
+  );
+
   // B4: Reset unread count when window regains focus; sync Dock badge
   useEffect(() => {
     const handleFocus = () => {
@@ -223,7 +345,7 @@ export default function App(): JSX.Element {
     if (window.electron) {
       void (window.electron.invoke as (ch: string, arg: unknown) => Promise<unknown>)(
         'app:setDockBadge',
-        unreadCount > 0 ? String(unreadCount) : '',
+        unreadCount > 0 ? String(unreadCount) : ''
       );
     }
   }, [unreadCount]);
@@ -325,14 +447,29 @@ export default function App(): JSX.Element {
             </div>
           )}
           {status === 'connected' && (
-            <button
-              id="stop-sharing-btn"
-              className="stop-btn"
-              onClick={() => stopSharing()}
-              title="Stop accepting uploads and shut down the server"
-            >
-              ⏹ Stop Sharing
-            </button>
+            <div className="content-actions">
+              <button
+                id="send-to-phone-btn"
+                className="send-btn"
+                disabled={connectedDevices === 0}
+                onClick={() => void handlePickAndSend()}
+                title={
+                  connectedDevices > 0
+                    ? 'Select files on your Mac to send to a connected phone'
+                    : 'Connect a phone first'
+                }
+              >
+                📤 Send to Phone
+              </button>
+              <button
+                id="stop-sharing-btn"
+                className="stop-btn"
+                onClick={() => stopSharing()}
+                title="Stop accepting uploads and shut down the server"
+              >
+                ⏹ Stop Sharing
+              </button>
+            </div>
           )}
           <div className="content-header">
             <h2 className="content-title">Received Files</h2>
@@ -340,6 +477,44 @@ export default function App(): JSX.Element {
               Files dropped here from any device on your network
             </span>
           </div>
+
+          {/* Outgoing pushes to connected phone(s) */}
+          {activePushes.length > 0 && (
+            <div className="active-pushes">
+              {activePushes.map((p) => {
+                const targetName =
+                  p.targetDeviceId === 'all'
+                    ? 'all devices'
+                    : (devices.find((d) => d.id === p.targetDeviceId)?.name ?? 'phone');
+                return (
+                  <div
+                    key={p.token}
+                    className={`push-item${p.status === 'downloaded' ? ' push-item--done' : ''}`}
+                  >
+                    <span className="push-item-icon">{p.status === 'downloaded' ? '✓' : '📲'}</span>
+                    <div className="push-item-info">
+                      <div className="push-item-name" title={p.name}>
+                        {p.name}
+                      </div>
+                      <div className="push-item-meta">
+                        {formatBytes(p.size)} ·{' '}
+                        {p.status === 'downloaded'
+                          ? `Saved by ${p.downloadedBy ?? targetName}`
+                          : `Waiting for ${targetName}…`}
+                      </div>
+                    </div>
+                    <button
+                      className="push-item-dismiss"
+                      onClick={() => void cancelOrDismissPush(p)}
+                      title={p.status === 'waiting' ? 'Cancel send' : 'Dismiss'}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
 
           {/* Active uploads progress */}
           {activeUploads.length > 0 && (
@@ -361,10 +536,7 @@ export default function App(): JSX.Element {
                       {speed && <span className="active-upload-speed">{speed}</span>}
                     </div>
                     <div className="active-upload-bar">
-                      <div
-                        className="active-upload-fill"
-                        style={{ width: `${u.pct}%` }}
-                      />
+                      <div className="active-upload-fill" style={{ width: `${u.pct}%` }} />
                     </div>
                   </div>
                 );
@@ -376,10 +548,24 @@ export default function App(): JSX.Element {
             serverPort={serverInfo?.port ?? 3000}
             socket={socket}
             disabled={isStopped}
+            canSendToPhone={connectedDevices > 0}
             onOpenFolder={() => void window.electron?.invoke('app:openDownloadFolder')}
+            onSendToPhone={(diskPath) => startSendToPhone([diskPath])}
           />
         </main>
       </div>
+
+      {/* Device picker modal for Send to Phone */}
+      <SendToPhoneModal
+        open={pickerPaths !== null}
+        filePaths={pickerPaths ?? []}
+        devices={devices}
+        sending={pushSending}
+        onSelectTarget={(targetId) => {
+          if (pickerPaths) void pushFilesToTarget(pickerPaths, targetId);
+        }}
+        onClose={() => setPickerPaths(null)}
+      />
 
       {/* Settings drawer */}
       <SettingsDrawer
@@ -396,7 +582,6 @@ export default function App(): JSX.Element {
 function shortenPath(p: string): string {
   return p.startsWith('/Users/') ? p.replace(/^\/Users\/[^/]+/, '~') : p;
 }
-
 
 function formatBytes(bytes: number): string {
   if (bytes === 0) return '0 B';

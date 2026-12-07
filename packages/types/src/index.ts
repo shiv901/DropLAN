@@ -37,6 +37,30 @@ export interface Session {
   isValid: boolean;
 }
 
+export interface ConnectedDevice {
+  id: string;
+  socketId: string;
+  connectedAt: string;
+  name: string;
+}
+
+export interface PushOfferSummary {
+  token: string;
+  name: string;
+  size: number;
+  targetDeviceId: string;
+  createdAt: string;
+  expiresAt: string;
+  downloadUrl: string;
+}
+
+export interface PushStatusEvent {
+  token: string;
+  status: 'downloaded';
+  deviceId?: string;
+  deviceName?: string;
+}
+
 /**
  * Generic IPC message wrapper
  */

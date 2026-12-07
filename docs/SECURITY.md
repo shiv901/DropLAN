@@ -41,7 +41,7 @@ Applied to all `/api/*` routes except: `/api/health`, `/api/auth`, `/api/status`
 
 ```ts
 io.use((socket, next) => {
-  if (socket.handshake.query.type === 'renderer') return next();  // Electron trusted
+  if (socket.handshake.query.type === 'renderer') return next(); // Electron trusted
   const token = parseCookie(socket.handshake.headers.cookie, 'droplan_sess');
   if (isValidSession(token)) return next();
   next(new Error('Unauthorized'));
@@ -55,6 +55,12 @@ Unauthenticated phones cannot subscribe to `file:received` or any other event.
 ## Localhost-Only: `GET /api/session-code`
 
 Returns the PIN. Only accessible from `127.0.0.1` / `::1` (returns 403 otherwise). Used exclusively by the Electron main process.
+
+## Localhost-Only & Device-Scoped: Send to Phone (`/api/push*`)
+
+- `POST /api/push`, `GET /api/pushes`, and `DELETE /api/push/:token` are **localhost-only** (403 for non-loopback IPs) so LAN peers cannot read arbitrary Mac paths.
+- `POST /api/push` resolves `realpathSync` and verifies the target is a regular file before minting a 24-byte random hex token (15-min TTL).
+- `GET /api/push/:token` requires a valid `droplan_sess` cookie (via `requireAuth`) AND checks `droplan_device` cookie matches `targetDeviceId` when targeted to a specific phone.
 
 ---
 

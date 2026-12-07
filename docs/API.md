@@ -10,41 +10,51 @@ Requests from `127.0.0.1` / `::1` (Electron renderer) are always trusted — no 
 ## Public Endpoints
 
 ### `GET /api/health`
+
 Health check. Returns 200 when server is ready.
+
 ```json
 { "status": "ok", "timestamp": "2026-06-27T10:00:00.000Z" }
 ```
 
 ### `GET /api/status`
+
 ```json
 { "status": "running", "port": 3000, "version": "0.1.0" }
 ```
 
 ### `GET /api/session-code`
+
 Returns the session PIN. **Localhost-only** — returns 403 for all other origins.
+
 ```json
 { "code": "4753" }
 ```
 
 ### `POST /api/auth`
+
 Authenticate with the 4-digit PIN. Sets `droplan_sess` + `droplan_device` cookies on success.
 
 **Request body:**
+
 ```json
 { "code": "4753" }
 ```
 
 **Success (200):**
+
 ```json
 { "ok": true }
 ```
 
 **Failure (401):**
+
 ```json
 { "error": "Invalid code" }
 ```
 
 ### `GET /api/info`
+
 ```json
 { "hostname": "Shivs-MacBook", "appVersion": "0.1.0" }
 ```
@@ -54,7 +64,9 @@ Authenticate with the 4-digit PIN. Sets `droplan_sess` + `droplan_device` cookie
 ## Protected Endpoints 🔒
 
 ### `GET /api/files`
+
 List all received files.
+
 ```json
 {
   "files": [
@@ -68,52 +80,82 @@ List all received files.
   ]
 }
 ```
+
 > `diskPath` is only useful in the Electron context (for Reveal in Finder).
 
 ### `GET /api/files/:id/download`
+
 Stream file to client. Supports HTTP range requests (resume).
 
 Headers set: `Content-Disposition: attachment`, `Accept-Ranges: bytes`
 
 ### `DELETE /api/files/:id`
+
 Delete file from disk and registry.
+
 ```json
 { "success": true }
 ```
 
 ### `POST /api/upload`
+
 Upload one or more files. Field name: `files` (multipart/form-data). Max 50 files, 500 GB per file.
 
 **Success (200):**
+
 ```json
 {
-  "uploaded": [
-    { "id": "uuid", "name": "file.pdf", "size": 2048, "receivedAt": "..." }
-  ]
+  "uploaded": [{ "id": "uuid", "name": "file.pdf", "size": 2048, "receivedAt": "..." }]
 }
 ```
 
 ### `GET /api/devices`
+
 List currently connected phone clients. Localhost-only (Electron use).
+
 ```json
 {
-  "devices": [
-    { "id": "uuid", "socketId": "abc", "connectedAt": "...", "name": "iPhone" }
-  ]
+  "devices": [{ "id": "uuid", "socketId": "abc", "connectedAt": "...", "name": "iPhone" }]
 }
 ```
 
 ### `POST /api/shutdown`
+
 Gracefully stop the server. Emits `server:stopping` to all sockets before closing.
+
 ```json
 { "ok": true }
 ```
+
+### `GET /api/push/pending`
+
+List active unconsumed push offers targeted at the requesting phone (`droplan_device` cookie) or `'all'`. Used on reconnect so phones don't miss pushes while asleep.
+
+```json
+{
+  "pushes": [
+    {
+      "token": "hex",
+      "name": "video.mp4",
+      "size": 10485760,
+      "createdAt": "...",
+      "expiresAt": "...",
+      "downloadUrl": "/api/push/hex"
+    }
+  ]
+}
+```
+
+### `GET /api/push/:token`
+
+Stream a pushed file from Mac to the target phone. Supports HTTP `Range` requests (`206 Partial Content`). Enforces valid session + matching `droplan_device` when `targetDeviceId !== 'all'`.
 
 ---
 
 ## Browser Routes
 
 ### `GET /`
+
 - With `?c={PIN}` and valid PIN → sets session cookie + redirects to `/`
 - With valid session cookie → serves `browser-ui/index.html` (upload page)
 - No session → serves `browser-ui/auth.html` (PIN entry)
@@ -122,15 +164,54 @@ Gracefully stop the server. Emits `server:stopping` to all sockets before closin
 
 ## Admin Endpoints (Localhost-Only)
 
+### `POST /api/push`
+
+Create push offer(s) for selected Mac file(s) and notify target connected phone(s) via `file:push`. Returns 403 for non-localhost callers.
+
+**Request body:**
+
+```json
+{ "filePaths": ["/Users/user/Desktop/slide.pdf"], "targetDeviceId": "device-uuid-or-all" }
+```
+
+**Success (200):**
+
+```json
+{
+  "pushes": [
+    {
+      "token": "hex",
+      "name": "slide.pdf",
+      "size": 204800,
+      "targetDeviceId": "device-uuid-or-all",
+      "createdAt": "...",
+      "expiresAt": "...",
+      "downloadUrl": "/api/push/hex"
+    }
+  ]
+}
+```
+
+### `GET /api/pushes`
+
+List active push offers (localhost-only, Electron dashboard sync).
+
+### `DELETE /api/push/:token`
+
+Cancel/revoke an active push offer (localhost-only). Emits `push:cancelled` to target phone(s).
+
 ### `POST /api/admin/set-download-folder`
+
 Change the download folder at runtime — no server restart needed. Called by Electron after the user picks a new folder in Settings.
 
 **Request body:**
+
 ```json
 { "folder": "/Users/user/Documents/Drops" }
 ```
 
 **Success (200):**
+
 ```json
 { "ok": true, "folder": "/Users/user/Documents/Drops" }
 ```
@@ -139,18 +220,21 @@ Returns 403 for non-localhost callers.
 
 ---
 
-
 ### Server → Client
 
-| Event | Payload | Description |
-|---|---|---|
-| `file:received` | `{ id, name, size, receivedAt }` | New file uploaded by phone |
-| `file:removed` | `{ id }` | File deleted from disk |
-| `files:reset` | `{ files[] }` | Download folder changed — full file list reset |
-| `server:connections` | `{ count, devices[] }` | Phone connection count changed |
-| `upload:progress` | `{ uploadId, filename, pct, received, total }` | Upload progress update |
-| `upload:error` | `{ message, code }` | Upload failed server-side (disk full, permission denied, etc.) |
-| `server:stopping` | `{}` | Server about to shut down |
+| Event                | Payload                                                    | Description                                                    |
+| -------------------- | ---------------------------------------------------------- | -------------------------------------------------------------- |
+| `file:received`      | `{ id, name, size, receivedAt }`                           | New file uploaded by phone                                     |
+| `file:removed`       | `{ id }`                                                   | File deleted from disk                                         |
+| `files:reset`        | `{ files[] }`                                              | Download folder changed — full file list reset                 |
+| `server:connections` | `{ count, devices[] }`                                     | Phone connection count changed                                 |
+| `upload:progress`    | `{ uploadId, filename, pct, received, total }`             | Upload progress update                                         |
+| `upload:error`       | `{ message, code }`                                        | Upload failed server-side (disk full, permission denied, etc.) |
+| `file:push`          | `{ token, name, size, createdAt, expiresAt, downloadUrl }` | Mac pushed a file to this phone (or `'all'`)                   |
+| `push:status`        | `{ token, status, deviceId, deviceName }`                  | Push offer downloaded by phone (sent to renderer)              |
+| `push:cancelled`     | `{ token }`                                                | Mac cancelled an active push offer                             |
+| `server:stopping`    | `{}`                                                       | Server about to shut down                                      |
 
 ### Auth
+
 Phone sockets must have a valid `droplan_sess` cookie in the WebSocket upgrade request headers. Renderer sockets must send `query: { type: 'renderer' }`.

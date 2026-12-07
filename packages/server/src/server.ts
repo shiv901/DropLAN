@@ -7,10 +7,17 @@ import { randomUUID } from 'crypto';
 import { Bonjour } from 'bonjour-service';
 import { config } from './config.js';
 import { logger } from './logger.js';
-import { createUploadRouter, ensureUploadDir, cleanupTempDir, UPLOAD_DIR, setUploadDir } from './routes/upload.js';
+import {
+  createUploadRouter,
+  ensureUploadDir,
+  cleanupTempDir,
+  UPLOAD_DIR,
+  setUploadDir,
+} from './routes/upload.js';
 import { seedFromDisk, watchUploadDir, changeWatchDir } from './store/fileStore.js';
 import { createFilesRouter } from './routes/files.js';
 import { createInfoRouter } from './routes/info.js';
+import { createPushRouter } from './routes/push.js';
 import {
   SESSION_CODE,
   isValidCode,
@@ -60,7 +67,11 @@ export function createApp(io: SocketIOServer, httpServer: HttpServer): Express {
     res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, PATCH, OPTIONS');
     res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization');
     res.header('Accept-Ranges', 'bytes');
-    if (req.method === 'OPTIONS') { res.sendStatus(200); } else { next(); }
+    if (req.method === 'OPTIONS') {
+      res.sendStatus(200);
+    } else {
+      next();
+    }
   });
 
   // ── Public endpoints (no auth required) ──────────────────────────────────
@@ -73,7 +84,10 @@ export function createApp(io: SocketIOServer, httpServer: HttpServer): Express {
   // Session code — localhost only (Electron main fetches this to display PIN)
   app.get('/api/session-code', (req: Request, res: Response) => {
     const isLocal = req.ip === '127.0.0.1' || req.ip === '::1' || req.ip === '::ffff:127.0.0.1';
-    if (!isLocal) { res.status(403).json({ error: 'Forbidden' }); return; }
+    if (!isLocal) {
+      res.status(403).json({ error: 'Forbidden' });
+      return;
+    }
     res.json({ code: SESSION_CODE });
   });
 
@@ -101,13 +115,14 @@ export function createApp(io: SocketIOServer, httpServer: HttpServer): Express {
   app.use('/api', (req: Request, res: Response, next) => {
     // Exempt already-handled public paths
     const publicPaths = ['/health', '/session-code', '/auth', '/status'];
-    if (publicPaths.some(p => req.path === p)) return next();
+    if (publicPaths.some((p) => req.path === p)) return next();
     requireAuth(req, res, next);
   });
 
   app.use('/api', createUploadRouter(io));
   app.use('/api', createFilesRouter());
   app.use('/api', createInfoRouter());
+  app.use('/api', createPushRouter(io));
 
   // Connected devices list — Electron only (localhost-only via requireAuth)
   app.get('/api/devices', (_req: Request, res: Response) => {
@@ -118,7 +133,10 @@ export function createApp(io: SocketIOServer, httpServer: HttpServer): Express {
   // Localhost-only. Updates upload dir + reseeds file list + rewatches without restart.
   app.post('/api/admin/set-download-folder', (req: Request, res: Response) => {
     const isLocal = req.ip === '127.0.0.1' || req.ip === '::1' || req.ip === '::ffff:127.0.0.1';
-    if (!isLocal) { res.status(403).json({ error: 'Forbidden' }); return; }
+    if (!isLocal) {
+      res.status(403).json({ error: 'Forbidden' });
+      return;
+    }
 
     const { folder } = req.body as { folder?: string };
     if (!folder || typeof folder !== 'string') {
@@ -148,7 +166,7 @@ export function createApp(io: SocketIOServer, httpServer: HttpServer): Express {
   // ── Browser UI routing ────────────────────────────────────────────────────
 
   const uploadPagePath = join(serverDir, 'browser-ui', 'index.html');
-  const authPagePath   = join(serverDir, 'browser-ui', 'auth.html');
+  const authPagePath = join(serverDir, 'browser-ui', 'auth.html');
 
   app.get('/', (req: Request, res: Response) => {
     // Auto-auth: phone opened QR code URL which includes ?c=PIN

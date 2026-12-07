@@ -1271,3 +1271,224 @@ html, body, #root {
 .upload-error-dismiss:hover {
   background: rgba(248, 113, 113, 0.15);
 }
+
+/* ------------------------------------------------------------------ */
+/*  Send to Phone: header actions, outgoing strip & device picker      */
+/* ------------------------------------------------------------------ */
+.content-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.send-btn {
+  padding: 5px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(124, 109, 250, 0.5);
+  background: rgba(124, 109, 250, 0.14);
+  color: var(--accent-hover);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+  white-space: nowrap;
+}
+
+.send-btn:hover:not(:disabled) {
+  background: rgba(124, 109, 250, 0.25);
+  border-color: var(--accent);
+}
+
+.send-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.file-action-send:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent-hover);
+  background: var(--accent-glow);
+}
+
+.file-action-send:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.active-pushes {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.push-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  background: rgba(124, 109, 250, 0.08);
+  border: 1px solid rgba(124, 109, 250, 0.35);
+  border-radius: var(--radius-sm);
+  animation: fade-in 0.2s ease;
+}
+
+.push-item--done {
+  background: rgba(52, 211, 153, 0.08);
+  border-color: rgba(52, 211, 153, 0.35);
+}
+
+.push-item-icon {
+  font-size: 18px;
+  flex-shrink: 0;
+}
+
+.push-item--done .push-item-icon {
+  color: var(--success);
+  font-weight: 700;
+}
+
+.push-item-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.push-item-name {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.push-item-meta {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.push-item-dismiss {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface2);
+  color: var(--text-muted);
+  font-size: 11px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.push-item-dismiss:hover {
+  color: var(--text);
+  border-color: var(--border-hover);
+}
+
+.device-picker-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 120;
+  animation: fade-in 0.15s ease;
+}
+
+.device-picker-modal {
+  width: min(380px, calc(100vw - 32px));
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 18px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+}
+
+.device-picker-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.device-picker-header h3 {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.device-picker-file {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-top: 2px;
+  max-width: 280px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.device-picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.device-picker-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface2);
+  color: var(--text);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.device-picker-item:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: rgba(124, 109, 250, 0.12);
+}
+
+.device-picker-item:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.device-picker-item--all {
+  border-style: dashed;
+}
+
+.device-picker-icon {
+  font-size: 20px;
+  flex-shrink: 0;
+}
+
+.device-picker-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.device-picker-info strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.device-picker-info small {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.device-picker-arrow {
+  color: var(--accent-hover);
+  font-size: 14px;
+  font-weight: 600;
+}

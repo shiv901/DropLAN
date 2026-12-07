@@ -41,10 +41,9 @@ Priority: 🔴 Critical → 🟠 High → 🟡 Medium → 🟢 Future/Parked
 ## 🟢 Future / Parked
 
 ### Features
-- [ ] **Send to phone (H1)** — push a file from Mac to a specific connected phone
-  - Device registry is already implemented (`deviceStore.ts`)
-  - Requires: file picker → one-time download token (`GET /api/push/:token`) → phone receives `file:push` socket event → download prompt
-  - Needs device selection UI design (which phone to send to)
+
+- [x] **Send to phone (H1)** — push files from Mac to one or all connected phones ([SEND_TO_PHONE.md](./SEND_TO_PHONE.md))
+  - Native multi-file picker (`app:selectFiles`), `FileList` quick-send (`📲`), `SendToPhoneModal` device picker, `pushStore` (15m TTL, zero-copy streaming), `GET /api/push/:token` (Range-enabled), `file:push`/`push:status`/`push:cancelled` Socket.IO events, and phone `"Incoming from Mac"` card + reconnect sync (`GET /api/push/pending`)
 
 - [ ] **Request-to-connect mode** — phone sees DropLAN on network, sends a join request, Mac accepts/declines
   - Requires mDNS service discovery on the phone side + IPC approval flow in Electron
@@ -56,9 +55,11 @@ Priority: 🔴 Critical → 🟠 High → 🟡 Medium → 🟢 Future/Parked
 - [ ] **Configurable PIN length** — default 4, allow 3–8 in settings panel
 
 ### Infrastructure
+
 - [ ] **Auto-update** — `electron-updater` with GitHub Releases feed
 - [ ] **Windows / Linux support** — path handling audit, platform-specific packaging
 - [ ] **mDNS UX improvement** — mDNS (`DropLAN._droplan._tcp.local`) runs but phones still need QR for practical use; investigate better discovery flow
 
 ### Parked Bugs (low urgency)
+
 - [ ] **Notifications** — works in signed builds; macOS blocks unsigned Electron dev process notifications

@@ -6,13 +6,9 @@
  */
 
 import { randomUUID } from 'crypto';
+import type { ConnectedDevice } from '@droplan/types';
 
-export interface ConnectedDevice {
-  id: string;        // stable UUID (persisted in droplan_device cookie)
-  socketId: string;  // current Socket.IO socket ID
-  connectedAt: string;
-  name: string;      // inferred from User-Agent
-}
+export type { ConnectedDevice };
 
 const devices = new Map<string, ConnectedDevice>();
 
@@ -27,11 +23,7 @@ function inferDeviceName(ua: string | undefined): string {
 }
 
 /** Add or update a connected device. Returns the device ID used. */
-export function registerDevice(
-  socketId: string,
-  userAgent?: string,
-  existingId?: string,
-): string {
+export function registerDevice(socketId: string, userAgent?: string, existingId?: string): string {
   const id = existingId ?? randomUUID();
   devices.set(id, {
     id,
@@ -50,6 +42,10 @@ export function removeDeviceBySocket(socketId: string): void {
       return;
     }
   }
+}
+
+export function getDevice(id: string): ConnectedDevice | undefined {
+  return devices.get(id);
 }
 
 export function listDevices(): ConnectedDevice[] {

@@ -3,6 +3,7 @@
 ## Authentication: 4-digit PIN + Session Cookie
 
 **Decision**: A random 4-digit PIN is generated at server startup. It is:
+
 - Shown as large digit boxes in the Electron QR panel
 - Embedded in the QR code URL (`?c=1234`) so scanning auto-authenticates
 - Validated via `POST /api/auth` for manual entry on phones
@@ -10,9 +11,10 @@
 **Why**: Simple to explain to users. QR scan = zero friction. Manual entry = low friction. No accounts, no passwords.
 
 **What was rejected**:
-- *No auth* — anyone on the local network (café, office) could access and download files. Rejected as a security requirement.
-- *6-digit PIN* — deemed too much friction for manual entry. Settled on 4 (configurable in a future settings panel).
-- *1-to-1 exclusive sessions* — overly complex, breaks multi-device use. Shared PIN is simpler and sufficient.
+
+- _No auth_ — anyone on the local network (café, office) could access and download files. Rejected as a security requirement.
+- _6-digit PIN_ — deemed too much friction for manual entry. Settled on 4 (configurable in a future settings panel).
+- _1-to-1 exclusive sessions_ — overly complex, breaks multi-device use. Shared PIN is simpler and sufficient.
 
 **Session storage**: `HttpOnly; SameSite=Strict` cookie (`droplan_sess`). Token is a 32-byte random hex string stored in an in-memory `Set`. Invalidated on server restart.
 
@@ -75,13 +77,15 @@
 **Decision**: Session tokens are stored in an `HttpOnly; SameSite=Strict` cookie, not in `localStorage` or sent as an `Authorization: Bearer` header.
 
 **Why**:
+
 - `HttpOnly` — cookie cannot be read or stolen by JavaScript (XSS protection)
 - `SameSite=Strict` — browser will not send the cookie on cross-site requests (CSRF protection)
 - Cookies are sent automatically by browsers in both HTTP requests AND in the WebSocket upgrade handshake — no JS plumbing needed to pass the token to socket.io
 
 **What was rejected**:
-- *localStorage* — readable by any JS on the page; requires explicit JS code to attach to every request
-- *Bearer token in header* — requires phone browser to store token and attach to socket.io `auth` option; more complex than relying on automatic cookie behavior
+
+- _localStorage_ — readable by any JS on the page; requires explicit JS code to attach to every request
+- _Bearer token in header_ — requires phone browser to store token and attach to socket.io `auth` option; more complex than relying on automatic cookie behavior
 
 ---
 
@@ -98,6 +102,7 @@
 ## Filename Strategy: Mirrors macOS Finder Copy Behavior
 
 **Decision**: `uniqueFilename()` in `upload.ts` names files like macOS Finder:
+
 1. Strip path separators and control characters (prevents directory traversal)
 2. Use original filename as-is if no conflict exists
 3. If conflict: try `stem (2).ext`, `stem (3).ext`, etc.
@@ -118,3 +123,16 @@
 ## `argon2` Package in `server/package.json` — Currently Unused
 
 `argon2` is listed in `packages/server/package.json` dependencies but is not imported anywhere. It was anticipated for hashing the session PIN before comparison, but the current implementation compares the PIN in plain text (`code.trim() === SESSION_CODE`). This is acceptable because the PIN is a short-lived, low-entropy value already visible to anyone near the Mac screen. If PIN security is hardened in the future, `argon2` is already available.
+
+---
+
+## Send to Phone: TTL Push Tokens & Direct Streaming
+
+**Decision**: Pushing files from Mac to phone creates an in-memory `PushOffer` keyed by a 24-byte random hex token with a 15-minute TTL (`pushStore.ts`), streaming directly from the original Mac file path via `GET /api/push/:token`.
+
+**Why**:
+
+- **Zero-copy**: Streaming directly from the source path handles multi-GB files without duplicating data into `~/Downloads/DropLAN`.
+- **TTL instead of single-hit burn**: iOS Safari issues `Range: bytes=0-1` probe requests before downloading; deleting a token on the first HTTP request would break Safari downloads.
+- **Explicit download card on phone**: Mobile browsers block programmatic downloads without a user gesture, so `index.html` renders an interactive incoming card rather than forcing auto-download.
+- **Localhost-only creation**: Only `127.0.0.1` / `::1` can call `POST /api/push` so LAN peers cannot probe arbitrary Mac filesystem paths.

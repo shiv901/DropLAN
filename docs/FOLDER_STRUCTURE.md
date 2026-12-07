@@ -16,10 +16,14 @@ droplan/
 │   │   │   ├── routes/
 │   │   │   │   ├── upload.ts      ← POST /api/upload (multer, progress tracking)
 │   │   │   │   ├── files.ts       ← GET /api/files, GET /api/files/:id/download, DELETE
+│   │   │   │   ├── push.ts        ← POST /api/push, GET /api/push/:token, pending/cancel
 │   │   │   │   └── info.ts        ← GET /api/info
 │   │   │   ├── store/
 │   │   │   │   ├── fileStore.ts   ← in-memory file registry, disk seed, fs.watch
-│   │   │   │   └── deviceStore.ts ← in-memory phone registry (socket → device ID)
+│   │   │   │   ├── deviceStore.ts ← in-memory phone registry (socket → device ID)
+│   │   │   │   └── pushStore.ts   ← in-memory Mac → phone push offer tokens (TTL)
+│   │   │   ├── utils/
+│   │   │   │   └── streamFile.ts  ← shared HTTP Range streaming helper
 │   │   │   └── browser-ui/
 │   │   │       ├── index.html     ← phone upload page (vanilla HTML/JS/CSS)
 │   │   │       └── auth.html      ← phone PIN entry page
@@ -30,7 +34,8 @@ droplan/
 │   │   │   ├── App.tsx            ← root component, IPC poll, socket init, unread badge
 │   │   │   ├── components/
 │   │   │   │   ├── QRPanel.tsx    ← QR image, PIN digit display, device count badge
-│   │   │   │   ├── FileList.tsx   ← file list with preview/delete/open-folder
+│   │   │   │   ├── FileList.tsx   ← file list with preview/delete/send/open-folder
+│   │   │   │   ├── SendToPhoneModal.tsx ← device picker modal for Mac → phone push
 │   │   │   │   └── StatusBar.tsx  ← top bar (server status, stop button)
 │   │   │   ├── api/
 │   │   │   │   └── client.ts      ← typed fetch wrappers for Express API
@@ -67,9 +72,9 @@ droplan/
 
 ## Key Build Artifacts
 
-| Source | Output | Notes |
-|---|---|---|
-| `packages/server/src/` | `dist/server/` | `tsc` + `cp -r src/browser-ui/. dist/server/browser-ui` |
-| `packages/client/src/` | `dist/client/` | `vite build` |
-| `packages/electron/src/` | `dist/electron/` | `tsc` |
-| All of `dist/` | `build/*.dmg` | `electron-builder` bundles everything |
+| Source                   | Output           | Notes                                                   |
+| ------------------------ | ---------------- | ------------------------------------------------------- |
+| `packages/server/src/`   | `dist/server/`   | `tsc` + `cp -r src/browser-ui/. dist/server/browser-ui` |
+| `packages/client/src/`   | `dist/client/`   | `vite build`                                            |
+| `packages/electron/src/` | `dist/electron/` | `tsc`                                                   |
+| All of `dist/`           | `build/*.dmg`    | `electron-builder` bundles everything                   |

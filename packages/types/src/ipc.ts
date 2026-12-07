@@ -40,6 +40,8 @@ export interface IpcInvokeChannels {
   'app:saveSettings': Partial<AppSettings>;
   /** Open native folder picker — returns absolute path or null if cancelled */
   'app:selectFolder': void;
+  /** Open native multi-file picker — returns selected absolute paths */
+  'app:selectFiles': void;
   /** Returns whether "Open at Login" is currently enabled */
   'app:getLoginItemEnabled': void;
 }

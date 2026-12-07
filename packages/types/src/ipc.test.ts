@@ -57,8 +57,9 @@ describe('IPC Types', () => {
       'app:quit',
       'app:getVersion',
       'app:openDevTools',
+      'app:selectFiles',
     ];
-    expect(channels).toHaveLength(4);
+    expect(channels).toHaveLength(5);
   });
 
   it('should have correct IPC send channels', () => {

@@ -15,6 +15,7 @@ const EXPECTED_INVOKE_CHANNELS = [
   'app:getSettings',
   'app:saveSettings',
   'app:selectFolder',
+  'app:selectFiles',
   'app:getLoginItemEnabled',
 ] as const;
 

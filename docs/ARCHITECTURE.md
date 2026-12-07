@@ -17,10 +17,12 @@ droplan/                          ← npm workspace root
 │   │       ├── routes/
 │   │       │   ├── upload.ts     ← POST /api/upload (multer)
 │   │       │   ├── files.ts      ← GET/DELETE /api/files
+│   │       │   ├── push.ts       ← Mac → phone push tokens & streaming
 │   │       │   └── info.ts       ← GET /api/info
 │   │       ├── store/
 │   │       │   ├── fileStore.ts  ← in-memory file registry + fs.watch
-│   │       │   └── deviceStore.ts← in-memory connected-phone registry
+│   │       │   ├── deviceStore.ts← in-memory connected-phone registry
+│   │       │   └── pushStore.ts  ← in-memory Mac → phone push offers (15m TTL)
 │   │       └── browser-ui/
 │   │           ├── index.html    ← phone upload page
 │   │           └── auth.html     ← phone PIN entry page
@@ -49,20 +51,24 @@ droplan/                          ← npm workspace root
 ## Runtime Modes
 
 ### Development (`npm run dev`)
+
 ```
 concurrently:
   [0] node dist/server/main.js          → port 3000
   [1] vite (packages/client)            → port 5173
   [2] electron . (VITE_DEV_SERVER_URL=http://localhost:5173)
 ```
+
 Electron loads React from Vite. Server is a **separate process** — Electron does NOT start it.
 
 ### Production (packaged `.app`)
+
 ```
 electron main.ts
   └─ utilityProcess.fork(Resources/server/main.js)
   └─ BrowserWindow.loadFile(Resources/client/index.html)
 ```
+
 Electron forks the server as a utility process and loads the built React bundle.
 
 ## Communication Layers
@@ -76,13 +82,13 @@ Electron renderer ◀──IPC──── main.ts
                           (contextBridge)
 ```
 
-| From → To | Transport | Events / Calls |
-|---|---|---|
-| Renderer → main | IPC `invoke` | `app:getServerInfo`, `app:revealFile`, `app:notify`, `app:setDockBadge` |
-| Main → renderer | IPC `send` | `server:status`, `file:received` |
-| Renderer → server | HTTP fetch | `GET /api/files`, `DELETE /api/files/:id` |
-| Phone → server | HTTP + multipart | `POST /api/upload` |
-| Server → renderer/phone | Socket.IO emit | `file:received`, `server:connections`, `upload:progress`, `server:stopping` |
+| From → To               | Transport        | Events / Calls                                                              |
+| ----------------------- | ---------------- | --------------------------------------------------------------------------- |
+| Renderer → main         | IPC `invoke`     | `app:getServerInfo`, `app:revealFile`, `app:notify`, `app:setDockBadge`     |
+| Main → renderer         | IPC `send`       | `server:status`, `file:received`                                            |
+| Renderer → server       | HTTP fetch       | `GET /api/files`, `DELETE /api/files/:id`                                   |
+| Phone → server          | HTTP + multipart | `POST /api/upload`                                                          |
+| Server → renderer/phone | Socket.IO emit   | `file:received`, `server:connections`, `upload:progress`, `server:stopping` |
 
 ## Key Invariants
 

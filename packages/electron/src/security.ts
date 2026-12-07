@@ -22,6 +22,7 @@ const ALLOWED_INVOKE_CHANNELS: Set<keyof IpcInvokeChannels> = new Set([
   'app:getSettings',
   'app:saveSettings',
   'app:selectFolder',
+  'app:selectFiles',
   'app:getLoginItemEnabled',
 ]);
 

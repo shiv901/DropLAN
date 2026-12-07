@@ -4,9 +4,23 @@ All notable changes in chronological order. Most recent first.
 
 ---
 
+## [0.6.0] — 2026-12-07 — Send to Phone (Mac → Phone)
+
+### Added
+
+- **Send to Phone (`H1`)** — push any file from Mac to one or all connected phones ([SEND_TO_PHONE.md](./SEND_TO_PHONE.md)):
+  - **Shared types (`@droplan/types`)**: `ConnectedDevice`, `PushOfferSummary`, `PushStatusEvent`, and `app:selectFiles` IPC channel
+  - **Electron**: `app:selectFiles` native multi-file dialog (`main.ts`) + allowlist entry (`security.ts`)
+  - **Server**: `pushStore.ts` (24-byte hex token, 15-min TTL, zero-copy `realpathSync` regular-file offers), `routes/push.ts` (`POST /api/push`, `GET /api/pushes`, `DELETE /api/push/:token` localhost-only; `GET /api/push/pending` & `GET /api/push/:token` Range-enabled & `droplan_device`-scoped), and shared `utils/streamFile.ts`
+  - **Phone browser UI (`browser-ui/index.html`)**: `"Incoming from Mac"` card list with tap-to-save, dismiss, `file:push` / `push:cancelled` listeners, and reconnect sync via `GET /api/push/pending`
+  - **Mac Electron UI**: `"📤 Send to Phone"` button, `SendToPhoneModal.tsx` device picker (auto-targets when 1 phone is connected), `FileList.tsx` `📲` quick-send row action, and outgoing push status strip (`push:status`)
+
+---
+
 ## [0.5.0] — 2026-07-01 — Resilient Uploads & Phone Reconnection
 
 ### Fixed
+
 - **Premature "file received" on partial uploads**: `fs.watch` was firing during multer's write, registering the file before it was complete. Fixed with an `activeUploads` Set in `fileStore.ts` — the watcher skips any path currently being written by multer.
 - **Partial files saved after abort**: Added `req.on('close')` detection in the upload route. When the connection drops mid-upload, multer-written partial files are deleted from disk, `upload:error` is emitted, and `file:received` is never sent.
 - **Phone shows disconnected with no recovery path**: The phone browser now has a full reconnection overlay (frosted glass + spinner) with Socket.IO auto-retry. After 5 failed attempts a "Reload page" button appears. On reconnect the upload zone is re-enabled and a "✓ Reconnected" toast shows.
@@ -17,10 +31,12 @@ All notable changes in chronological order. Most recent first.
 ## [0.4.0] — 2026-07-01 — Device Count Fix & Upload Error Handling
 
 ### Fixed
+
 - **`ERR_HTTP_HEADERS_SENT` / device count stuck at 0 (KI-3)**: Root cause was `server.on('request', app)` — Socket.IO polling requests hit both the Socket.IO internal handler and Express, causing double header writes, broken polling, and phones never reaching a stable connected state. Fixed by using a mutable-handler pattern: `createServer((req,res) => handler(req,res))` with the Express app swapped in after `io` is ready. Socket.IO now intercepts `/socket.io/*` before Express sees those requests.
 - Phone browser transport order changed to `['polling', 'websocket']` so the session cookie is reliably present on the first socket handshake (mobile Safari doesn't always forward cookies in WS upgrade headers).
 
 ### Added
+
 - **Upload error handling** — multer errors and disk/OS errors are now caught by a dedicated Express error handler in `upload.ts`:
   - Error codes handled: `ENOSPC` (disk full), `EACCES`/`EPERM` (permission denied), `EROFS` (read-only volume), `LIMIT_FILE_SIZE` (file too large)
   - Emits `upload:error` socket event with a user-friendly message
@@ -32,6 +48,7 @@ All notable changes in chronological order. Most recent first.
 ## [0.3.0] — 2026-06-29 — Settings Panel & Logo Fix
 
 ### Added
+
 - **Settings panel** (`⚙` button in titlebar) — slide-in drawer with:
   - **Download folder** — native folder picker; change takes effect immediately (no restart). Server reseeds the file registry and all clients receive the updated list via `files:reset` socket event.
   - **Launch at Login** toggle — calls `app.setLoginItemSettings` immediately.
@@ -42,16 +59,17 @@ All notable changes in chronological order. Most recent first.
 - **Logo unified** — titlebar now uses the `DropLANLogo` SVG component (WiFi arc + water drop, purple gradient) matching the `.app` icon; replaced the mismatched 📡 emoji
 
 ### Fixed
+
 - Removed stale `@tailwind` directives from `index.css` (project uses vanilla CSS)
 - Removed leftover `console.log` in `QRPanel.tsx` and `App.tsx`
 - `app:openDownloadFolder` IPC now opens the user-configured folder instead of the hardcoded `~/Downloads/DropLAN`
 
 ---
 
-
 ## [0.2.0] — 2026-06-27 — Session Authentication
 
 ### Added
+
 - **4-digit PIN authentication** (`packages/server/src/session.ts`)
   - `SESSION_CODE` generated at startup, logged as `Session PIN: XXXX`
   - `POST /api/auth` — validates PIN, sets `droplan_sess` + `droplan_device` cookies
@@ -66,6 +84,7 @@ All notable changes in chronological order. Most recent first.
 - **`sessionCode` in `ServerInfo`** IPC type
 
 ### Fixed
+
 - Build script `cp -r src/browser-ui` → `cp -r src/browser-ui/.` — prevents directory nesting on second builds
 - **PIN `0000` bug** — `fetchSessionCode()` changed from `http://localhost:3000` to `http://127.0.0.1:3000/api/session-code`. On macOS `localhost` resolves to `::1` (IPv6) but Express binds to `0.0.0.0` (IPv4 only), causing `ECONNREFUSED` on all retries. Additionally, the retry loop now resolves to `''` on failure instead of `'0000'`, so only a genuine 4-digit response breaks the loop. Fix confirmed in `packages/electron/src/main.ts`.
 
@@ -74,11 +93,13 @@ All notable changes in chronological order. Most recent first.
 ## [0.1.5] — 2026-06-21 — Dock Badge & Connection Tracking
 
 ### Added
+
 - **Unread file badge** on macOS Dock — increments per `file:received`, resets on window focus
 - **Socket type tagging** — renderer connects with `query: { type: 'renderer' }`, phone with `query: { type: 'phone' }`; server counts only phones for device badge
 - **`app:setDockBadge` IPC** — renderer calls this to update Dock badge label
 
 ### Fixed
+
 - Electron renderer was being counted as a connected device
 
 ---
@@ -86,10 +107,12 @@ All notable changes in chronological order. Most recent first.
 ## [0.1.4] — 2026-06-17 — File Preview & UX Fixes
 
 ### Changed
+
 - **Preview button** now opens file in default app (`shell.openPath(filePath)`) instead of revealing the folder
 - **Open folder** icon retained separately to reveal the `DropLAN` folder in Finder
 
 ### Fixed
+
 - Duplicate file shown on upload — `registerFile()` now uses upsert logic (same filename → update existing)
 - Removed "Local URL" row from sidebar (was confusing; phones need QR not a raw URL)
 
@@ -98,6 +121,7 @@ All notable changes in chronological order. Most recent first.
 ## [0.1.3] — 2026-06-15 — Real-time File Watcher
 
 ### Added
+
 - `fs.watch` watcher on `~/Downloads/DropLAN` — files dropped via Finder or AirDrop appear in the UI without restarting the server
 - Hidden files (`.DS_Store`, `._*`, etc.) filtered from file list and watcher events
 
@@ -106,6 +130,7 @@ All notable changes in chronological order. Most recent first.
 ## [0.1.2] — 2026-06-10 — Electron Build Fixes
 
 ### Fixed
+
 - `npm run package:mac` DMG now builds correctly
 - `app:revealFile` opens file directly in default app
 - App icon (`icon.icns`) added
@@ -115,6 +140,7 @@ All notable changes in chronological order. Most recent first.
 ## [0.1.1] — 2026-06-07 — Core File Transfer
 
 ### Added
+
 - `POST /api/upload` — multer, multi-file, 500 GB limit, progress tracking via Socket.IO
 - `GET /api/files`, `DELETE /api/files/:id`, `GET /api/files/:id/download` (range-request support)
 - `file:received` Socket.IO event → Electron UI file list updates in real time

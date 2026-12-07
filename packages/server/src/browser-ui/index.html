@@ -469,6 +469,78 @@
       }
 
       .reconnect-reload-btn:hover { opacity: 0.85; }
+
+      /* ── Incoming from Mac (Send to Phone) ───────────────────────────── */
+      #incoming-section {
+        display: none;
+        margin-bottom: 20px;
+      }
+
+      #incoming-section.visible {
+        display: block;
+      }
+
+      #incoming-list {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      .incoming-item {
+        background: linear-gradient(135deg, rgba(124, 109, 250, 0.12), var(--surface));
+        border: 1px solid rgba(124, 109, 250, 0.45);
+        border-radius: var(--radius-sm);
+        padding: 12px 14px;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        animation: fadein 0.2s ease;
+      }
+
+      .incoming-actions {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-shrink: 0;
+      }
+
+      .incoming-download-btn {
+        background: var(--accent);
+        color: #fff;
+        border: none;
+        border-radius: 7px;
+        padding: 6px 12px;
+        font-size: 12px;
+        font-weight: 600;
+        text-decoration: none;
+        cursor: pointer;
+        transition: background 0.15s;
+      }
+
+      .incoming-download-btn:hover {
+        background: var(--accent-hover);
+      }
+
+      .incoming-download-btn.saved {
+        background: rgba(52, 211, 153, 0.15);
+        color: var(--success);
+        border: 1px solid rgba(52, 211, 153, 0.4);
+      }
+
+      .incoming-dismiss-btn {
+        background: none;
+        border: 1px solid var(--border);
+        color: var(--text-muted);
+        border-radius: 7px;
+        padding: 6px 9px;
+        font-size: 12px;
+        cursor: pointer;
+      }
+
+      .incoming-dismiss-btn:hover {
+        color: var(--text);
+        border-color: var(--text-muted);
+      }
     </style>
   </head>
   <body>
@@ -491,6 +563,14 @@
     </div>
 
     <div id="upload-queue"></div>
+
+    <!-- Incoming files pushed from Mac -->
+    <section id="incoming-section">
+      <div class="section-header">
+        <h3>📲 Incoming from Mac</h3>
+      </div>
+      <div id="incoming-list"></div>
+    </section>
 
     <!-- Files available for download -->
     <div class="section-header">
@@ -647,6 +727,108 @@
       // Initial load + auto-refresh every 10s
       loadFiles();
       setInterval(loadFiles, 10000);
+
+      /* ------------------------------------------------------------------ */
+      /*  Incoming from Mac (Send to Phone)                                   */
+      /* ------------------------------------------------------------------ */
+      const incomingMap = new Map();
+
+      function renderIncoming() {
+        const section = document.getElementById('incoming-section');
+        const list = document.getElementById('incoming-list');
+        if (!section || !list) return;
+
+        const items = Array.from(incomingMap.values());
+        if (items.length === 0) {
+          section.classList.remove('visible');
+          list.innerHTML = '';
+          return;
+        }
+
+        section.classList.add('visible');
+        list.innerHTML = '';
+        items.forEach((p) => {
+          const row = document.createElement('div');
+          row.className = 'incoming-item';
+
+          const icon = document.createElement('span');
+          icon.className = 'file-icon';
+          icon.textContent = fileIcon(p.name);
+
+          const info = document.createElement('div');
+          info.className = 'file-info';
+          const nameEl = document.createElement('div');
+          nameEl.className = 'file-name';
+          nameEl.textContent = p.name;
+          const metaEl = document.createElement('div');
+          metaEl.className = 'file-meta';
+          metaEl.textContent = `${formatBytes(p.size)} · Ready to save`;
+          info.appendChild(nameEl);
+          info.appendChild(metaEl);
+
+          const actions = document.createElement('div');
+          actions.className = 'incoming-actions';
+
+          const dl = document.createElement('a');
+          dl.className = p._saved ? 'incoming-download-btn saved' : 'incoming-download-btn';
+          dl.href = p.downloadUrl || `/api/push/${p.token}`;
+          dl.download = p.name;
+          dl.textContent = p._saved ? '✓ Saved' : '⬇ Save';
+          dl.addEventListener('click', () => {
+            p._saved = true;
+            dl.className = 'incoming-download-btn saved';
+            dl.textContent = '✓ Saved';
+            metaEl.textContent = `${formatBytes(p.size)} · Download started`;
+          });
+
+          const dismiss = document.createElement('button');
+          dismiss.className = 'incoming-dismiss-btn';
+          dismiss.textContent = '✕';
+          dismiss.title = 'Dismiss';
+          dismiss.addEventListener('click', () => {
+            incomingMap.delete(p.token);
+            renderIncoming();
+          });
+
+          actions.appendChild(dl);
+          actions.appendChild(dismiss);
+          row.appendChild(icon);
+          row.appendChild(info);
+          row.appendChild(actions);
+          list.appendChild(row);
+        });
+      }
+
+      function upsertIncoming(push) {
+        if (!push || !push.token) return;
+        const existing = incomingMap.get(push.token);
+        incomingMap.set(push.token, { ...push, _saved: existing?._saved || false });
+        renderIncoming();
+      }
+
+      function removeIncoming(token) {
+        if (incomingMap.delete(token)) {
+          renderIncoming();
+        }
+      }
+
+      async function loadPendingPushes() {
+        try {
+          const res = await fetch('/api/push/pending');
+          if (!res.ok) return;
+          const data = await res.json();
+          const serverTokens = new Set((data.pushes || []).map((p) => p.token));
+          for (const key of Array.from(incomingMap.keys())) {
+            if (!serverTokens.has(key)) incomingMap.delete(key);
+          }
+          (data.pushes || []).forEach(upsertIncoming);
+          renderIncoming();
+        } catch {
+          // Ignore transient fetch errors
+        }
+      }
+
+      loadPendingPushes();
 
       /* ------------------------------------------------------------------ */
       /*  Upload                                                              */
@@ -1376,6 +1558,7 @@
             socketConnected = true;
             hideReconnectOverlay();
             loadFiles(); // refresh file list from new server state
+            loadPendingPushes(); // sync any pushes missed while disconnected
             const zone = document.getElementById('drop-zone');
             const input = document.getElementById('file-input');
             if (zone && zone.dataset.stoppedByServer !== 'true') {
@@ -1418,6 +1601,16 @@
           // Server-side upload errors (disk full, permission denied, aborted, etc.)
           sock.on('upload:error', ({ message }) => {
             showToast(`⚠️ ${message}`, 'error');
+          });
+
+          // Mac → Phone file push
+          sock.on('file:push', (push) => {
+            upsertIncoming(push);
+            showToast(`📲 From Mac: ${push.name}`, 'success');
+          });
+
+          sock.on('push:cancelled', ({ token }) => {
+            removeIncoming(token);
           });
 
         };

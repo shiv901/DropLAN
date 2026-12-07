@@ -6,7 +6,16 @@
  * Electron discovers its port and exposes server info to the React UI via IPC.
  */
 
-import { app, BrowserWindow, ipcMain, utilityProcess, shell, Notification as ElectronNotification, dialog, powerSaveBlocker } from 'electron';
+import {
+  app,
+  BrowserWindow,
+  ipcMain,
+  utilityProcess,
+  shell,
+  Notification as ElectronNotification,
+  dialog,
+  powerSaveBlocker,
+} from 'electron';
 import { join } from 'path';
 import { get as httpGet } from 'http';
 import { networkInterfaces, hostname, homedir } from 'os';
@@ -112,7 +121,10 @@ async function waitForUrl(url: string, timeoutMs = 60_000): Promise<boolean> {
         resolve((res.statusCode ?? 500) < 500);
       });
       req.on('error', () => resolve(false));
-      req.setTimeout(1500, () => { req.destroy(); resolve(false); });
+      req.setTimeout(1500, () => {
+        req.destroy();
+        resolve(false);
+      });
     });
     if (ready) return true;
     await new Promise<void>((resolve) => setTimeout(resolve, 300));
@@ -130,7 +142,9 @@ async function fetchSessionCode(): Promise<string> {
       // but the server binds to 0.0.0.0 (IPv4 only), causing ECONNREFUSED.
       const req = httpGet(`http://127.0.0.1:${SERVER_PORT}/api/session-code`, (res) => {
         let data = '';
-        res.on('data', (chunk: Buffer) => { data += chunk.toString(); });
+        res.on('data', (chunk: Buffer) => {
+          data += chunk.toString();
+        });
         res.on('end', () => {
           try {
             const parsed = JSON.parse(data) as { code?: string };
@@ -141,7 +155,10 @@ async function fetchSessionCode(): Promise<string> {
         });
       });
       req.on('error', () => resolve(''));
-      req.setTimeout(800, () => { req.destroy(); resolve(''); });
+      req.setTimeout(800, () => {
+        req.destroy();
+        resolve('');
+      });
     });
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
@@ -239,10 +256,10 @@ function setupIpcHandlers(): void {
     const mdnsUrl = `http://${hostname()}.local:${SERVER_PORT}`;
     return {
       port: SERVER_PORT,
-      lanUrl,          // clean URL shown in sidebar (without PIN)
-      qrDataUrl,       // QR encodes lanUrl + ?c=PIN
+      lanUrl, // clean URL shown in sidebar (without PIN)
+      qrDataUrl, // QR encodes lanUrl + ?c=PIN
       hostname: hostname(),
-      sessionCode,     // 4-digit PIN shown in QR panel
+      sessionCode, // 4-digit PIN shown in QR panel
       mdnsUrl,
       downloadFolder: settings.downloadFolder,
     };
@@ -299,32 +316,32 @@ function setupIpcHandlers(): void {
     return app.getLoginItemSettings().openAtLogin;
   });
 
-  ipcMain.handle('app:saveSettings', async (_event, patch: Partial<AppSettings>): Promise<AppSettings> => {
-    const next = saveSettings(patch);
+  ipcMain.handle(
+    'app:saveSettings',
+    async (_event, patch: Partial<AppSettings>): Promise<AppSettings> => {
+      const next = saveSettings(patch);
 
-    // Apply loginItem change immediately
-    if ('launchAtLogin' in patch) {
-      app.setLoginItemSettings({ openAtLogin: next.launchAtLogin });
-    }
+      // Apply loginItem change immediately
+      if ('launchAtLogin' in patch) {
+        app.setLoginItemSettings({ openAtLogin: next.launchAtLogin });
+      }
 
-    // Apply download folder change immediately — notify the server
-    if ('downloadFolder' in patch && patch.downloadFolder) {
-      try {
-        await fetch(
-          `http://127.0.0.1:${SERVER_PORT}/api/admin/set-download-folder`,
-          {
+      // Apply download folder change immediately — notify the server
+      if ('downloadFolder' in patch && patch.downloadFolder) {
+        try {
+          await fetch(`http://127.0.0.1:${SERVER_PORT}/api/admin/set-download-folder`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ folder: patch.downloadFolder }),
-          }
-        );
-      } catch {
-        // Server may not be running yet — folder will be picked up on next start
+          });
+        } catch {
+          // Server may not be running yet — folder will be picked up on next start
+        }
       }
-    }
 
-    return next;
-  });
+      return next;
+    }
+  );
 
   ipcMain.handle('app:selectFolder', async (): Promise<string | null> => {
     if (!mainWindow) return null;
@@ -334,6 +351,16 @@ function setupIpcHandlers(): void {
     });
     if (result.canceled || result.filePaths.length === 0) return null;
     return result.filePaths[0] ?? null;
+  });
+
+  ipcMain.handle('app:selectFiles', async (): Promise<string[]> => {
+    if (!mainWindow) return [];
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: 'Select Files to Send',
+      properties: ['openFile', 'multiSelections'],
+    });
+    if (result.canceled) return [];
+    return result.filePaths;
   });
 }
 

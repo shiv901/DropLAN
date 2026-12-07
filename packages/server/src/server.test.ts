@@ -20,7 +20,11 @@ function callApp(
     headers?: Record<string, string>;
     body?: string;
   }
-): Promise<{ status: number; headers: Record<string, string | string[] | undefined>; body: string }> {
+): Promise<{
+  status: number;
+  headers: Record<string, string | string[] | undefined>;
+  body: string;
+}> {
   return new Promise((resolve) => {
     const reqSock = new PassThrough() as unknown as Socket;
     (reqSock as unknown as { remoteAddress: string }).remoteAddress = opts.remoteIp ?? '127.0.0.1';
@@ -173,6 +177,52 @@ describe('Server Auth, QR Auto-Login & Browser UI', () => {
       body: JSON.stringify({ folder: '/tmp' }),
     });
     expect(authedRemoteFolder.status).toBe(403);
+
+    // Send-to-Phone routes: unauthenticated remote -> 401; authenticated remote -> 403 on admin endpoints, 200 on pending
+    expect(
+      (await callApp(app, { method: 'GET', url: '/api/push/pending', remoteIp: '192.168.1.42' }))
+        .status
+    ).toBe(401);
+    expect(
+      (
+        await callApp(app, {
+          method: 'GET',
+          url: `/api/push/${'a'.repeat(48)}`,
+          remoteIp: '192.168.1.42',
+        })
+      ).status
+    ).toBe(401);
+    expect(
+      (
+        await callApp(app, {
+          method: 'POST',
+          url: '/api/push',
+          remoteIp: '192.168.1.42',
+          headers: { 'Content-Type': 'application/json', Cookie: authCookie },
+          body: JSON.stringify({ filePaths: ['/etc/passwd'] }),
+        })
+      ).status
+    ).toBe(403);
+    expect(
+      (
+        await callApp(app, {
+          method: 'GET',
+          url: '/api/pushes',
+          remoteIp: '192.168.1.42',
+          headers: { Cookie: authCookie },
+        })
+      ).status
+    ).toBe(403);
+    expect(
+      (
+        await callApp(app, {
+          method: 'GET',
+          url: '/api/push/pending',
+          remoteIp: '192.168.1.42',
+          headers: { Cookie: authCookie },
+        })
+      ).status
+    ).toBe(200);
   });
 
   it('authenticates via POST /api/auth with valid PIN and rejects wrong PIN', async () => {
@@ -221,5 +271,9 @@ describe('Server Auth, QR Auto-Login & Browser UI', () => {
     expect(indexHtml).toContain('acquireWakeLock');
     expect(indexHtml).toContain('upload-item-meta');
     expect(indexHtml).toContain('formatSpeed');
+    expect(indexHtml).toContain('incoming-section');
+    expect(indexHtml).toContain('/api/push/pending');
+    expect(indexHtml).toContain('file:push');
+    expect(indexHtml).toContain('push:cancelled');
   });
 });

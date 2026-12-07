@@ -6,10 +6,9 @@
  */
 
 import { Router, type Request, type Response } from 'express';
-import { createReadStream, unlinkSync, existsSync } from 'fs';
-import { statSync } from 'fs';
-import { basename } from 'path';
+import { unlinkSync, existsSync } from 'fs';
 import { listFiles, getFile, removeFile } from '../store/fileStore.js';
+import { streamFileWithRange } from '../utils/streamFile.js';
 import { logger } from '../logger.js';
 
 export function createFilesRouter(): Router {
@@ -47,40 +46,7 @@ export function createFilesRouter(): Router {
       return;
     }
 
-    const stat = statSync(file.diskPath);
-    const fileSize = stat.size;
-    const range = req.headers['range'];
-
-    // Sanitise the filename for Content-Disposition
-    const safeFilename = basename(file.name).replace(/[^\w\s. -]/g, '_');
-
-    if (range) {
-      // Handle HTTP range requests (resume / partial download)
-      const parts = range.replace(/bytes=/, '').split('-');
-      const start = parseInt(parts[0] ?? '0', 10);
-      const end = parts[1] ? parseInt(parts[1], 10) : fileSize - 1;
-      const chunkSize = end - start + 1;
-
-      res.writeHead(206, {
-        'Content-Range': `bytes ${start}-${end}/${fileSize}`,
-        'Accept-Ranges': 'bytes',
-        'Content-Length': chunkSize,
-        'Content-Type': 'application/octet-stream',
-        'Content-Disposition': `attachment; filename="${safeFilename}"`,
-      });
-
-      createReadStream(file.diskPath, { start, end }).pipe(res);
-    } else {
-      res.writeHead(200, {
-        'Content-Length': fileSize,
-        'Content-Type': 'application/octet-stream',
-        'Accept-Ranges': 'bytes',
-        'Content-Disposition': `attachment; filename="${safeFilename}"`,
-      });
-
-      createReadStream(file.diskPath).pipe(res);
-    }
-
+    streamFileWithRange(req, res, file.diskPath, file.name);
     logger.info(`Download started: ${file.name}`);
   });
 

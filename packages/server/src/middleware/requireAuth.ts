@@ -7,7 +7,7 @@
 import type { Request, Response, NextFunction } from 'express';
 import { getSessionFromCookie, isValidSession } from '../session.js';
 
-function isLocalhost(ip: string | undefined): boolean {
+export function isLocalhost(ip: string | undefined): boolean {
   return ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
 }
 

@@ -8,16 +8,17 @@ DropLAN uses a hybrid approach: React local state for UI concerns, Zustand store
 
 ### `App.tsx` — local React state
 
-| State | Type | Purpose |
-|---|---|---|
-| `serverInfo` | `ServerInfo \| null` | Port, LAN URL, QR data URL, session code |
-| `status` | `'connecting' \| 'connected' \| 'disconnected' \| 'stopped'` | UI connection state |
-| `socket` | `Socket \| null` | Active Socket.IO connection |
-| `connectedDevices` | `number` | Phone count from `server:connections` event |
-| `unreadCount` | `number` | Increments on `file:received`, resets on `window focus` |
-| `activeUploads` | `UploadProgress[]` | In-progress uploads shown in status area |
+| State              | Type                                                         | Purpose                                                 |
+| ------------------ | ------------------------------------------------------------ | ------------------------------------------------------- |
+| `serverInfo`       | `ServerInfo \| null`                                         | Port, LAN URL, QR data URL, session code                |
+| `status`           | `'connecting' \| 'connected' \| 'disconnected' \| 'stopped'` | UI connection state                                     |
+| `socket`           | `Socket \| null`                                             | Active Socket.IO connection                             |
+| `connectedDevices` | `number`                                                     | Phone count from `server:connections` event             |
+| `unreadCount`      | `number`                                                     | Increments on `file:received`, resets on `window focus` |
+| `activeUploads`    | `UploadProgress[]`                                           | In-progress uploads shown in status area                |
 
 ### Startup Sequence
+
 1. `useEffect` polls `window.electron.invoke('app:getServerInfo')` every 500ms (max 30 tries = 15s)
 2. On success: sets `serverInfo`, creates Socket.IO connection to `localhost:{port}` with `query: { type: 'renderer' }`
 3. Socket events drive state changes (`file:received`, `server:connections`, `upload:progress`)
@@ -27,6 +28,7 @@ DropLAN uses a hybrid approach: React local state for UI concerns, Zustand store
 > **`onFileCountChange` prop removed**: `FileList.tsx` previously accepted an `onFileCountChange(count)` callback used for dock-badge counting. This was replaced by the `file:received` socket event incrementing `unreadCount` in `App.tsx`. `FileList` no longer has this prop.
 
 ### Zustand Stores
+
 - `appStore.ts` — app-level state (server running status, settings)
 - `transferStore.ts` — upload transfer state
 - `uiStore.ts` — modal/drawer visibility
@@ -36,26 +38,42 @@ DropLAN uses a hybrid approach: React local state for UI concerns, Zustand store
 ## Server State (`packages/server`)
 
 ### `fileStore.ts` — in-memory file registry
+
 ```ts
-Map<string, StoredFile>   // keyed by UUID
+Map<string, StoredFile>; // keyed by UUID
 ```
+
 - Seeded from `~/Downloads/DropLAN` on startup (skips hidden files: `name.startsWith('.')`)
 - Updated on upload via `registerFile()`
 - Synced on external file drops via `fs.watch` watcher (calls `seedFromDisk` + emits `file:received`)
 - Upsert logic: same filename → updates existing entry instead of creating duplicate
 
 ### `deviceStore.ts` — phone registry
+
 ```ts
-Map<string, ConnectedDevice>   // keyed by stable device UUID
+Map<string, ConnectedDevice>; // keyed by stable device UUID
 ```
+
 - Device UUID persists in `droplan_device` cookie (1-year expiry)
 - Socket ID updates when a known device reconnects
 - Cleared on server restart
 
-### `session.ts` — session tokens
+### `pushStore.ts` — active Mac → phone push offers
+
 ```ts
-Set<string>   // 32-byte hex session tokens
+Map<string, PushOffer>; // keyed by 24-byte random hex token
 ```
+
+- Holds `{ token, fileName, filePath, size, targetDeviceId, createdAt, expiresAt, downloadedBy }`
+- 15-minute TTL (allows iOS Safari `Range` probes without burning the token on 1st hit)
+- Cleared on expiry, explicit `DELETE /api/push/:token`, or server restart
+
+### `session.ts` — session tokens
+
+```ts
+Set<string>; // 32-byte hex session tokens
+```
+
 - `SESSION_CODE` = 4-digit PIN (new on every restart)
 - `createSession()` adds a token; `isValidSession()` checks membership
 - Cleared on restart — phones must re-authenticate
@@ -65,6 +83,7 @@ Set<string>   // 32-byte hex session tokens
 ## IPC Contract (`packages/types/src/ipc.ts`)
 
 ### Invoke channels (renderer → main)
+
 ```ts
 'app:getServerInfo'    → ServerInfo
 'app:revealFile'       → void  (opens file in default app)
@@ -74,9 +93,11 @@ Set<string>   // 32-byte hex session tokens
 'app:quit'             → void
 'app:getVersion'       → string
 'app:openDevTools'     → void
+'app:selectFiles'      → string[]  (native multi-file picker for Send to Phone)
 ```
 
 ### Send channels (main → renderer)
+
 ```ts
 'server:status'        → ServerStatusMessage
 'file:received'        → ReceivedFile
@@ -86,6 +107,7 @@ Set<string>   // 32-byte hex session tokens
 ```
 
 ### `ServerInfo` shape
+
 ```ts
 {
   port: number;

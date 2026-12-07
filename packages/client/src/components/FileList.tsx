@@ -29,12 +29,29 @@ function timeAgo(iso: string): string {
 function fileIcon(name: string): string {
   const ext = name.split('.').pop()?.toLowerCase() ?? '';
   const icons: Record<string, string> = {
-    pdf: '📄', doc: '📝', docx: '📝', xls: '📊', xlsx: '📊',
-    jpg: '🖼️', jpeg: '🖼️', png: '🖼️', gif: '🖼️', webp: '🖼️', heic: '🖼️',
-    mp4: '🎬', mov: '🎬', avi: '🎬', mkv: '🎬',
-    mp3: '🎵', m4a: '🎵', wav: '🎵',
-    zip: '🗜️', rar: '🗜️', '7z': '🗜️',
-    txt: '📄', md: '📄',
+    pdf: '📄',
+    doc: '📝',
+    docx: '📝',
+    xls: '📊',
+    xlsx: '📊',
+    jpg: '🖼️',
+    jpeg: '🖼️',
+    png: '🖼️',
+    gif: '🖼️',
+    webp: '🖼️',
+    heic: '🖼️',
+    mp4: '🎬',
+    mov: '🎬',
+    avi: '🎬',
+    mkv: '🎬',
+    mp3: '🎵',
+    m4a: '🎵',
+    wav: '🎵',
+    zip: '🗜️',
+    rar: '🗜️',
+    '7z': '🗜️',
+    txt: '📄',
+    md: '📄',
   };
   return icons[ext] ?? '📎';
 }
@@ -46,11 +63,21 @@ interface Props {
   serverPort: number;
   socket: Socket | null;
   disabled?: boolean;
+  canSendToPhone?: boolean;
   /** Called when user clicks Open Folder — fires app:openDownloadFolder IPC */
   onOpenFolder?: () => void;
+  /** Called when user clicks Send to Phone on a file row */
+  onSendToPhone?: (diskPath: string) => void;
 }
 
-export function FileList({ serverPort, socket, disabled = false, onOpenFolder }: Props): JSX.Element {
+export function FileList({
+  serverPort,
+  socket,
+  disabled = false,
+  canSendToPhone = false,
+  onOpenFolder,
+  onSendToPhone,
+}: Props): JSX.Element {
   const [files, setFiles] = useState<ReceivedFile[]>([]);
   const [loading, setLoading] = useState(true);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -117,11 +144,17 @@ export function FileList({ serverPort, socket, disabled = false, onOpenFolder }:
     try {
       await fetch(`${baseUrl}/api/files/${id}`, { method: 'DELETE' });
       setFiles((prev) => prev.filter((f) => f.id !== id));
-    } catch { /* ignore */ }
+    } catch {
+      /* ignore */
+    }
   };
 
   if (loading) {
-    return <div className="file-list-empty"><div className="spinner" /></div>;
+    return (
+      <div className="file-list-empty">
+        <div className="spinner" />
+      </div>
+    );
   }
 
   return (
@@ -129,7 +162,9 @@ export function FileList({ serverPort, socket, disabled = false, onOpenFolder }:
       {/* Header row with file count + open folder button */}
       <div className="file-list-toolbar">
         <span className="file-list-count">
-          {files.length === 0 ? 'No files yet' : `${files.length} file${files.length !== 1 ? 's' : ''}`}
+          {files.length === 0
+            ? 'No files yet'
+            : `${files.length} file${files.length !== 1 ? 's' : ''}`}
         </span>
         {isElectron && onOpenFolder && (
           <button
@@ -154,10 +189,15 @@ export function FileList({ serverPort, socket, disabled = false, onOpenFolder }:
           {files.map((file) => {
             const isPendingDelete = confirmDeleteId === file.id;
             return (
-              <div key={file.id} className={`file-item${isPendingDelete ? ' file-item--confirm' : ''}`}>
+              <div
+                key={file.id}
+                className={`file-item${isPendingDelete ? ' file-item--confirm' : ''}`}
+              >
                 <span className="file-item-icon">{fileIcon(file.name)}</span>
                 <div className="file-item-info">
-                  <div className="file-item-name" title={file.name}>{file.name}</div>
+                  <div className="file-item-name" title={file.name}>
+                    {file.name}
+                  </div>
                   <div className="file-item-meta">
                     {formatBytes(file.size)} · {timeAgo(file.receivedAt)}
                   </div>
@@ -183,12 +223,29 @@ export function FileList({ serverPort, socket, disabled = false, onOpenFolder }:
                   </div>
                 ) : (
                   <div className="file-item-actions">
+                    {!disabled && isElectron && file.diskPath && onSendToPhone && (
+                      <button
+                        id={`send-${file.id}`}
+                        className="file-action-btn file-action-send"
+                        disabled={!canSendToPhone}
+                        onClick={() => {
+                          if (file.diskPath) onSendToPhone(file.diskPath);
+                        }}
+                        title={
+                          canSendToPhone ? 'Send to connected phone' : 'Connect a phone to send'
+                        }
+                      >
+                        📲
+                      </button>
+                    )}
                     {!disabled && isElectron && file.diskPath && (
                       /* In Electron: open in default app (Preview/Photos/QuickTime) */
                       <button
                         id={`open-${file.id}`}
                         className="file-action-btn file-action-reveal"
-                        onClick={() => revealInFinder(file.diskPath!)}
+                        onClick={() => {
+                          if (file.diskPath) revealInFinder(file.diskPath);
+                        }}
                         title="Open in default app"
                       >
                         👁
