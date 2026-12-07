@@ -6,7 +6,7 @@
  * Electron discovers its port and exposes server info to the React UI via IPC.
  */
 
-import { app, BrowserWindow, ipcMain, utilityProcess, shell, Notification as ElectronNotification, dialog } from 'electron';
+import { app, BrowserWindow, ipcMain, utilityProcess, shell, Notification as ElectronNotification, dialog, powerSaveBlocker } from 'electron';
 import { join } from 'path';
 import { get as httpGet } from 'http';
 import { networkInterfaces, hostname, homedir } from 'os';
@@ -15,6 +15,22 @@ import QRCode from 'qrcode';
 import type { ServerStatusMessage, ServerInfo, AppSettings } from '@droplan/types';
 
 let mainWindow: BrowserWindow | null = null;
+let powerSaveId: number | null = null;
+let powerSaveMode: 'off' | 'sharing' | 'transfer' = 'off';
+
+function setPowerSaveMode(mode: 'off' | 'sharing' | 'transfer'): void {
+  if (mode === powerSaveMode) return;
+  if (powerSaveId !== null && powerSaveBlocker.isStarted(powerSaveId)) {
+    powerSaveBlocker.stop(powerSaveId);
+  }
+  powerSaveId = null;
+  powerSaveMode = mode;
+  if (mode === 'sharing') {
+    powerSaveId = powerSaveBlocker.start('prevent-app-suspension');
+  } else if (mode === 'transfer') {
+    powerSaveId = powerSaveBlocker.start('prevent-display-sleep');
+  }
+}
 
 /** Port where the Express server is running (set via env or default 3000) */
 const SERVER_PORT = parseInt(process.env['SERVER_PORT'] ?? '3000', 10);
@@ -87,22 +103,26 @@ const lanUrl = `http://${lanIp}:${SERVER_PORT}`;
  * Uses Node's built-in http module (always available in Electron main process),
  * not global fetch which may be unavailable or behave differently.
  */
-async function waitForUrl(url: string, timeoutMs = 30_000): Promise<void> {
+async function waitForUrl(url: string, timeoutMs = 60_000): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const ready = await new Promise<boolean>((resolve) => {
-      const req = httpGet(url, () => { resolve(true); });
+      const req = httpGet(url, (res) => {
+        res.resume();
+        resolve((res.statusCode ?? 500) < 500);
+      });
       req.on('error', () => resolve(false));
-      req.setTimeout(1000, () => { req.destroy(); resolve(false); });
+      req.setTimeout(1500, () => { req.destroy(); resolve(false); });
     });
-    if (ready) return;
+    if (ready) return true;
     await new Promise<void>((resolve) => setTimeout(resolve, 300));
   }
+  return false;
 }
 
 /** Fetch the session PIN from the local server, retrying until the server is ready */
 async function fetchSessionCode(): Promise<string> {
-  const maxAttempts = 20; // up to 10 s (20 × 500 ms)
+  const maxAttempts = 5; // quick per-call probe; QRPanel polls until sessionCode is non-empty
 
   const tryOnce = (): Promise<string> =>
     new Promise((resolve) => {
@@ -114,7 +134,6 @@ async function fetchSessionCode(): Promise<string> {
         res.on('end', () => {
           try {
             const parsed = JSON.parse(data) as { code?: string };
-            // Validate: must be a 4-digit numeric string
             resolve(/^\d{4}$/.test(parsed.code ?? '') ? (parsed.code as string) : '');
           } catch {
             resolve('');
@@ -128,11 +147,10 @@ async function fetchSessionCode(): Promise<string> {
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     const code = await tryOnce();
     if (code) return code;
-    // Wait before retrying (server may not be ready yet)
-    await new Promise<void>((r) => setTimeout(r, 500));
+    await new Promise<void>((r) => setTimeout(r, 300));
   }
 
-  return '0000'; // unreachable in normal operation
+  return '';
 }
 
 /* ------------------------------------------------------------------ */
@@ -163,14 +181,26 @@ async function createWindow(): Promise<void> {
   // In dev: load Vite dev server. In production: load from extraResources.
   const devUrl = process.env['VITE_DEV_SERVER_URL'];
   if (devUrl) {
+    let retries = 0;
+    mainWindow.webContents.on('did-fail-load', (_e, errorCode, _desc, validatedURL) => {
+      if (errorCode === -3 || !mainWindow || retries >= 30) return; // -3 = ERR_ABORTED
+      if (validatedURL === devUrl || validatedURL.startsWith(devUrl)) {
+        retries++;
+        setTimeout(() => {
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            void mainWindow.loadURL(devUrl);
+          }
+        }, 500);
+      }
+    });
     await waitForUrl(devUrl);
-    mainWindow.loadURL(devUrl);
+    void mainWindow.loadURL(devUrl);
     mainWindow.webContents.openDevTools({ mode: 'detach' });
   } else {
     // extraResources puts the client build at Resources/client/
     const clientIndex = app.isPackaged
       ? join(process.resourcesPath, 'client', 'index.html')
-      : join(__dirname, '..', 'client', 'dist', 'index.html');
+      : join(__dirname, '..', '..', 'packages', 'client', 'dist', 'index.html');
     void mainWindow.loadFile(clientIndex);
   }
 
@@ -198,13 +228,14 @@ function setupIpcHandlers(): void {
   ipcMain.handle('app:getServerInfo', async (): Promise<ServerInfo> => {
     const settings = loadSettings();
     const sessionCode = await fetchSessionCode();
-    // QR URL includes the PIN so scanning auto-authenticates the phone
-    const qrUrl = `${lanUrl}?c=${sessionCode}`;
-    const qrDataUrl = await QRCode.toDataURL(qrUrl, {
-      width: 200,
-      margin: 2,
-      color: { dark: '#ffffff', light: '#00000000' },
-    });
+    // Never generate a QR code without a valid session PIN
+    const qrDataUrl = sessionCode
+      ? await QRCode.toDataURL(`${lanUrl}?c=${sessionCode}`, {
+          width: 200,
+          margin: 2,
+          color: { dark: '#ffffff', light: '#00000000' },
+        })
+      : '';
     const mdnsUrl = `http://${hostname()}.local:${SERVER_PORT}`;
     return {
       port: SERVER_PORT,
@@ -252,6 +283,10 @@ function setupIpcHandlers(): void {
   // Update the Dock icon badge (file count). Empty string clears the badge.
   ipcMain.handle('app:setDockBadge', (_event, label: string) => {
     app.dock?.setBadge(label);
+  });
+
+  ipcMain.handle('app:setPowerSave', (_event, mode: 'off' | 'sharing' | 'transfer') => {
+    setPowerSaveMode(mode);
   });
 
   // ── Settings IPC ─────────────────────────────────────────────────────────
@@ -313,8 +348,8 @@ function setupIpcHandlers(): void {
  */
 async function startProductionServer(): Promise<void> {
   const serverMain = app.isPackaged
-    ? join(process.resourcesPath, 'server', 'main.js')
-    : join(__dirname, '..', 'server', 'main.js');
+    ? join(process.resourcesPath, 'server', 'server.cjs')
+    : join(__dirname, '..', 'server', 'server.cjs');
 
   const settings = loadSettings();
 
@@ -331,7 +366,7 @@ async function startProductionServer(): Promise<void> {
   proc.stderr?.on('data', (d: Buffer) => process.stderr.write(d));
 
   // Wait for the server to accept connections before opening the window
-  await waitForUrl(`http://localhost:${SERVER_PORT}/api/health`);
+  await waitForUrl(`http://127.0.0.1:${SERVER_PORT}/api/health`);
 
   app.on('before-quit', () => {
     proc.kill();
@@ -344,6 +379,7 @@ async function startProductionServer(): Promise<void> {
 
 function setupEventHandlers(): void {
   app.on('ready', () => {
+    setPowerSaveMode('sharing');
     setupIpcHandlers();
     const startup = async () => {
       // In production (no Vite URL), start the Express server via utilityProcess
@@ -355,6 +391,10 @@ function setupEventHandlers(): void {
     startup().catch((err: unknown) => {
       console.error('[electron] Startup failed:', err);
     });
+  });
+
+  app.on('before-quit', () => {
+    setPowerSaveMode('off');
   });
 
   app.on('window-all-closed', () => {

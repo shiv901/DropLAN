@@ -40,7 +40,7 @@ function fileIcon(name: string): string {
 }
 
 /** True when running inside the Electron shell (contextBridge exposed) */
-const isElectron = !!window.electron;
+const isElectron = typeof window !== 'undefined' && !!window.electron;
 
 interface Props {
   serverPort: number;

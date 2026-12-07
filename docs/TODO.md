@@ -1,6 +1,12 @@
 # TODO & Roadmap
 
-Priority: 🟠 High → 🟡 Medium → 🟢 Future/Parked
+Priority: 🔴 Critical → 🟠 High → 🟡 Medium → 🟢 Future/Parked
+
+---
+
+## 🔴 Critical
+
+- [x] **Retry on failed large file upload** — fixed: added resumable 8 MB chunked uploads (`/api/upload/chunk`, `/api/upload/complete`, `DELETE /api/upload/chunk/:uploadId`), disabled Node 5-min `requestTimeout`/`timeout`, cleaned up partial files & `activeUploads` on abort/error, added auto-retry + manual `↻ Resume (pct%)` + `✕ Dismiss`, `abort`/`timeout`/`401` XHR handlers, max-2 upload queue, and `File` readability check
 
 ---
 

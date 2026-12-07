@@ -208,8 +208,15 @@
         color: var(--error);
       }
 
-      .retry-btn {
+      .upload-actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
         margin-top: 6px;
+      }
+
+      .retry-btn,
+      .dismiss-btn {
         background: none;
         border: 1px solid var(--accent);
         color: var(--accent);
@@ -223,6 +230,15 @@
 
       .retry-btn:hover {
         background: rgba(124, 109, 250, 0.12);
+      }
+
+      .dismiss-btn {
+        border-color: var(--border);
+        color: var(--text-muted);
+      }
+
+      .dismiss-btn:hover {
+        background: rgba(255, 255, 255, 0.06);
       }
 
       .progress-bar {
@@ -662,14 +678,149 @@
         }
       });
 
-      function uploadFiles(fileList) {
-        Array.from(fileList).forEach((file) => uploadSingleFile(file));
+      const CHUNK_SIZE = 8 * 1024 * 1024; // 8 MB chunks for large files
+      const CHUNK_THRESHOLD = 16 * 1024 * 1024; // use single-shot POST up to 16 MB
+      const MAX_CONCURRENT_UPLOADS = 2;
+      const MAX_CHUNK_AUTO_RETRIES = 2;
+      const uploadTaskQueue = [];
+      const pausedForReconnect = new Set();
+      let activeUploadCount = 0;
+      let wakeLockSentinel = null;
+      let socketConnected = false;
+
+      async function acquireWakeLock() {
+        if (!navigator.wakeLock?.request || wakeLockSentinel) return;
+        try {
+          wakeLockSentinel = await navigator.wakeLock.request('screen');
+          wakeLockSentinel.addEventListener('release', () => {
+            wakeLockSentinel = null;
+          });
+        } catch {
+          // Ignore: unsupported or non-secure context
+        }
       }
 
-      function uploadSingleFile(file) {
-        const itemId = 'u-' + Math.random().toString(36).slice(2);
+      function releaseWakeLock() {
+        if (!wakeLockSentinel) return;
+        wakeLockSentinel.release().catch(() => {});
+        wakeLockSentinel = null;
+      }
 
-        // Add item to queue UI
+      function resumePausedUploads() {
+        if (pausedForReconnect.size === 0) return;
+        const list = Array.from(pausedForReconnect);
+        pausedForReconnect.clear();
+        list.forEach((state) => {
+          if (state.cancelled) return;
+          state.item.querySelector('.upload-actions')?.remove();
+          const statusEl = document.getElementById(`${state.itemId}-status`);
+          if (statusEl) {
+            statusEl.className = 'upload-item-status uploading';
+            statusEl.textContent = 'Resuming…';
+          }
+          enqueueUpload(() => runUpload(state));
+        });
+      }
+
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') {
+          if (activeUploadCount > 0 || uploadTaskQueue.length > 0) {
+            void acquireWakeLock();
+          }
+          if (socketConnected) resumePausedUploads();
+        }
+      });
+
+      window.addEventListener('online', () => {
+        if (socketConnected) resumePausedUploads();
+      });
+
+      function genUploadId() {
+        return (
+          'up_' +
+          Date.now().toString(36) +
+          '_' +
+          Math.random().toString(36).slice(2, 10)
+        );
+      }
+
+      function showSessionExpiredOverlay() {
+        const overlay = document.getElementById('reconnect-overlay');
+        const titleEl = document.getElementById('reconnect-title');
+        const subtitleEl = document.getElementById('reconnect-subtitle');
+        const reloadBtn = document.getElementById('reconnect-reload-btn');
+        if (titleEl) titleEl.textContent = 'Session expired';
+        if (subtitleEl) {
+          subtitleEl.textContent = 'DropLAN was restarted. Re-scan the QR code or tap Reload.';
+        }
+        if (reloadBtn) reloadBtn.style.display = 'block';
+        if (overlay) overlay.style.display = 'flex';
+      }
+
+      async function fetchWithTimeout(url, opts = {}, timeoutMs = 20000) {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+        try {
+          return await fetch(url, { ...opts, signal: ctrl.signal });
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+
+      let loadFilesTimer = null;
+      function scheduleLoadFiles() {
+        clearTimeout(loadFilesTimer);
+        loadFilesTimer = setTimeout(() => loadFiles(), 800);
+      }
+
+      async function verifyFileReadable(file) {
+        if (file.size === 0) return true;
+        let timer;
+        try {
+          const readPromise = file.slice(0, Math.min(64, file.size)).arrayBuffer();
+          const timeoutPromise = new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error('Read timeout')), 10000);
+          });
+          await Promise.race([readPromise, timeoutPromise]);
+          return true;
+        } catch {
+          return false;
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+
+      function uploadFiles(fileList) {
+        Array.from(fileList).forEach((file) => createUploadEntry(file));
+      }
+
+      function pumpUploadQueue() {
+        while (activeUploadCount < MAX_CONCURRENT_UPLOADS && uploadTaskQueue.length > 0) {
+          const run = uploadTaskQueue.shift();
+          activeUploadCount++;
+          void acquireWakeLock();
+          Promise.resolve()
+            .then(() => run())
+            .catch(() => {})
+            .finally(() => {
+              activeUploadCount = Math.max(0, activeUploadCount - 1);
+              pumpUploadQueue();
+              if (activeUploadCount === 0 && uploadTaskQueue.length === 0) {
+                releaseWakeLock();
+              }
+            });
+        }
+      }
+
+      function enqueueUpload(fn) {
+        uploadTaskQueue.push(fn);
+        pumpUploadQueue();
+      }
+
+      function createUploadEntry(file) {
+        const itemId = 'u-' + Math.random().toString(36).slice(2);
+        const uploadId = genUploadId();
+
         const item = document.createElement('div');
         item.className = 'upload-item';
         item.id = itemId;
@@ -677,87 +828,427 @@
           <div class="upload-item-header">
             <span class="upload-item-name" title="${escHtml(file.name)}">${fileIcon(file.name)} ${escHtml(file.name)}</span>
             <span class="upload-item-size">${formatBytes(file.size)}</span>
-            <span class="upload-item-status uploading" id="${itemId}-status">Starting…</span>
+            <span class="upload-item-status uploading" id="${itemId}-status">Queued…</span>
           </div>
           <div class="progress-bar">
             <div class="progress-fill" id="${itemId}-fill"></div>
           </div>`;
         uploadQueue.prepend(item);
 
-        const formData = new FormData();
-        formData.append('files', file);
+        const state = {
+          item,
+          itemId,
+          uploadId,
+          file,
+          cancelled: false,
+          isChunked: file.size > CHUNK_THRESHOLD,
+          lastPct: 0,
+        };
 
-        const xhr = new XMLHttpRequest();
-        xhr.open('POST', '/api/upload');
-
-        // Speed tracking — rolling window over the last ~1 second
-        let lastLoaded = 0;
-        let lastTime = Date.now();
-        let speedBps = 0;
-
-        xhr.upload.addEventListener('progress', (e) => {
-          if (!e.lengthComputable) return;
-
-          const pct = Math.round((e.loaded / e.total) * 100);
-          document.getElementById(`${itemId}-fill`).style.width = pct + '%';
-
-          const now = Date.now();
-          const dt = (now - lastTime) / 1000; // seconds since last update
-          if (dt >= 0.5) {
-            speedBps = (e.loaded - lastLoaded) / dt;
-            lastLoaded = e.loaded;
-            lastTime = now;
-          }
-
-          const statusEl = document.getElementById(`${itemId}-status`);
-          if (statusEl) {
-            const loaded = formatBytes(e.loaded);
-            const total = formatBytes(e.total);
-            const speed = speedBps > 0 ? ' · ' + formatBytes(speedBps) + '/s' : '';
-            statusEl.textContent = `${pct}% · ${loaded} / ${total}${speed}`;
-          }
-        });
-
-        xhr.addEventListener('load', () => {
-          const statusEl = document.getElementById(`${itemId}-status`);
-          const fillEl = document.getElementById(`${itemId}-fill`);
-          if (xhr.status >= 200 && xhr.status < 300) {
-            statusEl.textContent = '✓ Done';
-            statusEl.className = 'upload-item-status done';
-            fillEl.style.width = '100%';
-            showToast(`✓ ${file.name} uploaded`);
-            setTimeout(() => loadFiles(), 500);
-            setTimeout(() => item.remove(), 5000);
-          } else {
-            statusEl.textContent = '✗ Failed';
-            statusEl.className = 'upload-item-status error';
-            addRetryButton(item, file);
-            showToast(`✗ Failed to upload ${file.name}`, 'error');
-          }
-        });
-
-        xhr.addEventListener('error', () => {
-          const statusEl = document.getElementById(`${itemId}-status`);
-          statusEl.textContent = '✗ Network error';
-          statusEl.className = 'upload-item-status error';
-          addRetryButton(item, file);
-          showToast(`✗ Network error uploading ${file.name}`, 'error');
-        });
-
-        xhr.send(formData);
+        enqueueUpload(() => runUpload(state));
       }
 
-      function addRetryButton(item, file) {
-        // Remove any existing retry button first (avoid duplicates on multiple errors)
-        item.querySelector('.retry-btn')?.remove();
-        const btn = document.createElement('button');
-        btn.className = 'retry-btn';
-        btn.textContent = '↻ Retry';
-        btn.onclick = () => {
-          item.remove();
-          uploadSingleFile(file);
+      function updateProgressUI(state, loadedBytes, speedBps) {
+        const total = state.file.size || 1;
+        const pct = Math.min(100, Math.round((loadedBytes / total) * 100));
+        state.lastPct = pct;
+
+        const fillEl = document.getElementById(`${state.itemId}-fill`);
+        if (fillEl) fillEl.style.width = pct + '%';
+
+        const statusEl = document.getElementById(`${state.itemId}-status`);
+        if (statusEl) {
+          const loaded = formatBytes(loadedBytes);
+          const totalStr = formatBytes(state.file.size);
+          const speed = speedBps > 0 ? ' · ' + formatBytes(speedBps) + '/s' : '';
+          statusEl.className = 'upload-item-status uploading';
+          statusEl.textContent = `${pct}% · ${loaded} / ${totalStr}${speed}`;
+        }
+      }
+
+      function markUploadSuccess(state) {
+        pausedForReconnect.delete(state);
+        const statusEl = document.getElementById(`${state.itemId}-status`);
+        const fillEl = document.getElementById(`${state.itemId}-fill`);
+        state.item.querySelector('.upload-actions')?.remove();
+        if (statusEl) {
+          statusEl.textContent = '✓ Done';
+          statusEl.className = 'upload-item-status done';
+        }
+        if (fillEl) fillEl.style.width = '100%';
+        showToast(`✓ ${state.file.name} uploaded`);
+        scheduleLoadFiles();
+        setTimeout(() => state.item.remove(), 5000);
+      }
+
+      function markUploadFailed(state, label, toastMsg, allowRetry = true, autoResume = false) {
+        if (state.cancelled) return;
+        if (allowRetry && autoResume) {
+          pausedForReconnect.add(state);
+        } else {
+          pausedForReconnect.delete(state);
+        }
+        const statusEl = document.getElementById(`${state.itemId}-status`);
+        if (statusEl) {
+          statusEl.textContent =
+            allowRetry && autoResume && !socketConnected
+              ? `⏸ Paused (${state.lastPct}%) — resumes on reconnect`
+              : label;
+          statusEl.className = 'upload-item-status error';
+        }
+        addUploadActions(state, allowRetry);
+        if (toastMsg) showToast(toastMsg, 'error');
+      }
+
+      function addUploadActions(state, allowRetry) {
+        state.item.querySelector('.upload-actions')?.remove();
+        const actions = document.createElement('div');
+        actions.className = 'upload-actions';
+
+        if (allowRetry) {
+          const retryBtn = document.createElement('button');
+          retryBtn.className = 'retry-btn';
+          retryBtn.textContent = state.isChunked && state.lastPct > 0
+            ? `↻ Resume (${state.lastPct}%)`
+            : '↻ Retry';
+          retryBtn.onclick = () => {
+            pausedForReconnect.delete(state);
+            actions.remove();
+            const statusEl = document.getElementById(`${state.itemId}-status`);
+            if (statusEl) {
+              statusEl.className = 'upload-item-status uploading';
+              statusEl.textContent = 'Queued…';
+            }
+            enqueueUpload(() => runUpload(state));
+          };
+          actions.appendChild(retryBtn);
+        }
+
+        const dismissBtn = document.createElement('button');
+        dismissBtn.className = 'dismiss-btn';
+        dismissBtn.textContent = '✕ Dismiss';
+        dismissBtn.onclick = () => {
+          state.cancelled = true;
+          pausedForReconnect.delete(state);
+          state.abortActive?.();
+          if (state.isChunked) {
+            fetch(`/api/upload/chunk/${state.uploadId}`, { method: 'DELETE' }).catch(() => {});
+          }
+          state.item.remove();
         };
-        item.appendChild(btn);
+        actions.appendChild(dismissBtn);
+
+        state.item.appendChild(actions);
+      }
+
+      async function runUpload(state) {
+        if (state.cancelled) return;
+
+        const statusEl = document.getElementById(`${state.itemId}-status`);
+        if (statusEl) {
+          statusEl.className = 'upload-item-status uploading';
+          statusEl.textContent = 'Starting…';
+        }
+
+        const readable = await verifyFileReadable(state.file);
+        if (!readable) {
+          markUploadFailed(
+            state,
+            '✗ File handle expired — re-select file',
+            `✗ ${state.file.name} expired in browser — please pick it again`,
+            false
+          );
+          return;
+        }
+
+        if (state.isChunked) {
+          await uploadChunkedFile(state);
+        } else {
+          await uploadSmallFile(state);
+        }
+      }
+
+      function uploadSmallFile(state) {
+        return new Promise((resolve) => {
+          const { file } = state;
+          const formData = new FormData();
+          formData.append('files', file);
+
+          const xhr = new XMLHttpRequest();
+          xhr.open('POST', '/api/upload');
+          xhr.timeout = 45000;
+
+          let lastLoaded = 0;
+          let lastTime = Date.now();
+          let speedBps = 0;
+          let settled = false;
+          let stallTimer = null;
+
+          const finish = (cb) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(stallTimer);
+            state.abortActive = null;
+            cb();
+            resolve();
+          };
+
+          const resetWatchdog = () => {
+            clearTimeout(stallTimer);
+            stallTimer = setTimeout(() => {
+              if (settled) return;
+              try { xhr.abort(); } catch {}
+              finish(() =>
+                markUploadFailed(state, '✗ Stalled / timed out', `✗ Timed out uploading ${file.name}`, true, true)
+              );
+            }, 45000);
+          };
+
+          state.abortActive = () => {
+            try { xhr.abort(); } catch {}
+            finish(() => {});
+          };
+
+          resetWatchdog();
+
+          xhr.upload.addEventListener('progress', (e) => {
+            resetWatchdog();
+            if (!e.lengthComputable) return;
+            const now = Date.now();
+            const dt = (now - lastTime) / 1000;
+            if (dt >= 0.5) {
+              speedBps = (e.loaded - lastLoaded) / dt;
+              lastLoaded = e.loaded;
+              lastTime = now;
+            }
+            updateProgressUI(state, e.loaded, speedBps);
+          });
+
+          xhr.addEventListener('load', () => {
+            if (xhr.status >= 200 && xhr.status < 300) {
+              finish(() => markUploadSuccess(state));
+            } else if (xhr.status === 401) {
+              finish(() => {
+                showSessionExpiredOverlay();
+                markUploadFailed(state, '✗ Session expired', null, false);
+              });
+            } else {
+              let msg = '✗ Failed';
+              try {
+                const body = JSON.parse(xhr.responseText);
+                if (body && body.error) msg = `✗ ${body.error}`;
+              } catch {}
+              finish(() => markUploadFailed(state, msg, `✗ Failed to upload ${file.name}`));
+            }
+          });
+
+          xhr.addEventListener('error', () => {
+            finish(() =>
+              markUploadFailed(state, '✗ Network error', `✗ Network error uploading ${file.name}`, true, true)
+            );
+          });
+
+          xhr.addEventListener('abort', () => {
+            finish(() =>
+              markUploadFailed(state, '✗ Upload aborted', `✗ Upload aborted: ${file.name}`, true, true)
+            );
+          });
+
+          xhr.addEventListener('timeout', () => {
+            finish(() =>
+              markUploadFailed(state, '✗ Timed out', `✗ Timed out uploading ${file.name}`, true, true)
+            );
+          });
+
+          xhr.send(formData);
+        });
+      }
+
+      function sendChunk(state, offset, slice) {
+        return new Promise((resolve) => {
+          const xhr = new XMLHttpRequest();
+          xhr.open('POST', '/api/upload/chunk');
+          xhr.timeout = 45000;
+          xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+          xhr.setRequestHeader('X-Upload-Id', state.uploadId);
+          xhr.setRequestHeader('X-File-Name', encodeURIComponent(state.file.name));
+          xhr.setRequestHeader('X-File-Size', String(state.file.size));
+          xhr.setRequestHeader('X-Chunk-Offset', String(offset));
+
+          let lastLoaded = 0;
+          let lastTime = Date.now();
+          let speedBps = 0;
+          let settled = false;
+          let stallTimer = null;
+
+          const done = (result) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(stallTimer);
+            state.abortActive = null;
+            resolve(result);
+          };
+
+          const resetWatchdog = () => {
+            clearTimeout(stallTimer);
+            stallTimer = setTimeout(() => {
+              if (settled) return;
+              try { xhr.abort(); } catch {}
+              done({ ok: false, status: 0, retryable: true, reason: 'Chunk stalled' });
+            }, 30000);
+          };
+
+          state.abortActive = () => {
+            try { xhr.abort(); } catch {}
+            done({ ok: false, status: 0, retryable: false, reason: 'Cancelled' });
+          };
+
+          resetWatchdog();
+
+          xhr.upload.addEventListener('progress', (e) => {
+            resetWatchdog();
+            if (!e.lengthComputable) return;
+            const now = Date.now();
+            const dt = (now - lastTime) / 1000;
+            if (dt >= 0.4) {
+              speedBps = (e.loaded - lastLoaded) / dt;
+              lastLoaded = e.loaded;
+              lastTime = now;
+            }
+            updateProgressUI(state, offset + e.loaded, speedBps);
+          });
+
+          xhr.addEventListener('load', () => {
+            let body = {};
+            try {
+              body = JSON.parse(xhr.responseText || '{}');
+            } catch {}
+            done({ ok: xhr.status >= 200 && xhr.status < 300, status: xhr.status, body });
+          });
+
+          xhr.addEventListener('error', () => done({ ok: false, status: 0, retryable: true, reason: 'Network error' }));
+          xhr.addEventListener('abort', () => done({ ok: false, status: 0, retryable: true, reason: 'Connection aborted' }));
+          xhr.addEventListener('timeout', () => done({ ok: false, status: 0, retryable: true, reason: 'Chunk timed out' }));
+
+          xhr.send(slice);
+        });
+      }
+
+      async function uploadChunkedFile(state) {
+        const { file, uploadId } = state;
+
+        // 1. Ask server how many verified bytes already arrived (supports seamless resume)
+        let offset = 0;
+        try {
+          const probe = await fetchWithTimeout(`/api/upload/chunk/${uploadId}`, {}, 15000);
+          if (probe.status === 401) {
+            showSessionExpiredOverlay();
+            markUploadFailed(state, '✗ Session expired', null, false);
+            return;
+          }
+          if (probe.ok) {
+            const data = await probe.json();
+            offset = Number(data.receivedBytes) || 0;
+            if (offset > 0) updateProgressUI(state, offset, 0);
+          }
+        } catch {
+          markUploadFailed(state, '✗ Network error', `✗ Cannot reach server for ${file.name}`, true, true);
+          return;
+        }
+
+        // 2. Stream remaining chunks sequentially
+        while (offset < file.size) {
+          if (state.cancelled) return;
+
+          const end = Math.min(file.size, offset + CHUNK_SIZE);
+          const slice = file.slice(offset, end);
+
+          let attempt = 0;
+          let res;
+          while (true) {
+            res = await sendChunk(state, offset, slice);
+            if (res.ok) break;
+
+            if (res.status === 401) {
+              showSessionExpiredOverlay();
+              markUploadFailed(state, '✗ Session expired', null, false);
+              return;
+            }
+
+            // Server offset mismatch / restarted session — sync offset & continue
+            if (res.status === 409) {
+              offset = Number(res.body?.expectedOffset) || 0;
+              updateProgressUI(state, offset, 0);
+              break;
+            }
+
+            // Auto-retry transient network/timeout errors before prompting user
+            if ((res.retryable || res.status === 499) && attempt < MAX_CHUNK_AUTO_RETRIES) {
+              attempt++;
+              const statusEl = document.getElementById(`${state.itemId}-status`);
+              if (statusEl) {
+                statusEl.className = 'upload-item-status uploading';
+                statusEl.textContent = `Reconnecting (${attempt}/${MAX_CHUNK_AUTO_RETRIES})… ${state.lastPct}%`;
+              }
+              await new Promise((r) => setTimeout(r, 1500 * attempt));
+              continue;
+            }
+
+            const errText = res.body?.error || res.reason || 'Failed';
+            const pctLabel = state.lastPct > 0 ? ` at ${state.lastPct}%` : '';
+            const isTransient = Boolean(res.retryable || res.status === 499 || res.status === 0);
+            markUploadFailed(
+              state,
+              `✗ ${errText}${pctLabel}`,
+              `✗ ${file.name} failed${pctLabel} — tap Resume to continue`,
+              true,
+              isTransient
+            );
+            return;
+          }
+
+          if (res.ok) {
+            offset = Number(res.body?.receivedBytes ?? end);
+          }
+        }
+
+        // 3. Finalize file on server
+        const statusEl = document.getElementById(`${state.itemId}-status`);
+        if (statusEl) {
+          statusEl.className = 'upload-item-status uploading';
+          statusEl.textContent = 'Finalizing…';
+        }
+
+        try {
+          const fin = await fetchWithTimeout('/api/upload/complete', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ uploadId }),
+          }, 30000);
+          if (fin.status === 401) {
+            showSessionExpiredOverlay();
+            markUploadFailed(state, '✗ Session expired', null, false);
+            return;
+          }
+          if (!fin.ok) {
+            const body = await fin.json().catch(() => ({}));
+            markUploadFailed(
+              state,
+              `✗ ${body.error || 'Finalize failed'}`,
+              `✗ Failed to finalize ${file.name}`
+            );
+            return;
+          }
+          markUploadSuccess(state);
+        } catch {
+          markUploadFailed(
+            state,
+            '✗ Network error finalizing',
+            `✗ Network error finalizing ${file.name}`,
+            true,
+            true
+          );
+        }
       }
       /* ------------------------------------------------------------------ */
       /*  Socket.IO — reconnection, server events, upload errors             */
@@ -788,7 +1279,6 @@
           function showReconnectOverlay(reason) {
             if (!overlay) return;
             reconnectAttempt = 0;
-            sessionExpired = false;
             reloadBtn.style.display = 'none';
             titleEl.textContent = reason === 'io server disconnect'
               ? 'DropLAN stopped'
@@ -807,6 +1297,7 @@
           // ── Socket lifecycle ────────────────────────────────────────────
 
           sock.on('disconnect', (reason) => {
+            socketConnected = false;
             showReconnectOverlay(reason);
           });
 
@@ -828,11 +1319,7 @@
             try {
               const r = await fetch('/api/files');
               if (r.status === 401) {
-                // Session expired — redirect to auth instead of hiding overlay
-                titleEl.textContent = 'Session expired';
-                subtitleEl.textContent = 'DropLAN was restarted. Re-scan the QR code or tap Reload.';
-                reloadBtn.style.display = 'block';
-                if (overlay) overlay.style.display = 'flex';
+                showSessionExpiredOverlay();
                 return;
               }
             } catch {
@@ -842,6 +1329,7 @@
             }
 
             // Session valid — restore the UI
+            socketConnected = true;
             hideReconnectOverlay();
             loadFiles(); // refresh file list from new server state
             const zone = document.getElementById('drop-zone');
@@ -854,6 +1342,7 @@
               input.disabled = false;
             }
             showToast('✓ Reconnected', 'success');
+            resumePausedUploads();
           });
 
           sock.on('connect_error', () => {

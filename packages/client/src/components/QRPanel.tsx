@@ -18,7 +18,7 @@ export function QRPanel({ connectedDevices = 0 }: Props): JSX.Element {
   useEffect(() => {
     let cancelled = false;
     let attempts = 0;
-    const maxAttempts = 30; // 30 × 500ms = 15 seconds
+    const maxAttempts = 60;
 
     const tryFetch = async () => {
       if (cancelled) return;
@@ -27,7 +27,7 @@ export function QRPanel({ connectedDevices = 0 }: Props): JSX.Element {
         const result = (await window.electron?.invoke('app:getServerInfo')) as
           | ServerInfo
           | undefined;
-        if (result?.qrDataUrl && !cancelled) {
+        if (result?.qrDataUrl && result?.sessionCode && !cancelled) {
           setInfo(result);
           setError(false);
           return; // success — stop retrying

@@ -1,8 +1,223 @@
-import { describe, it } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { IncomingMessage, ServerResponse, type Server as HttpServer } from 'http';
+import { PassThrough } from 'stream';
+import type { Socket } from 'net';
+import { mkdtempSync, rmSync, readFileSync } from 'fs';
+import { join, dirname } from 'path';
+import { tmpdir } from 'os';
+import { fileURLToPath } from 'url';
+import type { Express } from 'express';
+import type { Server as SocketIOServer } from 'socket.io';
 
-describe('Server', () => {
-  it('should be importable', async () => {
-    // Integration tests for startServer require a real port — skipped in unit test suite.
-    // See packages/server/src/server.ts for the implementation.
+const __dirname = dirname(fileURLToPath(import.meta.url));
+
+function callApp(
+  app: Express,
+  opts: {
+    method: string;
+    url: string;
+    remoteIp?: string;
+    headers?: Record<string, string>;
+    body?: string;
+  }
+): Promise<{ status: number; headers: Record<string, string | string[] | undefined>; body: string }> {
+  return new Promise((resolve) => {
+    const reqSock = new PassThrough() as unknown as Socket;
+    (reqSock as unknown as { remoteAddress: string }).remoteAddress = opts.remoteIp ?? '127.0.0.1';
+    const resSock = new PassThrough();
+    const chunks: Buffer[] = [];
+    resSock.on('data', (c: Buffer) => chunks.push(c));
+
+    const req = new IncomingMessage(reqSock);
+    req.method = opts.method;
+    req.url = opts.url;
+    const hdrs: Record<string, string> = {};
+    for (const [k, v] of Object.entries(opts.headers ?? {})) {
+      hdrs[k.toLowerCase()] = v;
+    }
+    const bodyBuf = opts.body !== undefined ? Buffer.from(opts.body) : undefined;
+    if (bodyBuf && !hdrs['content-length']) {
+      hdrs['content-length'] = String(bodyBuf.length);
+    }
+    req.headers = hdrs;
+
+    const res = new ServerResponse(req);
+    res.assignSocket(resSock as unknown as Socket);
+    res.on('finish', () => {
+      const full = Buffer.concat(chunks).toString('utf8');
+      const sep = full.indexOf('\r\n\r\n');
+      resolve({
+        status: res.statusCode,
+        headers: res.getHeaders() as Record<string, string | string[] | undefined>,
+        body: sep >= 0 ? full.slice(sep + 4) : full,
+      });
+    });
+
+    app(req, res);
+
+    queueMicrotask(() => {
+      if (bodyBuf) req.push(bodyBuf);
+      req.complete = true;
+      req.push(null);
+    });
+  });
+}
+
+describe('Server Auth, QR Auto-Login & Browser UI', () => {
+  let dir: string;
+  let app: Express;
+  let sessionCode: string;
+
+  beforeAll(async () => {
+    dir = mkdtempSync(join(tmpdir(), 'droplan-server-test-'));
+    process.env['DOWNLOAD_FOLDER'] = dir;
+
+    const { createApp } = await import('./server.js');
+    const { SESSION_CODE } = await import('./session.js');
+    const { setUploadDir } = await import('./routes/upload.js');
+    setUploadDir(dir);
+    sessionCode = SESSION_CODE;
+
+    const io = { emit() {} } as unknown as SocketIOServer;
+    app = createApp(io, {} as HttpServer);
+  });
+
+  afterAll(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('auto-authenticates QR scan (?c=PIN) with SameSite=Lax cookies and redirects to /', async () => {
+    const r1 = await callApp(app, {
+      method: 'GET',
+      url: `/?c=${sessionCode}`,
+      remoteIp: '192.168.1.42',
+    });
+
+    expect(r1.status).toBe(302);
+    expect(r1.headers['location']).toBe('/');
+
+    const setCookies = r1.headers['set-cookie'];
+    expect(Array.isArray(setCookies)).toBe(true);
+    const sessCookie = (setCookies as string[]).find((c) => c.startsWith('droplan_sess='));
+    expect(sessCookie).toBeDefined();
+    expect(sessCookie).toContain('SameSite=Lax');
+
+    const cookiePair = (sessCookie ?? '').split(';')[0] ?? '';
+    const r2 = await callApp(app, {
+      method: 'GET',
+      url: '/',
+      remoteIp: '192.168.1.42',
+      headers: { Cookie: cookiePair },
+    });
+    expect(r2.status).toBe(200);
+    expect(r2.body).toContain('id="drop-zone"');
+  });
+
+  it('rejects fallback 0000 PIN in QR URL and serves auth page', async () => {
+    const res = await callApp(app, {
+      method: 'GET',
+      url: '/?c=0000',
+      remoteIp: '192.168.1.42',
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.headers['set-cookie']).toBeUndefined();
+    expect(res.body).toContain('id="pinRow"');
+  });
+
+  it('protects /api/files, /api/session-code, and /api/admin/set-download-folder from remote unauthenticated access', async () => {
+    const unauthFiles = await callApp(app, {
+      method: 'GET',
+      url: '/api/files',
+      remoteIp: '192.168.1.42',
+    });
+    expect(unauthFiles.status).toBe(401);
+
+    const remoteCode = await callApp(app, {
+      method: 'GET',
+      url: '/api/session-code',
+      remoteIp: '192.168.1.42',
+    });
+    expect(remoteCode.status).toBe(403);
+
+    const localCode = await callApp(app, {
+      method: 'GET',
+      url: '/api/session-code',
+      remoteIp: '127.0.0.1',
+    });
+    expect(localCode.status).toBe(200);
+    expect(JSON.parse(localCode.body)).toEqual({ code: sessionCode });
+
+    const remoteFolder = await callApp(app, {
+      method: 'POST',
+      url: '/api/admin/set-download-folder',
+      remoteIp: '192.168.1.42',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ folder: '/tmp' }),
+    });
+    expect(remoteFolder.status).toBe(401);
+
+    const authRes = await callApp(app, {
+      method: 'POST',
+      url: '/api/auth',
+      remoteIp: '192.168.1.42',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: sessionCode }),
+    });
+    const authCookie = ((authRes.headers['set-cookie'] as string[])[0] ?? '').split(';')[0] ?? '';
+    const authedRemoteFolder = await callApp(app, {
+      method: 'POST',
+      url: '/api/admin/set-download-folder',
+      remoteIp: '192.168.1.42',
+      headers: { 'Content-Type': 'application/json', Cookie: authCookie },
+      body: JSON.stringify({ folder: '/tmp' }),
+    });
+    expect(authedRemoteFolder.status).toBe(403);
+  });
+
+  it('authenticates via POST /api/auth with valid PIN and rejects wrong PIN', async () => {
+    const bad = await callApp(app, {
+      method: 'POST',
+      url: '/api/auth',
+      remoteIp: '192.168.1.42',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: '0000' }),
+    });
+    expect(bad.status).toBe(401);
+
+    const good = await callApp(app, {
+      method: 'POST',
+      url: '/api/auth',
+      remoteIp: '192.168.1.42',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: sessionCode }),
+    });
+    expect(good.status).toBe(200);
+    const cookie = ((good.headers['set-cookie'] as string[])[0] ?? '').split(';')[0] ?? '';
+
+    const filesRes = await callApp(app, {
+      method: 'GET',
+      url: '/api/files',
+      remoteIp: '192.168.1.42',
+      headers: { Cookie: cookie },
+    });
+    expect(filesRes.status).toBe(200);
+  });
+
+  it('validates browser-ui HTML inline scripts and upload resilience hooks', () => {
+    for (const file of ['index.html', 'auth.html']) {
+      const html = readFileSync(join(__dirname, 'browser-ui', file), 'utf8');
+      const match = html.match(/<script>([\s\S]*)<\/script>/);
+      const script = match?.[1] ?? '';
+      expect(script).toBeTruthy();
+      expect(() => new Function(script)).not.toThrow();
+    }
+
+    const indexHtml = readFileSync(join(__dirname, 'browser-ui', 'index.html'), 'utf8');
+    expect(indexHtml).toContain('preparing-overlay');
+    expect(indexHtml).toContain('/api/upload/chunk');
+    expect(indexHtml).toContain('/api/upload/complete');
+    expect(indexHtml).toContain('resumePausedUploads');
+    expect(indexHtml).toContain('acquireWakeLock');
   });
 });

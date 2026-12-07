@@ -18,6 +18,7 @@ const ALLOWED_INVOKE_CHANNELS: Set<keyof IpcInvokeChannels> = new Set([
   'app:openDownloadFolder',
   'app:notify',
   'app:setDockBadge',
+  'app:setPowerSave',
   'app:getSettings',
   'app:saveSettings',
   'app:selectFolder',

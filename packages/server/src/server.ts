@@ -7,7 +7,7 @@ import { randomUUID } from 'crypto';
 import { Bonjour } from 'bonjour-service';
 import { config } from './config.js';
 import { logger } from './logger.js';
-import { createUploadRouter, ensureUploadDir, UPLOAD_DIR, setUploadDir } from './routes/upload.js';
+import { createUploadRouter, ensureUploadDir, cleanupTempDir, UPLOAD_DIR, setUploadDir } from './routes/upload.js';
 import { seedFromDisk, watchUploadDir, changeWatchDir } from './store/fileStore.js';
 import { createFilesRouter } from './routes/files.js';
 import { createInfoRouter } from './routes/info.js';
@@ -27,13 +27,14 @@ import {
   getDeviceCount,
 } from './store/deviceStore.js';
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
+const serverDir =
+  typeof __dirname === 'string' ? __dirname : dirname(fileURLToPath(import.meta.url));
 
 /** Set an HttpOnly session cookie + optionally a persistent device ID cookie */
 function setSessionCookies(res: Response, sessionToken: string, deviceId: string): void {
   res.setHeader('Set-Cookie', [
-    `droplan_sess=${sessionToken}; HttpOnly; SameSite=Strict; Path=/`,
-    `droplan_device=${deviceId}; SameSite=Strict; Path=/; Max-Age=31536000`,
+    `droplan_sess=${sessionToken}; HttpOnly; SameSite=Lax; Path=/`,
+    `droplan_device=${deviceId}; SameSite=Lax; Path=/; Max-Age=31536000`,
   ]);
 }
 
@@ -43,8 +44,9 @@ function setSessionCookies(res: Response, sessionToken: string, deviceId: string
 export function createApp(io: SocketIOServer, httpServer: HttpServer): Express {
   const app = express();
 
-  // Ensure upload directory exists, seed from disk, then watch for external changes
+  // Ensure upload directory exists, clean stale temp chunks, seed from disk, then watch
   ensureUploadDir();
+  cleanupTempDir();
   seedFromDisk(UPLOAD_DIR);
   watchUploadDir(UPLOAD_DIR, io); // live-sync Finder/AirDrop drops without restart
 
@@ -145,8 +147,8 @@ export function createApp(io: SocketIOServer, httpServer: HttpServer): Express {
 
   // ── Browser UI routing ────────────────────────────────────────────────────
 
-  const uploadPagePath = join(__dirname, 'browser-ui', 'index.html');
-  const authPagePath   = join(__dirname, 'browser-ui', 'auth.html');
+  const uploadPagePath = join(serverDir, 'browser-ui', 'index.html');
+  const authPagePath   = join(serverDir, 'browser-ui', 'auth.html');
 
   app.get('/', (req: Request, res: Response) => {
     // Auto-auth: phone opened QR code URL which includes ?c=PIN
@@ -213,6 +215,12 @@ export async function startServer(): Promise<{
       res.end('Starting…');
     }
   });
+  // Disable Node's 5-min requestTimeout & socket timeout for multi-GB LAN uploads;
+  // raise keepAliveTimeout above Safari's reuse window to avoid half-closed sockets.
+  server.requestTimeout = 0;
+  server.timeout = 0;
+  server.keepAliveTimeout = 65_000;
+  server.headersTimeout = 66_000;
 
   // Socket.IO — attaches to the HTTP server
   const io = new SocketIOServer(server, {

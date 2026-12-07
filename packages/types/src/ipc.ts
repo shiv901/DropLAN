@@ -32,6 +32,8 @@ export interface IpcInvokeChannels {
   'app:notify': { title: string; body: string };
   /** Update the Dock icon badge with a count (empty string clears it) */
   'app:setDockBadge': string;
+  /** Control macOS power-save assertion ('off' | 'sharing' | 'transfer') */
+  'app:setPowerSave': 'off' | 'sharing' | 'transfer';
   /** Get current persisted settings */
   'app:getSettings': void;
   /** Save (partial) settings — returns the new full settings object */

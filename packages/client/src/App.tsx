@@ -23,6 +23,7 @@ export interface UploadProgress {
   pct: number;
   received: number;
   total: number;
+  updatedAt?: number;
 }
 
 export default function App(): JSX.Element {
@@ -85,10 +86,11 @@ export default function App(): JSX.Element {
 
     // Real-time upload progress
     sock.on('upload:progress', (data: UploadProgress) => {
+      const entry = { ...data, updatedAt: Date.now() };
       setActiveUploads((prev) => {
         const existing = prev.find((u) => u.uploadId === data.uploadId);
-        if (!existing) return [...prev, data];
-        return prev.map((u) => (u.uploadId === data.uploadId ? data : u));
+        if (!existing) return [...prev, entry];
+        return prev.map((u) => (u.uploadId === data.uploadId ? entry : u));
       });
       // Clear completed uploads after a short delay
       if (data.pct >= 100) {
@@ -126,7 +128,10 @@ export default function App(): JSX.Element {
     });
 
     // Upload error (disk full, permission denied etc.) — show dismissible banner
-    sock.on('upload:error', ({ message }: { message: string }) => {
+    sock.on('upload:error', ({ message, uploadId }: { message: string; uploadId?: string }) => {
+      if (uploadId) {
+        setActiveUploads((prev) => prev.filter((u) => u.uploadId !== uploadId));
+      }
       setErrorToast(message);
       // Auto-dismiss after 8 seconds
       setTimeout(() => setErrorToast(null), 8000);
@@ -171,6 +176,23 @@ export default function App(): JSX.Element {
       );
     }
   }, [unreadCount]);
+
+  // Keep Mac awake while sharing ('sharing') and prevent display sleep during active transfers ('transfer')
+  useEffect(() => {
+    if (!window.electron) return;
+    const mode = status === 'stopped' ? 'off' : activeUploads.length > 0 ? 'transfer' : 'sharing';
+    void window.electron.invoke('app:setPowerSave', mode);
+  }, [status, activeUploads.length]);
+
+  // Prune stale upload bars if a phone disconnects mid-upload without sending pct=100
+  useEffect(() => {
+    if (activeUploads.length === 0) return;
+    const timer = setInterval(() => {
+      const cutoff = Date.now() - 60_000;
+      setActiveUploads((prev) => prev.filter((u) => (u.updatedAt ?? Date.now()) > cutoff));
+    }, 15_000);
+    return () => clearInterval(timer);
+  }, [activeUploads.length]);
 
   return (
     <div className="app">
