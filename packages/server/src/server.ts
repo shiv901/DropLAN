@@ -168,6 +168,8 @@ export function createApp(io: SocketIOServer, httpServer: HttpServer): Express {
   const uploadPagePath = join(serverDir, 'browser-ui', 'index.html');
   const authPagePath = join(serverDir, 'browser-ui', 'auth.html');
 
+  app.use('/fonts', express.static(join(serverDir, 'browser-ui', 'fonts'), { maxAge: '1d' }));
+
   app.get('/', (req: Request, res: Response) => {
     // Auto-auth: phone opened QR code URL which includes ?c=PIN
     const code = req.query['c'] as string | undefined;

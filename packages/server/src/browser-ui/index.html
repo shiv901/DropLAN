@@ -5,6 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>DropLAN — Transfer Files</title>
     <style>
+      @font-face { font-family: 'Montserrat'; font-weight: 400; font-display: swap; src: url('/fonts/montserrat-latin-400-normal.woff2') format('woff2'); }
+      @font-face { font-family: 'Montserrat'; font-weight: 500; font-display: swap; src: url('/fonts/montserrat-latin-500-normal.woff2') format('woff2'); }
+      @font-face { font-family: 'Montserrat'; font-weight: 600; font-display: swap; src: url('/fonts/montserrat-latin-600-normal.woff2') format('woff2'); }
+      @font-face { font-family: 'Montserrat'; font-weight: 700; font-display: swap; src: url('/fonts/montserrat-latin-700-normal.woff2') format('woff2'); }
+
       * {
         box-sizing: border-box;
         margin: 0;
@@ -29,6 +34,7 @@
 
       body {
         font-family:
+          'Montserrat',
           -apple-system,
           BlinkMacSystemFont,
           'Segoe UI',
@@ -38,6 +44,10 @@
         color: var(--text);
         min-height: 100vh;
         padding: 16px;
+      }
+
+      button, input {
+        font-family: inherit;
       }
 
       header {
@@ -241,6 +251,9 @@
         font-size: 12px;
         font-weight: 600;
         cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
         transition: background 0.15s;
       }
 
@@ -281,12 +294,14 @@
       }
 
       .section-header h3 {
-        font-size: 15px;
         font-weight: 600;
         color: var(--text-muted);
         text-transform: uppercase;
         letter-spacing: 0.5px;
         font-size: 11px;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
       }
 
       .refresh-btn {
@@ -294,9 +309,11 @@
         border: none;
         color: var(--text-muted);
         cursor: pointer;
-        font-size: 16px;
         padding: 4px;
-        border-radius: 4px;
+        border-radius: 6px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
         transition: color 0.2s;
       }
 
@@ -330,9 +347,30 @@
       }
 
       .file-icon {
-        font-size: 24px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
         flex-shrink: 0;
       }
+
+      .file-badge {
+        width: 34px;
+        height: 34px;
+        border-radius: 8px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        background: var(--surface2);
+        color: var(--text-muted);
+      }
+      .file-badge--doc { background: rgba(96, 165, 250, 0.12); border-color: rgba(96, 165, 250, 0.25); color: #60a5fa; }
+      .file-badge--sheet { background: rgba(52, 211, 153, 0.12); border-color: rgba(52, 211, 153, 0.25); color: #34d399; }
+      .file-badge--image { background: rgba(167, 139, 250, 0.14); border-color: rgba(167, 139, 250, 0.28); color: #a78bfa; }
+      .file-badge--video { background: rgba(244, 114, 182, 0.12); border-color: rgba(244, 114, 182, 0.25); color: #f472b6; }
+      .file-badge--audio { background: rgba(56, 189, 248, 0.12); border-color: rgba(56, 189, 248, 0.25); color: #38bdf8; }
+      .file-badge--archive { background: rgba(251, 191, 36, 0.12); border-color: rgba(251, 191, 36, 0.25); color: #fbbf24; }
+      .file-badge--default { background: var(--surface2); border-color: var(--border); color: var(--text-muted); }
 
       .file-info {
         flex: 1;
@@ -354,8 +392,10 @@
       }
 
       .download-icon {
-        font-size: 18px;
         color: var(--accent);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
         flex-shrink: 0;
       }
 
@@ -367,10 +407,19 @@
       }
 
       .empty-state .empty-icon {
-        font-size: 36px;
-        margin-bottom: 8px;
-        display: block;
+        margin: 0 auto 10px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
         opacity: 0.5;
+      }
+
+      .drop-icon {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        margin: 0 auto 12px;
+        color: var(--accent-hover);
       }
 
       /* Toast */
@@ -545,7 +594,14 @@
   </head>
   <body>
     <header>
-      <div class="logo">📡</div>
+      <div class="logo" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 100 100" fill="none">
+          <path d="M18 42 Q50 10 82 42" stroke="#fff" stroke-width="9" stroke-linecap="round"/>
+          <path d="M28 54 Q50 32 72 54" stroke="#fff" stroke-width="9" stroke-linecap="round"/>
+          <path d="M38 66 Q50 54 62 66" stroke="#fff" stroke-width="9" stroke-linecap="round"/>
+          <path d="M50 72 C44 80 38 86 38 90 C38 96 44 100 50 100 C56 100 62 96 62 90 C62 86 56 80 50 72Z" fill="#fff"/>
+        </svg>
+      </div>
       <h1>DropLAN</h1>
       <span id="host-label">Loading…</span>
     </header>
@@ -553,7 +609,12 @@
     <!-- Upload area -->
     <div class="drop-zone" id="drop-zone">
       <input type="file" id="file-input" multiple />
-      <span class="drop-icon">📂</span>
+      <span class="drop-icon" aria-hidden="true">
+        <svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/>
+          <path d="M12 12v9"/><path d="m16 16-4-4-4 4"/>
+        </svg>
+      </span>
       <h2>Drop files here</h2>
       <p>or tap to browse · any file type · any size</p>
       <div class="preparing-overlay">
@@ -567,15 +628,30 @@
     <!-- Incoming files pushed from Mac -->
     <section id="incoming-section">
       <div class="section-header">
-        <h3>📲 Incoming from Mac</h3>
+        <h3>
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/>
+          </svg>
+          Incoming from Mac
+        </h3>
       </div>
       <div id="incoming-list"></div>
     </section>
 
     <!-- Files available for download -->
     <div class="section-header">
-      <h3>📥 Available Files</h3>
-      <button class="refresh-btn" id="refresh-btn" title="Refresh">⟳</button>
+      <h3>
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>
+        </svg>
+        Available Files
+      </h3>
+      <button class="refresh-btn" id="refresh-btn" title="Refresh" aria-label="Refresh files">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>
+          <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>
+        </svg>
+      </button>
     </div>
     <div id="file-list"></div>
 
@@ -610,37 +686,32 @@
         return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
       }
 
+      const SVG_PATHS = {
+        doc: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/>',
+        sheet: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M8 13h2"/><path d="M14 13h2"/><path d="M8 17h2"/><path d="M14 17h2"/>',
+        image: '<rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>',
+        video: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M7 3v18"/><path d="M3 7.5h4"/><path d="M3 12h18"/><path d="M3 16.5h4"/><path d="M17 3v18"/><path d="M17 7.5h4"/><path d="M17 16.5h4"/>',
+        audio: '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',
+        archive: '<rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/>',
+        default: '<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/>',
+      };
+
+      function svgEl(paths, size = 16) {
+        return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+      }
+
       function fileIcon(name) {
         const ext = name.split('.').pop().toLowerCase();
-        const icons = {
-          pdf: '📄',
-          doc: '📝',
-          docx: '📝',
-          xls: '📊',
-          xlsx: '📊',
-          ppt: '📊',
-          pptx: '📊',
-          jpg: '🖼️',
-          jpeg: '🖼️',
-          png: '🖼️',
-          gif: '🖼️',
-          webp: '🖼️',
-          heic: '🖼️',
-          mp4: '🎬',
-          mov: '🎬',
-          avi: '🎬',
-          mkv: '🎬',
-          mp3: '🎵',
-          m4a: '🎵',
-          wav: '🎵',
-          zip: '🗜️',
-          rar: '🗜️',
-          '7z': '🗜️',
-          apk: '📱',
-          txt: '📄',
-          md: '📄',
+        const cats = {
+          pdf: 'doc', doc: 'doc', docx: 'doc', txt: 'doc', md: 'doc',
+          xls: 'sheet', xlsx: 'sheet', csv: 'sheet', ppt: 'sheet', pptx: 'sheet',
+          jpg: 'image', jpeg: 'image', png: 'image', gif: 'image', webp: 'image', heic: 'image', svg: 'image',
+          mp4: 'video', mov: 'video', avi: 'video', mkv: 'video',
+          mp3: 'audio', m4a: 'audio', wav: 'audio', flac: 'audio',
+          zip: 'archive', rar: 'archive', '7z': 'archive', tar: 'archive', gz: 'archive',
         };
-        return icons[ext] || '📎';
+        const tone = cats[ext] || 'default';
+        return `<span class="file-badge file-badge--${tone}">${svgEl(SVG_PATHS[tone], 17)}</span>`;
       }
 
       let toastTimer;
@@ -684,12 +755,13 @@
         if (files.length === 0) {
           container.innerHTML = `
             <div class="empty-state">
-              <span class="empty-icon">📭</span>
+              <span class="empty-icon">${svgEl('<polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>', 36)}</span>
               No files available yet
             </div>`;
           return;
         }
 
+        const dlSvg = svgEl('<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>', 17);
         container.innerHTML = files
           .map(
             (f) => `
@@ -699,7 +771,7 @@
               <div class="file-name">${escHtml(f.name)}</div>
               <div class="file-meta">${formatBytes(f.size)} · ${formatDate(f.receivedAt)}</div>
             </div>
-            <span class="download-icon">⬇️</span>
+            <span class="download-icon">${dlSvg}</span>
           </div>`
           )
           .join('');
@@ -753,7 +825,7 @@
 
           const icon = document.createElement('span');
           icon.className = 'file-icon';
-          icon.textContent = fileIcon(p.name);
+          icon.innerHTML = fileIcon(p.name);
 
           const info = document.createElement('div');
           info.className = 'file-info';
@@ -773,18 +845,19 @@
           dl.className = p._saved ? 'incoming-download-btn saved' : 'incoming-download-btn';
           dl.href = p.downloadUrl || `/api/push/${p.token}`;
           dl.download = p.name;
-          dl.textContent = p._saved ? '✓ Saved' : '⬇ Save';
+          dl.textContent = p._saved ? 'Saved' : 'Save';
           dl.addEventListener('click', () => {
             p._saved = true;
             dl.className = 'incoming-download-btn saved';
-            dl.textContent = '✓ Saved';
+            dl.textContent = 'Saved';
             metaEl.textContent = `${formatBytes(p.size)} · Download started`;
           });
 
           const dismiss = document.createElement('button');
           dismiss.className = 'incoming-dismiss-btn';
-          dismiss.textContent = '✕';
+          dismiss.innerHTML = svgEl('<path d="M18 6 6 18"/><path d="m6 6 12 12"/>', 13);
           dismiss.title = 'Dismiss';
+          dismiss.setAttribute('aria-label', 'Dismiss');
           dismiss.addEventListener('click', () => {
             incomingMap.delete(p.token);
             renderIncoming();
@@ -1032,7 +1105,8 @@
         item.id = itemId;
         item.innerHTML = `
           <div class="upload-item-header">
-            <span class="upload-item-name" title="${escHtml(file.name)}">${fileIcon(file.name)} ${escHtml(file.name)}</span>
+            <span class="file-icon">${fileIcon(file.name)}</span>
+            <span class="upload-item-name" title="${escHtml(file.name)}">${escHtml(file.name)}</span>
             <span class="upload-item-size">${formatBytes(file.size)}</span>
           </div>
           <div class="upload-item-meta">
@@ -1149,9 +1223,10 @@
         if (allowRetry) {
           const retryBtn = document.createElement('button');
           retryBtn.className = 'retry-btn';
-          retryBtn.textContent = state.isChunked && state.lastPct > 0
-            ? `↻ Resume (${state.lastPct}%)`
-            : '↻ Retry';
+          const retryIcon = svgEl('<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>', 12);
+          retryBtn.innerHTML = state.isChunked && state.lastPct > 0
+            ? `${retryIcon} Resume (${state.lastPct}%)`
+            : `${retryIcon} Retry`;
           retryBtn.onclick = () => {
             pausedForReconnect.delete(state);
             actions.remove();
@@ -1167,7 +1242,7 @@
 
         const dismissBtn = document.createElement('button');
         dismissBtn.className = 'dismiss-btn';
-        dismissBtn.textContent = '✕ Dismiss';
+        dismissBtn.innerHTML = `${svgEl('<path d="M18 6 6 18"/><path d="m6 6 12 12"/>', 12)} Dismiss`;
         dismissBtn.onclick = () => {
           state.cancelled = true;
           pausedForReconnect.delete(state);
@@ -1590,7 +1665,7 @@
             }
             if (input) input.disabled = true;
 
-            showToast('🔴 Server stopped — uploads disabled', 'error');
+            showToast('Server stopped — uploads disabled', 'error');
             const toast = document.getElementById('toast');
             if (toast) {
               toast.style.transition = 'none';
@@ -1600,13 +1675,13 @@
 
           // Server-side upload errors (disk full, permission denied, aborted, etc.)
           sock.on('upload:error', ({ message }) => {
-            showToast(`⚠️ ${message}`, 'error');
+            showToast(message, 'error');
           });
 
           // Mac → Phone file push
           sock.on('file:push', (push) => {
             upsertIncoming(push);
-            showToast(`📲 From Mac: ${push.name}`, 'success');
+            showToast(`From Mac: ${push.name}`, 'success');
           });
 
           sock.on('push:cancelled', ({ token }) => {

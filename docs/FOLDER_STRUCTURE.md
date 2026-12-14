@@ -33,6 +33,8 @@ droplan/
 │   │   ├── src/
 │   │   │   ├── App.tsx            ← root component, IPC poll, socket init, unread badge
 │   │   │   ├── components/
+│   │   │   │   ├── DropLANLogo.tsx ← SVG brand mark
+│   │   │   │   ├── FileTypeIcon.tsx ← Lucide file-category badge icons
 │   │   │   │   ├── QRPanel.tsx    ← QR image, PIN digit display, device count badge
 │   │   │   │   ├── FileList.tsx   ← file list with preview/delete/send/open-folder
 │   │   │   │   ├── SendToPhoneModal.tsx ← device picker modal for Mac → phone push

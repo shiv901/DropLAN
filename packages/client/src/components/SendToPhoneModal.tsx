@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { ArrowRight, Laptop, Radio, Smartphone, Tablet, X } from 'lucide-react';
 import type { ConnectedDevice } from '@droplan/types';
 
 interface Props {
@@ -15,11 +16,10 @@ function fileBasename(p: string): string {
   return parts[parts.length - 1] ?? p;
 }
 
-function deviceIcon(name: string): string {
-  if (/iphone|android/i.test(name)) return '📱';
-  if (/ipad/i.test(name)) return '📲';
-  if (/mac|windows/i.test(name)) return '💻';
-  return '📱';
+function DeviceIcon({ name }: { name: string }): JSX.Element {
+  if (/ipad/i.test(name)) return <Tablet size={18} strokeWidth={1.9} />;
+  if (/mac|windows/i.test(name)) return <Laptop size={18} strokeWidth={1.9} />;
+  return <Smartphone size={18} strokeWidth={1.9} />;
 }
 
 /**
@@ -76,7 +76,7 @@ export function SendToPhoneModal({
             disabled={sending}
             aria-label="Close"
           >
-            ✕
+            <X size={14} strokeWidth={2} />
           </button>
         </div>
 
@@ -88,7 +88,9 @@ export function SendToPhoneModal({
               disabled={sending}
               onClick={() => onSelectTarget(dev.id)}
             >
-              <span className="device-picker-icon">{deviceIcon(dev.name)}</span>
+              <span className="device-picker-icon">
+                <DeviceIcon name={dev.name} />
+              </span>
               <span className="device-picker-info">
                 <strong>{dev.name}</strong>
                 <small>
@@ -99,7 +101,9 @@ export function SendToPhoneModal({
                   })}
                 </small>
               </span>
-              <span className="device-picker-arrow">→</span>
+              <span className="device-picker-arrow">
+                <ArrowRight size={15} strokeWidth={2} />
+              </span>
             </button>
           ))}
 
@@ -109,12 +113,16 @@ export function SendToPhoneModal({
               disabled={sending}
               onClick={() => onSelectTarget('all')}
             >
-              <span className="device-picker-icon">📡</span>
+              <span className="device-picker-icon">
+                <Radio size={18} strokeWidth={1.9} />
+              </span>
               <span className="device-picker-info">
                 <strong>All Connected Devices ({devices.length})</strong>
                 <small>Every connected phone can save</small>
               </span>
-              <span className="device-picker-arrow">→</span>
+              <span className="device-picker-arrow">
+                <ArrowRight size={15} strokeWidth={2} />
+              </span>
             </button>
           )}
         </div>

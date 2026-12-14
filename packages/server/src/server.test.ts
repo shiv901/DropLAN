@@ -275,5 +275,11 @@ describe('Server Auth, QR Auto-Login & Browser UI', () => {
     expect(indexHtml).toContain('/api/push/pending');
     expect(indexHtml).toContain('file:push');
     expect(indexHtml).toContain('push:cancelled');
+    expect(indexHtml).toContain('/fonts/montserrat-latin-400-normal.woff2');
+    expect(indexHtml).toContain('file-badge--');
+
+    const authHtml = readFileSync(join(__dirname, 'browser-ui', 'auth.html'), 'utf8');
+    expect(authHtml).toContain('/fonts/montserrat-latin-400-normal.woff2');
+    expect(authHtml).not.toContain('fonts.googleapis.com');
   });
 });

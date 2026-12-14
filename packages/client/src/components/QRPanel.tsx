@@ -4,6 +4,7 @@
  */
 
 import { useEffect, useState } from 'react';
+import { AlertTriangle, Check, Copy } from 'lucide-react';
 import type { ServerInfo } from '@droplan/types';
 
 interface Props {
@@ -72,7 +73,7 @@ export function QRPanel({ connectedDevices = 0 }: Props): JSX.Element {
           <img src={info.qrDataUrl} alt="QR Code" className="qr-image" />
         ) : error ? (
           <div className="qr-placeholder qr-error">
-            <span>⚠️</span>
+            <AlertTriangle size={24} strokeWidth={1.8} />
             <p>Server not ready</p>
           </div>
         ) : (
@@ -93,8 +94,8 @@ export function QRPanel({ connectedDevices = 0 }: Props): JSX.Element {
       {info && (
         <div className="qr-url-row">
           <span className="qr-url">{info.lanUrl}</span>
-          <button className="copy-btn" onClick={copyUrl} title="Copy URL">
-            {copied ? '✓' : '⎘'}
+          <button className="copy-btn" onClick={copyUrl} title="Copy URL" aria-label="Copy URL">
+            {copied ? <Check size={14} strokeWidth={2.2} /> : <Copy size={14} strokeWidth={1.9} />}
           </button>
         </div>
       )}

@@ -9,6 +9,8 @@
 import { useEffect, useState, useCallback } from 'react';
 import type { Socket } from 'socket.io-client';
 import type { ReceivedFile } from '@droplan/types';
+import { Download, Eye, FolderOpen, Inbox, Send, X } from 'lucide-react';
+import { FileTypeIcon } from './FileTypeIcon';
 
 function formatBytes(bytes: number): string {
   if (bytes === 0) return '0 B';
@@ -24,36 +26,6 @@ function timeAgo(iso: string): string {
   if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
   if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
   return new Date(iso).toLocaleDateString();
-}
-
-function fileIcon(name: string): string {
-  const ext = name.split('.').pop()?.toLowerCase() ?? '';
-  const icons: Record<string, string> = {
-    pdf: '📄',
-    doc: '📝',
-    docx: '📝',
-    xls: '📊',
-    xlsx: '📊',
-    jpg: '🖼️',
-    jpeg: '🖼️',
-    png: '🖼️',
-    gif: '🖼️',
-    webp: '🖼️',
-    heic: '🖼️',
-    mp4: '🎬',
-    mov: '🎬',
-    avi: '🎬',
-    mkv: '🎬',
-    mp3: '🎵',
-    m4a: '🎵',
-    wav: '🎵',
-    zip: '🗜️',
-    rar: '🗜️',
-    '7z': '🗜️',
-    txt: '📄',
-    md: '📄',
-  };
-  return icons[ext] ?? '📎';
 }
 
 /** True when running inside the Electron shell (contextBridge exposed) */
@@ -171,16 +143,19 @@ export function FileList({
             id="open-folder-btn"
             className="open-folder-btn"
             onClick={onOpenFolder}
-            title="Open ~/Downloads/DropLAN in Finder"
+            title="Open download folder in Finder"
           >
-            📁 Open Folder
+            <FolderOpen size={14} strokeWidth={2} />
+            Open Folder
           </button>
         )}
       </div>
 
       {files.length === 0 ? (
         <div className="file-list-empty" style={{ flex: 1 }}>
-          <span className="empty-icon">📭</span>
+          <span className="empty-icon">
+            <Inbox size={44} strokeWidth={1.5} />
+          </span>
           <p>No files received yet</p>
           <small>Scan the QR code to start uploading</small>
         </div>
@@ -193,7 +168,9 @@ export function FileList({
                 key={file.id}
                 className={`file-item${isPendingDelete ? ' file-item--confirm' : ''}`}
               >
-                <span className="file-item-icon">{fileIcon(file.name)}</span>
+                <span className="file-item-icon">
+                  <FileTypeIcon name={file.name} />
+                </span>
                 <div className="file-item-info">
                   <div className="file-item-name" title={file.name}>
                     {file.name}
@@ -234,12 +211,12 @@ export function FileList({
                         title={
                           canSendToPhone ? 'Send to connected phone' : 'Connect a phone to send'
                         }
+                        aria-label="Send to connected phone"
                       >
-                        📲
+                        <Send size={14} strokeWidth={2} />
                       </button>
                     )}
                     {!disabled && isElectron && file.diskPath && (
-                      /* In Electron: open in default app (Preview/Photos/QuickTime) */
                       <button
                         id={`open-${file.id}`}
                         className="file-action-btn file-action-reveal"
@@ -247,19 +224,20 @@ export function FileList({
                           if (file.diskPath) revealInFinder(file.diskPath);
                         }}
                         title="Open in default app"
+                        aria-label="Open in default app"
                       >
-                        👁
+                        <Eye size={14} strokeWidth={2} />
                       </button>
                     )}
                     {!disabled && !isElectron && (
-                      /* In phone browser: show download link */
                       <a
                         href={`${baseUrl}/api/files/${file.id}/download`}
                         download={file.name}
                         className="file-action-btn file-action-download"
                         title="Download"
+                        aria-label="Download"
                       >
-                        ⬇
+                        <Download size={14} strokeWidth={2} />
                       </a>
                     )}
                     {!disabled && (
@@ -268,8 +246,9 @@ export function FileList({
                         className="file-action-btn file-action-delete"
                         onClick={() => confirmDelete(file.id)}
                         title="Delete file"
+                        aria-label="Delete file"
                       >
-                        ✕
+                        <X size={14} strokeWidth={2} />
                       </button>
                     )}
                   </div>

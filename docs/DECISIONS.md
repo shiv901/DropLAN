@@ -136,3 +136,14 @@
 - **TTL instead of single-hit burn**: iOS Safari issues `Range: bytes=0-1` probe requests before downloading; deleting a token on the first HTTP request would break Safari downloads.
 - **Explicit download card on phone**: Mobile browsers block programmatic downloads without a user gesture, so `index.html` renders an interactive incoming card rather than forcing auto-download.
 - **Localhost-only creation**: Only `127.0.0.1` / `::1` can call `POST /api/push` so LAN peers cannot probe arbitrary Mac filesystem paths.
+
+---
+
+## Offline Fonts (`Montserrat` + `JetBrains Mono`) & `lucide-react` Icons
+
+**Decision**: Bundle `@fontsource/montserrat` and `@fontsource/jetbrains-mono` in `packages/client` (and copy latin `.woff2` weights to `dist/server/browser-ui/fonts/` served at `/fonts`), and use `lucide-react` + inline SVG icons instead of emojis or Google Fonts CDN.
+
+**Why**:
+
+- **Offline LAN guarantee**: DropLAN runs without internet access; CDN fonts fail silently on isolated networks.
+- **Consistent cross-OS rendering**: Vector SVG icons and bundled webfonts render identically across macOS Electron, iOS Safari, and Android Chrome.

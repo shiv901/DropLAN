@@ -4,6 +4,15 @@ All notable changes in chronological order. Most recent first.
 
 ---
 
+## [0.7.0] — 2026-12-08 — Rich Typography & Icon System
+
+### Changed
+
+- **Typography**: Switched desktop & phone UIs to offline-bundled **Montserrat** (`@fontsource/montserrat` 400–700) + **JetBrains Mono** (`@fontsource/jetbrains-mono` for PINs, URLs, paths). Removed `fonts.googleapis.com` dependency from `auth.html`; server serves `/fonts/*.woff2` statically for LAN phones.
+- **Iconography**: Replaced all UI emojis and raw text glyphs across Electron (`lucide-react` + `FileTypeIcon.tsx` category-tinted file badges) and phone browser UI (`index.html` / `auth.html` inline Lucide SVGs + brand DropLAN SVG logo).
+
+---
+
 ## [0.6.0] — 2026-12-07 — Send to Phone (Mac → Phone)
 
 ### Added

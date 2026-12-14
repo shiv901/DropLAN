@@ -10,6 +10,17 @@
 
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { io as connectSocket, type Socket } from 'socket.io-client';
+import {
+  AlertTriangle,
+  ArrowUpFromLine,
+  Check,
+  CircleAlert,
+  Send,
+  Settings,
+  Smartphone,
+  Square,
+  X,
+} from 'lucide-react';
 import { QRPanel } from './components/QRPanel';
 import { FileList } from './components/FileList';
 import { StatusBar } from './components/StatusBar';
@@ -385,7 +396,7 @@ export default function App(): JSX.Element {
             title="Settings"
             aria-label="Open settings"
           >
-            ⚙
+            <Settings size={15} strokeWidth={2} />
           </button>
         </div>
       </div>
@@ -393,7 +404,7 @@ export default function App(): JSX.Element {
       {/* Stopped banner */}
       {isStopped && (
         <div className="stopped-banner">
-          <span>🔴</span>
+          <CircleAlert size={16} strokeWidth={2} />
           <span>Server stopped — no further uploads or downloads accepted.</span>
           <button
             onClick={() => window.electron?.invoke('app:quit')}
@@ -435,14 +446,16 @@ export default function App(): JSX.Element {
           {/* Upload error banner */}
           {errorToast && (
             <div className="upload-error-banner" role="alert">
-              <span className="upload-error-icon">⚠️</span>
+              <span className="upload-error-icon">
+                <AlertTriangle size={16} strokeWidth={2} />
+              </span>
               <span className="upload-error-msg">{errorToast}</span>
               <button
                 className="upload-error-dismiss"
                 onClick={() => setErrorToast(null)}
                 aria-label="Dismiss error"
               >
-                ✕
+                <X size={13} strokeWidth={2} />
               </button>
             </div>
           )}
@@ -459,7 +472,8 @@ export default function App(): JSX.Element {
                     : 'Connect a phone first'
                 }
               >
-                📤 Send to Phone
+                <Send size={13} strokeWidth={2} />
+                Send to Phone
               </button>
               <button
                 id="stop-sharing-btn"
@@ -467,7 +481,8 @@ export default function App(): JSX.Element {
                 onClick={() => stopSharing()}
                 title="Stop accepting uploads and shut down the server"
               >
-                ⏹ Stop Sharing
+                <Square size={11} fill="currentColor" strokeWidth={2} />
+                Stop Sharing
               </button>
             </div>
           )}
@@ -491,7 +506,13 @@ export default function App(): JSX.Element {
                     key={p.token}
                     className={`push-item${p.status === 'downloaded' ? ' push-item--done' : ''}`}
                   >
-                    <span className="push-item-icon">{p.status === 'downloaded' ? '✓' : '📲'}</span>
+                    <span className="push-item-icon">
+                      {p.status === 'downloaded' ? (
+                        <Check size={16} strokeWidth={2.2} />
+                      ) : (
+                        <Smartphone size={16} strokeWidth={1.9} />
+                      )}
+                    </span>
                     <div className="push-item-info">
                       <div className="push-item-name" title={p.name}>
                         {p.name}
@@ -507,8 +528,9 @@ export default function App(): JSX.Element {
                       className="push-item-dismiss"
                       onClick={() => void cancelOrDismissPush(p)}
                       title={p.status === 'waiting' ? 'Cancel send' : 'Dismiss'}
+                      aria-label={p.status === 'waiting' ? 'Cancel send' : 'Dismiss'}
                     >
-                      ✕
+                      <X size={13} strokeWidth={2} />
                     </button>
                   </div>
                 );
@@ -525,7 +547,8 @@ export default function App(): JSX.Element {
                   <div key={u.uploadId} className="active-upload-item">
                     <div className="active-upload-header">
                       <span className="active-upload-label" title={u.filename}>
-                        ⬆ {u.filename}
+                        <ArrowUpFromLine size={13} strokeWidth={2} />
+                        {u.filename}
                       </span>
                       <span className="active-upload-total">{formatBytes(u.total)}</span>
                     </div>

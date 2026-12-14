@@ -8,6 +8,7 @@
  */
 
 import { useEffect, useState, useCallback } from 'react';
+import { Bell, Check, X } from 'lucide-react';
 import type { AppSettings } from '@droplan/types';
 
 interface Props {
@@ -89,7 +90,7 @@ export function SettingsDrawer({ open, onClose, onSettingsChange }: Props): JSX.
         <div className="settings-header">
           <h2 className="settings-title">Settings</h2>
           <button className="settings-close-btn" onClick={onClose} aria-label="Close settings">
-            ✕
+            <X size={14} strokeWidth={2} />
           </button>
         </div>
 
@@ -184,7 +185,9 @@ export function SettingsDrawer({ open, onClose, onSettingsChange }: Props): JSX.
 
                 {settings.pinLength === 0 && (
                   <div className="settings-pin-notice">
-                    <span className="settings-pin-notice-icon">🔔</span>
+                    <span className="settings-pin-notice-icon">
+                      <Bell size={16} strokeWidth={2} />
+                    </span>
                     <span>
                       In request-to-connect mode, phones must send a join request that you approve
                       from the DropLAN window.
@@ -203,7 +206,11 @@ export function SettingsDrawer({ open, onClose, onSettingsChange }: Props): JSX.
         )}
 
         {/* Saved indicator */}
-        {savedFlash && <div className="settings-saved-toast">✓ Saved</div>}
+        {savedFlash && (
+          <div className="settings-saved-toast">
+            <Check size={13} strokeWidth={2.5} /> Saved
+          </div>
+        )}
       </aside>
     </>
   );
