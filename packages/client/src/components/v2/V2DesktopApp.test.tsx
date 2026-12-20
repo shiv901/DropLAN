@@ -63,6 +63,7 @@ describe('V1 and V2 Desktop Shells', () => {
     expect(html).toContain('iPhone 16');
     expect(html).toContain('MacBook-Pro');
     expect(html).toContain('Send Files');
+    expect(html).not.toContain('class="file-checkbox"');
   });
 
   it('renders V2 Messages workspace cleanly with unread badge on Files tab', () => {

@@ -10,7 +10,7 @@
     "packages/electron"
   ],
   "scripts": {
-    "predev": "lsof -ti:3000,5173 2>/dev/null | xargs kill -9 2>/dev/null; sleep 0.3; true",
+    "predev": "pkill -f \"DropLAN/node_modules/electron/dist/Electron.app\" 2>/dev/null; lsof -ti:3000,5173 2>/dev/null | xargs kill -9 2>/dev/null; sleep 0.3; true",
     "dev": "npm run build --workspace=packages/electron && npm run build --workspace=packages/server && concurrently \"npm run dev --workspace=packages/server\" \"npm run dev --workspace=packages/client\" \"npm run dev --workspace=packages/electron\"",
     "build": "npm run build --workspaces --if-present",
     "package:mac": "npm run build --workspaces --if-present && (cd packages/electron && ../../node_modules/.bin/electron-builder --mac --arm64)",

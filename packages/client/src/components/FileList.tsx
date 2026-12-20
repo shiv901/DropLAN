@@ -9,7 +9,17 @@
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import type { Socket } from 'socket.io-client';
 import type { ReceivedFile } from '@droplan/types';
-import { Download, Eye, FolderOpen, Inbox, Search, Send, Trash2, X } from 'lucide-react';
+import {
+  CheckSquare,
+  Download,
+  Eye,
+  FolderOpen,
+  Inbox,
+  Search,
+  Send,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { FileTypeIcon } from './FileTypeIcon';
 
 const THUMB_EXTS = new Set([
@@ -212,6 +222,7 @@ export function FileList({
   const [thumbnails, setThumbnails] = useState<Record<string, string>>({});
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [anchorId, setAnchorId] = useState<string | null>(null);
+  const [selectionMode, setSelectionMode] = useState(false);
   const [confirmBatchDelete, setConfirmBatchDelete] = useState(false);
   const [deletingBatch, setDeletingBatch] = useState(false);
   const selectAllRef = useRef<HTMLInputElement | null>(null);
@@ -332,11 +343,19 @@ export function FileList({
   }): Promise<{ ok: boolean; error?: string }> => {
     const useTrashIpc = isElectron && Boolean(target.diskPath);
     if (useTrashIpc && target.diskPath) {
-      const trashRes = (await window.electron?.invoke('app:trashFile', target.diskPath)) as
-        | { ok?: boolean; error?: string }
-        | undefined;
-      if (trashRes && !trashRes.ok) {
-        return { ok: false, error: trashRes.error ?? 'Could not move to Trash' };
+      try {
+        const trashRes = (await window.electron?.invoke('app:trashFile', target.diskPath)) as
+          | { ok?: boolean; error?: string }
+          | undefined;
+        if (trashRes && !trashRes.ok) {
+          return { ok: false, error: trashRes.error ?? 'Could not move to Trash' };
+        }
+      } catch (err) {
+        return {
+          ok: false,
+          error:
+            err instanceof Error ? err.message : 'Trash failed (restart DropLAN if just updated)',
+        };
       }
     }
     const qs = useTrashIpc ? '?registryOnly=1' : '';
@@ -402,6 +421,7 @@ export function FileList({
       }
       setSelectedIds(new Set());
       setAnchorId(null);
+      setSelectionMode(false);
       onDeleteResult?.({
         total: result.total,
         deletedCount: result.deletedIds.length,
@@ -412,11 +432,22 @@ export function FileList({
     }
   };
 
+  const toggleSelectionMode = () => {
+    setSelectionMode((prev) => {
+      if (prev) {
+        setSelectedIds(new Set());
+        setAnchorId(null);
+        setConfirmBatchDelete(false);
+      }
+      return !prev;
+    });
+  };
+
   const handleRowSelect = (
     fileId: string,
     opts: { shiftKey?: boolean; metaKey?: boolean; fromCheckbox?: boolean }
   ) => {
-    if (!enableMultiSelect || disabled) return;
+    if (!enableMultiSelect || !selectionMode || disabled) return;
     const next = applyRowSelection({
       orderedIds: visibleIds,
       selectedIds,
@@ -444,7 +475,7 @@ export function FileList({
       {/* Header row with Select All + file count + filter/sort controls + open folder button */}
       <div className="file-list-toolbar">
         <div className="file-list-toolbar-left">
-          {enableMultiSelect && files.length > 0 && !disabled && (
+          {enableMultiSelect && selectionMode && files.length > 0 && !disabled && (
             <label className="file-select-all" title="Select all visible files">
               <input
                 ref={selectAllRef}
@@ -503,6 +534,18 @@ export function FileList({
               </select>
             </>
           )}
+          {enableMultiSelect && files.length > 0 && !disabled && (
+            <button
+              type="button"
+              className={`open-folder-btn ${selectionMode ? 'file-select-btn--active' : ''}`}
+              onClick={toggleSelectionMode}
+              title={selectionMode ? 'Exit selection mode' : 'Select multiple files'}
+              aria-pressed={selectionMode}
+            >
+              <CheckSquare size={14} strokeWidth={2} />
+              {selectionMode ? 'Done' : 'Select'}
+            </button>
+          )}
           {isElectron && onOpenFolder && (
             <button
               id="open-folder-btn"
@@ -556,7 +599,7 @@ export function FileList({
                 key={file.id}
                 className={`file-item${isPendingDelete ? ' file-item--confirm' : ''}${isSelected ? ' file-item--selected' : ''}`}
                 onClick={(e) => {
-                  if (!enableMultiSelect || disabled) return;
+                  if (!enableMultiSelect || !selectionMode || disabled) return;
                   if ((e.target as HTMLElement).closest('button, a, input')) return;
                   handleRowSelect(file.id, {
                     shiftKey: e.shiftKey,
@@ -569,7 +612,7 @@ export function FileList({
                   void openContextMenu(file);
                 }}
               >
-                {enableMultiSelect && !disabled && (
+                {enableMultiSelect && selectionMode && !disabled && (
                   <input
                     type="checkbox"
                     className="file-checkbox"
@@ -749,6 +792,7 @@ export function FileList({
                     setSelectedIds(new Set());
                     setAnchorId(null);
                     setConfirmBatchDelete(false);
+                    setSelectionMode(false);
                   }}
                 >
                   Clear

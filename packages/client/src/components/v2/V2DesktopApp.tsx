@@ -1,4 +1,4 @@
-import { useRef, useState, type DragEvent } from 'react';
+import { useEffect, useState, type DragEvent } from 'react';
 import {
   AlertTriangle,
   ArrowDownToLine,
@@ -39,7 +39,6 @@ function renderDeviceIcon(name: string): JSX.Element {
 export function V2DesktopApp({ controller }: Props): JSX.Element {
   const [urlCopied, setUrlCopied] = useState(false);
   const [dropActive, setDropActive] = useState(false);
-  const dragDepthRef = useRef(0);
 
   const {
     serverInfo,
@@ -70,28 +69,37 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
     clearAllMessages,
   } = controller;
 
+  useEffect(() => {
+    const resetDrop = () => setDropActive(false);
+    window.addEventListener('dragend', resetDrop);
+    window.addEventListener('drop', resetDrop);
+    return () => {
+      window.removeEventListener('dragend', resetDrop);
+      window.removeEventListener('drop', resetDrop);
+    };
+  }, []);
+
   const handleDragEnter = (e: DragEvent<HTMLDivElement>) => {
     if (!isExternalFileDrag(e.dataTransfer)) return;
     e.preventDefault();
-    dragDepthRef.current += 1;
     setDropActive(true);
   };
 
   const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
     if (!isExternalFileDrag(e.dataTransfer)) return;
     e.preventDefault();
-    e.dataTransfer.dropEffect = devices.length > 0 && !isStopped ? 'copy' : 'none';
+    e.dataTransfer.dropEffect = 'copy';
   };
 
   const handleDragLeave = (e: DragEvent<HTMLDivElement>) => {
-    if (!dropActive && dragDepthRef.current === 0) return;
+    if (!dropActive) return;
     e.preventDefault();
-    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
-    if (dragDepthRef.current === 0) setDropActive(false);
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+      setDropActive(false);
+    }
   };
 
   const handleDroppedFiles = async (e: DragEvent<HTMLElement>, explicitTargetId?: string) => {
-    dragDepthRef.current = 0;
     setDropActive(false);
     if (isStopped) {
       useUIStore.getState().addToast({ variant: 'error', message: 'Server is stopped' });
@@ -111,7 +119,8 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
 
     const resolvedPaths = rawFiles
       .map(
-        (f) => window.electron?.getPathForFile?.(f) ?? (f as File & { path?: string }).path ?? ''
+        // Use || so empty string from contextBridge proxy falls back to Electron 27's renderer File.path
+        (f) => window.electron?.getPathForFile?.(f) || (f as File & { path?: string }).path || ''
       )
       .filter((p) => p.length > 0);
 
@@ -125,11 +134,22 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
     let validPaths = resolvedPaths;
     let rejectedNames: string[] = [];
     if (window.electron) {
-      const check = (await window.electron.invoke('app:validateDropPaths', resolvedPaths)) as
-        | { validPaths?: string[]; rejectedNames?: string[] }
-        | undefined;
-      validPaths = check?.validPaths ?? [];
-      rejectedNames = check?.rejectedNames ?? [];
+      try {
+        const check = (await window.electron.invoke('app:validateDropPaths', resolvedPaths)) as
+          | { validPaths?: string[]; rejectedNames?: string[] }
+          | undefined;
+        validPaths = check?.validPaths ?? [];
+        rejectedNames = check?.rejectedNames ?? [];
+      } catch (err) {
+        useUIStore.getState().addToast({
+          variant: 'error',
+          message:
+            err instanceof Error
+              ? err.message
+              : 'Drop validation failed — restart DropLAN to load updated app',
+        });
+        return;
+      }
     }
 
     if (rejectedNames.length > 0) {

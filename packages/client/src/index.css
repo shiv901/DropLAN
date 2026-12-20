@@ -2692,6 +2692,12 @@ button, input, select, textarea {
   cursor: pointer;
 }
 
+.file-select-btn--active {
+  border-color: var(--v2-primary);
+  color: var(--text);
+  background: rgba(124, 109, 250, 0.14);
+}
+
 .file-checkbox {
   width: 15px;
   height: 15px;
