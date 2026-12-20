@@ -317,44 +317,8 @@ export function createApp(io: SocketIOServer, httpServer: HttpServer): Express {
  *   server-level 'upgrade' event (WebSocket) and by overriding the request handler internally
  *   for /socket.io/* paths — Express never sees those requests.
  */
-export async function startServer(): Promise<{
-  server: ReturnType<typeof createServer>;
-  io: SocketIOServer;
-  port: number;
-}> {
-  // Use a mutable handler reference so we can pass a function to createServer()
-  // upfront (before the Express app exists) and then swap it in once io is ready.
-  // This avoids the chicken-and-egg: createServer needs a handler, createApp needs io,
-  // io needs server. With this pattern Socket.IO intercepts /socket.io/* internally
-  // before Express ever sees those requests — no ERR_HTTP_HEADERS_SENT.
-  let handler: express.Express | null = null;
-
-  const server = createServer((req, res) => {
-    if (handler) {
-      handler(req, res);
-    } else {
-      res.writeHead(503);
-      res.end('Starting…');
-    }
-  });
-  // Disable Node's 5-min requestTimeout & socket timeout for multi-GB LAN uploads;
-  // raise keepAliveTimeout above Safari's reuse window to avoid half-closed sockets.
-  server.requestTimeout = 0;
-  server.timeout = 0;
-  server.keepAliveTimeout = 65_000;
-  server.headersTimeout = 66_000;
-
-  // Socket.IO — attaches to the HTTP server
-  const io = new SocketIOServer(server, {
-    cors: { origin: '*', methods: ['GET', 'POST'] },
-  });
-
-  // Build the real Express app (needs io for emitting socket events in routes)
-  const app = createApp(io, server);
-
-  // Swap in the real handler — from this point all non-socket.io HTTP requests go to Express
-  handler = app;
-
+/** Attach DropLAN Socket.IO auth middleware and connection handlers */
+export function attachSocketHandlers(io: SocketIOServer): void {
   // Socket.IO auth middleware — phone sockets are accepted at socket level.
   // Device registration is gated on session cookie in the connection handler.
   // Unauthenticated phones can receive broadcast events (server:stopping etc.)
@@ -429,6 +393,47 @@ export async function startServer(): Promise<{
       }
     });
   });
+}
+
+export async function startServer(): Promise<{
+  server: ReturnType<typeof createServer>;
+  io: SocketIOServer;
+  port: number;
+}> {
+  // Use a mutable handler reference so we can pass a function to createServer()
+  // upfront (before the Express app exists) and then swap it in once io is ready.
+  // This avoids the chicken-and-egg: createServer needs a handler, createApp needs io,
+  // io needs server. With this pattern Socket.IO intercepts /socket.io/* internally
+  // before Express ever sees those requests — no ERR_HTTP_HEADERS_SENT.
+  let handler: express.Express | null = null;
+
+  const server = createServer((req, res) => {
+    if (handler) {
+      handler(req, res);
+    } else {
+      res.writeHead(503);
+      res.end('Starting…');
+    }
+  });
+  // Disable Node's 5-min requestTimeout & socket timeout for multi-GB LAN uploads;
+  // raise keepAliveTimeout above Safari's reuse window to avoid half-closed sockets.
+  server.requestTimeout = 0;
+  server.timeout = 0;
+  server.keepAliveTimeout = 65_000;
+  server.headersTimeout = 66_000;
+
+  // Socket.IO — attaches to the HTTP server
+  const io = new SocketIOServer(server, {
+    cors: { origin: '*', methods: ['GET', 'POST'] },
+  });
+
+  // Build the real Express app (needs io for emitting socket events in routes)
+  const app = createApp(io, server);
+
+  // Swap in the real handler — from this point all non-socket.io HTTP requests go to Express
+  handler = app;
+
+  attachSocketHandlers(io);
 
   return new Promise((resolve, reject) => {
     server.listen(config.server.port, '0.0.0.0', () => {
