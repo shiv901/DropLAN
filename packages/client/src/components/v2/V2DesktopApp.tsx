@@ -284,7 +284,10 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
               <span className="v2-section-kicker">Devices</span>
             </div>
             {devices.length === 0 ? (
-              <p className="v2-muted-note">Scan QR or open URL to pair</p>
+              <div className="v2-empty-devices">
+                <p className="v2-empty-title">No phones connected</p>
+                <p className="v2-muted-note">Scan the QR code or enter the PIN above</p>
+              </div>
             ) : (
               <ul className="v2-device-list">
                 {devices.map((d) => (
@@ -447,6 +450,7 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
                           className="v2-dismiss-btn"
                           onClick={() => void cancelOrDismissPush(p)}
                           aria-label={p.status === 'downloaded' ? 'Dismiss' : 'Cancel'}
+                          title={p.status === 'downloaded' ? 'Dismiss' : 'Cancel'}
                         >
                           <X size={12} strokeWidth={2} />
                         </button>

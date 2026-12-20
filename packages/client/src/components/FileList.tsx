@@ -522,8 +522,12 @@ export function FileList({
           <span className="empty-icon">
             <Inbox size={44} strokeWidth={1.5} />
           </span>
-          <p>No files received yet</p>
-          <small>Scan the QR code to start uploading</small>
+          <p>{enableMultiSelect ? 'No files yet' : 'No files received yet'}</p>
+          <small>
+            {enableMultiSelect
+              ? 'Drag files here or send from your phone'
+              : 'Scan the QR code to start uploading'}
+          </small>
         </div>
       ) : visibleFiles.length === 0 ? (
         <div className="file-list-empty" style={{ flex: 1 }}>
@@ -531,7 +535,13 @@ export function FileList({
             <Search size={36} strokeWidth={1.5} />
           </span>
           <p>No matching files</p>
-          <button type="button" className="open-folder-btn" onClick={() => setSearchQuery('')}>
+          <button
+            type="button"
+            className="open-folder-btn"
+            onClick={() => setSearchQuery('')}
+            title="Clear filename filter"
+            aria-label="Clear filter"
+          >
             Clear filter
           </button>
         </div>

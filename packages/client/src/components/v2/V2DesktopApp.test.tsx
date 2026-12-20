@@ -81,4 +81,12 @@ describe('V1 and V2 Desktop Shells', () => {
     expect(html).toContain('Send to Phone');
     expect(html).toContain('Received Files');
   });
+
+  it('shows truthful Devices empty state with QR/PIN hint in V2', () => {
+    const html = renderToStaticMarkup(
+      <V2DesktopApp controller={makeController({ devices: [], connectedDevices: 0 })} />
+    );
+    expect(html).toContain('No phones connected');
+    expect(html).toContain('Scan the QR code or enter the PIN above');
+  });
 });

@@ -20,6 +20,19 @@
   --text-dim: #3a3a5a;
   --radius: 14px;
   --radius-sm: 8px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --v2-radius-sm: 8px;
+  --v2-radius-lg: 14px;
+  --v2-primary: #7c6dfa;
+  --v2-primary-hover: #9d91fb;
+  --v2-status: #34d399;
+  --v2-danger: #f87171;
+  --v2-text-muted: #9d9dc4;
   --sidebar-w: 300px;
   --titlebar-h: 48px;
   --font-sans: 'Montserrat', -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, sans-serif;
@@ -2046,6 +2059,16 @@ button, input, select, textarea {
 /* ── DropLAN V2 Clean Desktop Shell ────────────────────────────────────────── */
 .app--v2 {
   background: var(--bg);
+  --text-muted: var(--v2-text-muted);
+  --accent: var(--v2-primary);
+  --accent-hover: var(--v2-primary-hover);
+  --success: var(--v2-status);
+  --error: var(--v2-danger);
+}
+
+.app--v2 :focus-visible {
+  outline: 2px solid var(--v2-primary-hover);
+  outline-offset: 2px;
 }
 
 .v2-titlebar {
@@ -2063,10 +2086,10 @@ button, input, select, textarea {
 .v2-sidebar {
   border-right: 1px solid rgba(255, 255, 255, 0.06);
   background: rgba(26, 26, 36, 0.42);
-  padding: 20px 18px 16px;
+  padding: var(--space-5) var(--space-4) var(--space-4);
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: var(--space-4);
   overflow-y: auto;
 }
 
@@ -2074,11 +2097,11 @@ button, input, select, textarea {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 14px;
-  padding: 16px 14px;
-  border-radius: var(--radius);
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-3);
+  border-radius: var(--v2-radius-lg);
   background: var(--surface);
-  border: 1px solid rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 .v2-connect-top {
@@ -2093,24 +2116,25 @@ button, input, select, textarea {
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--text-muted);
+  color: var(--v2-text-muted);
 }
 
 .v2-count-pill {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1);
   font-size: 11.5px;
   font-weight: 600;
-  padding: 3px 9px;
+  font-variant-numeric: tabular-nums;
+  padding: var(--space-1) var(--space-2);
   border-radius: 999px;
   background: var(--surface2);
-  color: var(--text-muted);
+  color: var(--v2-text-muted);
 }
 
 .v2-count-pill--on {
   background: rgba(52, 211, 153, 0.14);
-  color: var(--success);
+  color: var(--v2-status);
 }
 
 .v2-count-dot {
@@ -2126,10 +2150,10 @@ button, input, select, textarea {
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: 12px;
+  border-radius: var(--v2-radius-sm);
   background: rgba(255, 255, 255, 0.03);
-  border: 1px solid rgba(255, 255, 255, 0.07);
-  padding: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  padding: var(--space-2);
 }
 
 .v2-qr-img {
@@ -2226,10 +2250,27 @@ button, input, select, textarea {
   justify-content: space-between;
 }
 
+.v2-empty-devices {
+  padding: var(--space-3);
+  border-radius: var(--v2-radius-sm);
+  background: rgba(255, 255, 255, 0.02);
+  border: 1px dashed rgba(255, 255, 255, 0.1);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.v2-empty-title {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
 .v2-muted-note {
   margin: 0;
   font-size: 12px;
-  color: var(--text-muted);
+  color: var(--v2-text-muted);
 }
 
 .v2-device-list {
@@ -2238,21 +2279,21 @@ button, input, select, textarea {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--space-2);
 }
 
 .v2-device-row {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 7px 10px;
-  border-radius: var(--radius-sm);
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--v2-radius-sm);
   background: rgba(255, 255, 255, 0.03);
 }
 
 .v2-device-icon {
   display: inline-flex;
-  color: var(--accent-hover);
+  color: var(--v2-text-muted);
   flex-shrink: 0;
 }
 
@@ -2310,7 +2351,10 @@ button, input, select, textarea {
   padding: 0;
   font-family: inherit;
   font-size: 12px;
-  color: var(--accent-hover);
+  color: var(--text);
+  text-decoration: underline;
+  text-decoration-color: rgba(255, 255, 255, 0.25);
+  text-underline-offset: 2px;
   cursor: pointer;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2424,16 +2468,16 @@ button, input, select, textarea {
 
 .v2-transfer-dir {
   display: inline-flex;
-  color: var(--accent-hover);
+  color: var(--v2-text-muted);
   flex-shrink: 0;
 }
 
 .v2-transfer-dir--in {
-  color: var(--success);
+  color: var(--v2-status);
 }
 
 .v2-transfer-row--done .v2-transfer-dir {
-  color: var(--success);
+  color: var(--v2-status);
 }
 
 .v2-transfer-body {
@@ -2441,14 +2485,14 @@ button, input, select, textarea {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
 }
 
 .v2-transfer-line {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: var(--space-2);
 }
 
 .v2-transfer-name {
@@ -2462,8 +2506,28 @@ button, input, select, textarea {
 
 .v2-transfer-meta {
   font-size: 11.5px;
-  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  color: var(--v2-text-muted);
   flex-shrink: 0;
+}
+
+.app--v2 .file-item-meta,
+.app--v2 .file-list-count,
+.app--v2 .file-batch-count,
+.app--v2 .v2-pin-digits,
+.app--v2 .msg-time,
+.app--v2 .msg-byte-count {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .v2-toast,
+  .v2-progress-fill,
+  .v2-drop-chip,
+  .app--v2 * {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 
 .v2-progress-track {

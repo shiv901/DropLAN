@@ -267,6 +267,7 @@ export function MessagesPanel({
                     className={`msg-copy-btn ${isCopied ? 'msg-copy-btn--copied' : ''}`}
                     onClick={() => void handleCopy(msg)}
                     aria-label="Copy message"
+                    title="Copy message"
                   >
                     {isCopied ? (
                       <Check size={12} strokeWidth={2.5} />
