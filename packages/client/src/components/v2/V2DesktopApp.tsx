@@ -21,6 +21,8 @@ import { MessagesPanel } from '../MessagesPanel';
 import { DropLANLogo } from '../DropLANLogo';
 import { UploadQueueSummary } from '../UploadQueueSummary';
 import { DropOverlay, isExternalFileDrag, resolveDropTarget } from '../DropOverlay';
+import { ToastContainer } from '../ToastContainer';
+import { useUIStore } from '../../stores/uiStore';
 import { formatSpeed, shortenPath, type DropLanController } from '../../hooks/useDropLanController';
 
 interface Props {
@@ -92,7 +94,7 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
     dragDepthRef.current = 0;
     setDropActive(false);
     if (isStopped) {
-      showError('Server is stopped');
+      useUIStore.getState().addToast({ variant: 'error', message: 'Server is stopped' });
       return;
     }
 
@@ -101,7 +103,9 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
 
     const target = resolveDropTarget(devices, explicitTargetId);
     if (target.mode === 'no-devices') {
-      showError('Connect a phone first to send dropped files');
+      useUIStore
+        .getState()
+        .addToast({ variant: 'warning', message: 'Connect a phone first to send dropped files' });
       return;
     }
 
@@ -112,7 +116,9 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
       .filter((p) => p.length > 0);
 
     if (resolvedPaths.length === 0) {
-      showError('Could not read file path from drop');
+      useUIStore
+        .getState()
+        .addToast({ variant: 'error', message: 'Could not read file path from drop' });
       return;
     }
 
@@ -131,7 +137,7 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
         rejectedNames.length === 1
           ? `"${rejectedNames[0]}" is a folder or unsupported file and was skipped`
           : `${rejectedNames.length} folders or unsupported items were skipped`;
-      showError(label);
+      useUIStore.getState().addToast({ variant: 'warning', message: label });
     }
     if (validPaths.length === 0) return;
 
@@ -464,7 +470,19 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
                 onDeleteResult={({ total, deletedCount, failed }) => {
                   if (failed.length > 0) {
                     const names = failed.map((f) => f.name).join(', ');
-                    showError(`Moved ${deletedCount} of ${total} files to Trash. Failed: ${names}`);
+                    useUIStore.getState().addToast({
+                      variant: 'error',
+                      message: `Moved ${deletedCount} of ${total} files to Trash. Failed: ${names}`,
+                      durationMs: 6500,
+                    });
+                  } else if (deletedCount > 0) {
+                    useUIStore.getState().addToast({
+                      variant: 'success',
+                      message:
+                        total === 1
+                          ? 'Moved 1 file to Trash'
+                          : `Moved ${deletedCount} files to Trash`,
+                    });
                   }
                 }}
               />
@@ -472,6 +490,7 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
           )}
         </main>
       </div>
+      <ToastContainer />
     </div>
   );
 }

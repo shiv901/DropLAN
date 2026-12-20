@@ -61,5 +61,29 @@ describe('Zustand Stores', () => {
       useUIStore.getState().setActiveView('receive');
       expect(useUIStore.getState().activeView).toBe('receive');
     });
+
+    it('manages stackable toasts with bounded capacity and dismissal', () => {
+      const store = useUIStore.getState();
+      store.clearToasts();
+
+      const ids = ['a', 'b', 'c', 'd', 'e'].map((label) =>
+        store.addToast({ message: `Msg ${label}`, variant: 'success', durationMs: 0 })
+      );
+
+      // Bounded to 4 (oldest 'a' evicted)
+      const current = useUIStore.getState().toasts;
+      expect(current).toHaveLength(4);
+      expect(current.map((t) => t.message)).toEqual(['Msg b', 'Msg c', 'Msg d', 'Msg e']);
+
+      if (ids[1]) store.dismissToast(ids[1]);
+      expect(useUIStore.getState().toasts.map((t) => t.message)).toEqual([
+        'Msg c',
+        'Msg d',
+        'Msg e',
+      ]);
+
+      store.clearToasts();
+      expect(useUIStore.getState().toasts).toHaveLength(0);
+    });
   });
 });

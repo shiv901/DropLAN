@@ -306,6 +306,13 @@ function setupIpcHandlers(): void {
     void shell.openPath(filePath);
   });
 
+  // Highlight a specific file inside macOS Finder
+  ipcMain.handle('app:showItemInFolder', (_event, filePath: string) => {
+    if (typeof filePath === 'string' && filePath) {
+      shell.showItemInFolder(filePath);
+    }
+  });
+
   ipcMain.handle(
     'app:showFileContextMenu',
     (

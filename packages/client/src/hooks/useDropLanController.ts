@@ -11,6 +11,15 @@ import type {
   UiVersion,
 } from '@droplan/types';
 import { MAX_MESSAGE_BYTES } from '../components/MessagesPanel';
+import { useUIStore } from '../stores/uiStore';
+
+function isWindowFocused(): boolean {
+  return (
+    typeof document !== 'undefined' &&
+    typeof document.hasFocus === 'function' &&
+    document.hasFocus()
+  );
+}
 
 export interface OutgoingPush extends PushOfferSummary {
   status: 'waiting' | 'sending' | 'downloaded';
@@ -157,6 +166,10 @@ export function useDropLanController(): DropLanController {
   activeTabRef.current = activeTab;
   const speedTrackersRef = useRef<Map<string, SpeedTracker>>(new Map());
   const pushSpeedTrackersRef = useRef<Map<string, SpeedTracker>>(new Map());
+  const prevDevicesRef = useRef<ConnectedDevice[] | null>(null);
+  const pushMetaRef = useRef<Map<string, { name: string; status: string; notifiedDone?: boolean }>>(
+    new Map()
+  );
   const errorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const connectedDevices = devices.length;
 
@@ -289,22 +302,71 @@ export function useDropLanController(): DropLanController {
       }
     });
 
-    sock.on('file:received', (file: { name: string }) => {
+    sock.on('file:received', (file: { id?: string; name: string }) => {
       setUnreadCount((n) => n + 1);
-      if (!document.hasFocus() && window.electron) {
-        void (window.electron.invoke as (ch: string, arg: unknown) => Promise<unknown>)(
-          'app:notify',
-          { title: 'DropLAN — File Received', body: file.name }
-        );
+      if (!isWindowFocused()) {
+        if (window.electron) {
+          void (window.electron.invoke as (ch: string, arg: unknown) => Promise<unknown>)(
+            'app:notify',
+            { title: 'DropLAN — File Received', body: file.name }
+          );
+        }
+        return;
       }
+
+      const revealReceived = async () => {
+        try {
+          const res = await fetch(`http://localhost:${serverInfo.port}/api/files`);
+          if (res.ok) {
+            const data = (await res.json()) as {
+              files?: Array<{ id: string; diskPath?: string }>;
+            };
+            const match = data.files?.find((f) => f.id === file.id);
+            if (match?.diskPath) {
+              void window.electron?.invoke('app:showItemInFolder', match.diskPath);
+              return;
+            }
+          }
+        } catch {
+          /* fallback below */
+        }
+        void window.electron?.invoke('app:openDownloadFolder');
+      };
+
+      useUIStore.getState().addToast({
+        variant: 'success',
+        message: `Received ${file.name}`,
+        action: window.electron
+          ? {
+              label: 'Reveal in Finder',
+              onClick: () => void revealReceived(),
+            }
+          : undefined,
+      });
     });
 
     sock.on(
       'server:connections',
       ({ devices: nextDevices }: { count: number; devices?: ConnectedDevice[] }) => {
-        if (Array.isArray(nextDevices)) {
-          setDevices(nextDevices);
+        if (!Array.isArray(nextDevices)) return;
+        const prev = prevDevicesRef.current;
+        if (prev && isWindowFocused()) {
+          const prevIds = new Set(prev.map((d) => d.id));
+          const nextIds = new Set(nextDevices.map((d) => d.id));
+          const toastApi = useUIStore.getState();
+          for (const d of nextDevices) {
+            if (!prevIds.has(d.id)) {
+              toastApi.addToast({ variant: 'success', message: `${d.name} connected` });
+            }
+          }
+          for (const d of prev) {
+            if (!nextIds.has(d.id)) {
+              toastApi.addToast({ variant: 'info', message: `${d.name} disconnected` });
+            }
+          }
         }
+        prevDevicesRef.current = nextDevices;
+        setDevices(nextDevices);
       }
     );
 
@@ -322,6 +384,13 @@ export function useDropLanController(): DropLanController {
         return;
       }
       tracker.lastUiAt = now;
+
+      const meta = pushMetaRef.current.get(data.token);
+      pushMetaRef.current.set(data.token, {
+        name: data.name,
+        status: isTerminal ? 'downloaded' : 'sending',
+        notifiedDone: meta?.notifiedDone,
+      });
 
       setActivePushes((prev) =>
         prev.map((p) =>
@@ -346,6 +415,29 @@ export function useDropLanController(): DropLanController {
 
     sock.on('push:status', ({ token, status: nextStatus, deviceName }: PushStatusEvent) => {
       pushSpeedTrackersRef.current.delete(token);
+      const meta = pushMetaRef.current.get(token);
+      const pushName = meta?.name ?? 'File';
+      if (nextStatus === 'downloaded') {
+        if (!meta?.notifiedDone && isWindowFocused()) {
+          useUIStore.getState().addToast({
+            variant: 'success',
+            message: `Sent ${pushName} to ${deviceName ?? 'phone'}`,
+          });
+        }
+        pushMetaRef.current.set(token, {
+          name: pushName,
+          status: 'downloaded',
+          notifiedDone: true,
+        });
+      } else {
+        if (meta?.status === 'sending' && isWindowFocused()) {
+          useUIStore.getState().addToast({
+            variant: 'warning',
+            message: `Send failed or paused: ${pushName}`,
+          });
+        }
+        pushMetaRef.current.set(token, { name: pushName, status: 'waiting', notifiedDone: false });
+      }
       setActivePushes((prev) =>
         prev.map((p) => {
           if (p.token !== token) return p;
@@ -373,7 +465,10 @@ export function useDropLanController(): DropLanController {
     void fetch(`http://localhost:${serverInfo.port}/api/devices`)
       .then((r) => (r.ok ? r.json() : null))
       .then((d: { devices?: ConnectedDevice[] } | null) => {
-        if (d?.devices) setDevices(d.devices);
+        if (d?.devices) {
+          prevDevicesRef.current = d.devices;
+          setDevices(d.devices);
+        }
       })
       .catch(() => {});
 
@@ -381,6 +476,9 @@ export function useDropLanController(): DropLanController {
       .then((r) => (r.ok ? r.json() : null))
       .then((d: { pushes?: PushOfferSummary[] } | null) => {
         if (d?.pushes) {
+          for (const p of d.pushes) {
+            pushMetaRef.current.set(p.token, { name: p.name, status: 'waiting' });
+          }
           setActivePushes(d.pushes.map((p) => ({ ...p, status: 'waiting' })));
         }
       })
@@ -460,14 +558,21 @@ export function useDropLanController(): DropLanController {
           error?: string;
         };
         if (!res.ok) {
-          showError(data.error ?? 'Failed to send file to phone');
+          const msg = data.error ?? 'Failed to send file to phone';
+          useUIStore.getState().addToast({ variant: 'error', message: msg });
           return;
         }
-        const created = (data.pushes ?? []).map((p) => ({ ...p, status: 'waiting' as const }));
+        const created = (data.pushes ?? []).map((p) => {
+          pushMetaRef.current.set(p.token, { name: p.name, status: 'waiting' });
+          return { ...p, status: 'waiting' as const };
+        });
         setActivePushes((prev) => [...created, ...prev]);
         setPickerPaths(null);
       } catch {
-        showError('Failed to reach server while sending file');
+        useUIStore.getState().addToast({
+          variant: 'error',
+          message: 'Failed to reach server while sending file',
+        });
       } finally {
         setPushSending(false);
       }
@@ -505,11 +610,16 @@ export function useDropLanController(): DropLanController {
   const cancelOrDismissPush = useCallback(
     async (push: OutgoingPush) => {
       pushSpeedTrackersRef.current.delete(push.token);
+      pushMetaRef.current.delete(push.token);
       setActivePushes((prev) => prev.filter((p) => p.token !== push.token));
       if (push.status !== 'downloaded' && serverInfo?.port) {
         await fetch(`http://localhost:${serverInfo.port}/api/push/${push.token}`, {
           method: 'DELETE',
         }).catch(() => {});
+        useUIStore.getState().addToast({
+          variant: 'info',
+          message: `Cancelled sending ${push.name}`,
+        });
       }
     },
     [serverInfo?.port]
@@ -582,14 +692,25 @@ export function useDropLanController(): DropLanController {
     try {
       if (window.electron) {
         await window.electron.invoke('app:writeClipboard', text);
+        useUIStore.getState().addToast({
+          variant: 'success',
+          message: 'Copied to clipboard',
+          durationMs: 2500,
+        });
         return true;
       }
       if (navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(text);
+        useUIStore.getState().addToast({
+          variant: 'success',
+          message: 'Copied to clipboard',
+          durationMs: 2500,
+        });
         return true;
       }
       return false;
     } catch {
+      useUIStore.getState().addToast({ variant: 'error', message: 'Failed to copy to clipboard' });
       return false;
     }
   }, []);

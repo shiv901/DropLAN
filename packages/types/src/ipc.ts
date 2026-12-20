@@ -61,6 +61,8 @@ export interface IpcInvokeChannels {
   'app:validateDropPaths': string[];
   /** Move a received file to macOS Trash (recoverable) instead of permanent unlink */
   'app:trashFile': string;
+  /** Highlight a file in macOS Finder */
+  'app:showItemInFolder': string;
 }
 
 /**
