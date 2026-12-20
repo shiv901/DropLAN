@@ -1024,16 +1024,24 @@
         });
       });
 
+      function isTextField(el) {
+        if (!el) return false;
+        if (el.tagName === 'TEXTAREA') return true;
+        if (el.tagName !== 'INPUT') return false;
+        const t = (el.type || 'text').toLowerCase();
+        return !['file', 'checkbox', 'radio', 'button', 'submit', 'reset', 'range', 'color'].includes(t);
+      }
+
       document.addEventListener('focusin', (e) => {
-        if (e.target && (e.target.tagName === 'TEXTAREA' || e.target.tagName === 'INPUT')) {
+        if (isTextField(e.target)) {
           document.body.classList.add('keyboard-open');
         }
       });
       document.addEventListener('focusout', () => {
         setTimeout(() => {
-          const el = document.activeElement;
-          const isField = el && (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT');
-          if (!isField) document.body.classList.remove('keyboard-open');
+          if (!isTextField(document.activeElement)) {
+            document.body.classList.remove('keyboard-open');
+          }
         }, 80);
       });
       if (window.visualViewport) {
@@ -1624,6 +1632,7 @@
             uploadFiles(files);
             dropZone?.classList.remove('preparing');
             fileInput.value = '';
+            fileInput.blur();
           }, 0);
         });
       });

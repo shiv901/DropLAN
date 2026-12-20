@@ -490,6 +490,7 @@ describe('Server Auth, QR Auto-Login & Browser UI', () => {
     expect(v2Html).toContain('/api/messages');
     expect(v2Html).toContain('env(safe-area-inset-bottom)');
     expect(v2Html).toContain('keyboard-open');
+    expect(v2Html).toContain('isTextField');
 
     const authHtml = readFileSync(join(__dirname, 'browser-ui', 'auth.html'), 'utf8');
     expect(authHtml).toContain('/fonts/montserrat-latin-400-normal.woff2');
