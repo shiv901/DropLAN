@@ -249,6 +249,10 @@ Change the download folder at runtime — no server restart needed. Called by El
 
 Returns 403 for non-localhost callers.
 
+### `GET /api/admin/ui-version` & `POST /api/admin/set-ui-version`
+
+Read or switch active phone browser interface (`'v1'` → `index.html`, `'v2'` → `v2.html`) at runtime without restarting the server or invalidating sessions. Returns 403 for non-localhost callers; `POST` body `{ "uiVersion": "v1" | "v2" }`.
+
 ---
 
 ### Server → Client

@@ -366,8 +366,76 @@ describe('Server Auth, QR Auto-Login & Browser UI', () => {
     expect(filesRes.status).toBe(200);
   });
 
+  it('switches browser UI between V1 and V2 without resetting session and guards admin endpoints', async () => {
+    const authRes = await callApp(app, {
+      method: 'POST',
+      url: '/api/auth',
+      remoteIp: '192.168.1.77',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: sessionCode }),
+    });
+    expect(authRes.status).toBe(200);
+    const cookie = ((authRes.headers['set-cookie'] as string[])[0] ?? '').split(';')[0] ?? '';
+
+    const remoteSet = await callApp(app, {
+      method: 'POST',
+      url: '/api/admin/set-ui-version',
+      remoteIp: '192.168.1.77',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ uiVersion: 'v2' }),
+    });
+    expect(remoteSet.status).toBe(403);
+
+    const badVal = await callApp(app, {
+      method: 'POST',
+      url: '/api/admin/set-ui-version',
+      remoteIp: '127.0.0.1',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ uiVersion: 'v3' }),
+    });
+    expect(badVal.status).toBe(400);
+
+    const setV2 = await callApp(app, {
+      method: 'POST',
+      url: '/api/admin/set-ui-version',
+      remoteIp: '127.0.0.1',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ uiVersion: 'v2' }),
+    });
+    expect(setV2.status).toBe(200);
+    expect(JSON.parse(setV2.body)).toEqual({ ok: true, uiVersion: 'v2' });
+
+    const pageV2 = await callApp(app, {
+      method: 'GET',
+      url: '/',
+      remoteIp: '192.168.1.77',
+      headers: { Cookie: cookie },
+    });
+    expect(pageV2.status).toBe(200);
+    expect(pageV2.body).toContain('id="v2-bottom-nav"');
+
+    // Session cookie remains valid across UI switch; restore V1
+    const setV1 = await callApp(app, {
+      method: 'POST',
+      url: '/api/admin/set-ui-version',
+      remoteIp: '127.0.0.1',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ uiVersion: 'v1' }),
+    });
+    expect(setV1.status).toBe(200);
+
+    const pageV1 = await callApp(app, {
+      method: 'GET',
+      url: '/',
+      remoteIp: '192.168.1.77',
+      headers: { Cookie: cookie },
+    });
+    expect(pageV1.status).toBe(200);
+    expect(pageV1.body).toContain('id="incoming-section"');
+  });
+
   it('validates browser-ui HTML inline scripts and upload resilience hooks', () => {
-    for (const file of ['index.html', 'auth.html']) {
+    for (const file of ['index.html', 'v2.html', 'auth.html']) {
       const html = readFileSync(join(__dirname, 'browser-ui', file), 'utf8');
       const match = html.match(/<script>([\s\S]*)<\/script>/);
       const script = match?.[1] ?? '';
@@ -402,6 +470,17 @@ describe('Server Auth, QR Auto-Login & Browser UI', () => {
     expect(indexHtml).toContain('getSelectedTextWithin');
     expect(indexHtml).toContain('selectElementText');
     expect(indexHtml).toContain('user-select: none');
+
+    const v2Html = readFileSync(join(__dirname, 'browser-ui', 'v2.html'), 'utf8');
+    expect(v2Html).toContain('v2-bottom-nav');
+    expect(v2Html).toContain('panel-send');
+    expect(v2Html).toContain('panel-messages');
+    expect(v2Html).toContain('panel-files');
+    expect(v2Html).toContain('msg-clipboard-btn');
+    expect(v2Html).toContain('/api/upload/chunk');
+    expect(v2Html).toContain('/api/messages');
+    expect(v2Html).toContain('env(safe-area-inset-bottom)');
+    expect(v2Html).toContain('keyboard-open');
 
     const authHtml = readFileSync(join(__dirname, 'browser-ui', 'auth.html'), 'utf8');
     expect(authHtml).toContain('/fonts/montserrat-latin-400-normal.woff2');

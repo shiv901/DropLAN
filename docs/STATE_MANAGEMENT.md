@@ -6,10 +6,13 @@ DropLAN uses a hybrid approach: React local state for UI concerns, Zustand store
 
 ## Electron Renderer (`packages/client`)
 
-### `App.tsx` — local React state
+### `useDropLanController.ts` & `App.tsx` — shared desktop controller
+
+`App.tsx` mounts `useDropLanController()` once and renders either `V1DesktopApp` or `V2DesktopApp`, keeping Socket.IO, active transfers, and messages alive across V1↔V2 switches. `uiVersion` (`'v1' | 'v2'`) is persisted via `app:saveSettings` (`settings.json`) + `localStorage` cache (`droplan_ui_version`).
 
 | State              | Type                                                         | Purpose                                                    |
 | ------------------ | ------------------------------------------------------------ | ---------------------------------------------------------- |
+| `uiVersion`        | `'v1' \| 'v2'`                                               | Active Mac & mobile interface version                      |
 | `serverInfo`       | `ServerInfo \| null`                                         | Port, LAN URL, QR data URL, session code                   |
 | `status`           | `'connecting' \| 'connected' \| 'disconnected' \| 'stopped'` | UI connection state                                        |
 | `socket`           | `Socket \| null`                                             | Active Socket.IO connection                                |
