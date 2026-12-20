@@ -52,6 +52,8 @@ export interface IpcInvokeChannels {
   'app:showFileContextMenu': { name: string; diskPath: string; canSendToPhone: boolean };
   /** Generate or fetch a small cached thumbnail data URL for image/video files */
   'app:getFileThumbnail': string;
+  /** Validate dropped filesystem paths, separating regular files from directories/invalid items */
+  'app:validateDropPaths': string[];
 }
 
 /**

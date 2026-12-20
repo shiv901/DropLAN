@@ -28,6 +28,7 @@ const ALLOWED_INVOKE_CHANNELS: Set<keyof IpcInvokeChannels> = new Set([
   'app:getLoginItemEnabled',
   'app:showFileContextMenu',
   'app:getFileThumbnail',
+  'app:validateDropPaths',
 ]);
 
 /**

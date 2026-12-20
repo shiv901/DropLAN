@@ -19,10 +19,10 @@ import {
   dialog,
   powerSaveBlocker,
 } from 'electron';
-import { extname, join } from 'path';
+import { basename, extname, join } from 'path';
 import { get as httpGet } from 'http';
 import { networkInterfaces, hostname, homedir } from 'os';
-import { readFileSync, writeFileSync, mkdirSync } from 'fs';
+import { readFileSync, writeFileSync, mkdirSync, realpathSync, statSync } from 'fs';
 import QRCode from 'qrcode';
 import type { ServerStatusMessage, ServerInfo, AppSettings } from '@droplan/types';
 
@@ -381,6 +381,31 @@ function setupIpcHandlers(): void {
       } catch {
         return null;
       }
+    }
+  );
+
+  ipcMain.handle(
+    'app:validateDropPaths',
+    (_event, rawPaths: string[]): { validPaths: string[]; rejectedNames: string[] } => {
+      const validPaths: string[] = [];
+      const rejectedNames: string[] = [];
+      if (!Array.isArray(rawPaths)) return { validPaths, rejectedNames };
+
+      for (const rawPath of rawPaths) {
+        if (typeof rawPath !== 'string' || !rawPath) continue;
+        try {
+          const resolved = realpathSync(rawPath);
+          const stat = statSync(resolved);
+          if (stat.isFile()) {
+            validPaths.push(resolved);
+          } else {
+            rejectedNames.push(basename(rawPath) || rawPath);
+          }
+        } catch {
+          rejectedNames.push(basename(rawPath) || rawPath);
+        }
+      }
+      return { validPaths, rejectedNames };
     }
   );
 

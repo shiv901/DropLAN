@@ -21,6 +21,7 @@ const EXPECTED_INVOKE_CHANNELS = [
   'app:getLoginItemEnabled',
   'app:showFileContextMenu',
   'app:getFileThumbnail',
+  'app:validateDropPaths',
 ] as const;
 
 const EXPECTED_SEND_CHANNELS = [

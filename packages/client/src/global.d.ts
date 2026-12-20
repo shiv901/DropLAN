@@ -12,6 +12,7 @@ interface ElectronAPI {
   ) => Promise<unknown>;
   on: (channel: string, callback: (event: unknown, data: unknown) => void) => void;
   removeListener: (channel: string, callback: (event: unknown, data: unknown) => void) => void;
+  getPathForFile?: (file: File) => string;
 }
 
 declare global {

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState, type DragEvent } from 'react';
 import {
   AlertTriangle,
   ArrowDownToLine,
@@ -20,6 +20,7 @@ import { StatusBar } from '../StatusBar';
 import { MessagesPanel } from '../MessagesPanel';
 import { DropLANLogo } from '../DropLANLogo';
 import { UploadQueueSummary } from '../UploadQueueSummary';
+import { DropOverlay, isExternalFileDrag, resolveDropTarget } from '../DropOverlay';
 import { formatSpeed, shortenPath, type DropLanController } from '../../hooks/useDropLanController';
 
 interface Props {
@@ -35,6 +36,8 @@ function renderDeviceIcon(name: string): JSX.Element {
 /** V2 Clean Desktop Presentation Shell */
 export function V2DesktopApp({ controller }: Props): JSX.Element {
   const [urlCopied, setUrlCopied] = useState(false);
+  const [dropActive, setDropActive] = useState(false);
+  const dragDepthRef = useRef(0);
 
   const {
     serverInfo,
@@ -55,6 +58,7 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
     showError,
     isStopped,
     stopSharing,
+    pushFilesToTarget,
     startSendToPhone,
     handlePickAndSend,
     cancelOrDismissPush,
@@ -63,6 +67,80 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
     copyMessageText,
     clearAllMessages,
   } = controller;
+
+  const handleDragEnter = (e: DragEvent<HTMLDivElement>) => {
+    if (!isExternalFileDrag(e.dataTransfer)) return;
+    e.preventDefault();
+    dragDepthRef.current += 1;
+    setDropActive(true);
+  };
+
+  const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
+    if (!isExternalFileDrag(e.dataTransfer)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = devices.length > 0 && !isStopped ? 'copy' : 'none';
+  };
+
+  const handleDragLeave = (e: DragEvent<HTMLDivElement>) => {
+    if (!dropActive && dragDepthRef.current === 0) return;
+    e.preventDefault();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) setDropActive(false);
+  };
+
+  const handleDroppedFiles = async (e: DragEvent<HTMLElement>, explicitTargetId?: string) => {
+    dragDepthRef.current = 0;
+    setDropActive(false);
+    if (isStopped) {
+      showError('Server is stopped');
+      return;
+    }
+
+    const rawFiles = Array.from(e.dataTransfer?.files ?? []);
+    if (rawFiles.length === 0) return;
+
+    const target = resolveDropTarget(devices, explicitTargetId);
+    if (target.mode === 'no-devices') {
+      showError('Connect a phone first to send dropped files');
+      return;
+    }
+
+    const resolvedPaths = rawFiles
+      .map(
+        (f) => window.electron?.getPathForFile?.(f) ?? (f as File & { path?: string }).path ?? ''
+      )
+      .filter((p) => p.length > 0);
+
+    if (resolvedPaths.length === 0) {
+      showError('Could not read file path from drop');
+      return;
+    }
+
+    let validPaths = resolvedPaths;
+    let rejectedNames: string[] = [];
+    if (window.electron) {
+      const check = (await window.electron.invoke('app:validateDropPaths', resolvedPaths)) as
+        | { validPaths?: string[]; rejectedNames?: string[] }
+        | undefined;
+      validPaths = check?.validPaths ?? [];
+      rejectedNames = check?.rejectedNames ?? [];
+    }
+
+    if (rejectedNames.length > 0) {
+      const label =
+        rejectedNames.length === 1
+          ? `"${rejectedNames[0]}" is a folder or unsupported file and was skipped`
+          : `${rejectedNames.length} folders or unsupported items were skipped`;
+      showError(label);
+    }
+    if (validPaths.length === 0) return;
+
+    if (target.mode === 'send') {
+      void pushFilesToTarget(validPaths, target.targetDeviceId);
+    } else {
+      startSendToPhone(validPaths);
+    }
+  };
 
   const handleCopyUrl = async () => {
     if (!serverInfo?.lanUrl) return;
@@ -76,7 +154,22 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
   const hasTransfers = activePushes.length > 0 || activeUploads.length > 0;
 
   return (
-    <div className="app app--v2">
+    <div
+      className="app app--v2"
+      onDragEnter={handleDragEnter}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={(e) => {
+        if (!isExternalFileDrag(e.dataTransfer)) return;
+        e.preventDefault();
+        void handleDroppedFiles(e);
+      }}
+    >
+      <DropOverlay
+        visible={dropActive}
+        devices={devices}
+        onDropFiles={(e, targetId) => void handleDroppedFiles(e, targetId)}
+      />
       {/* Compact Titlebar */}
       <header className="titlebar v2-titlebar">
         <div className="titlebar-drag" />
