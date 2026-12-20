@@ -3,7 +3,7 @@
  * Fetches server info via Electron IPC with retry logic
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useCallback } from 'react';
 import { AlertTriangle, Check, Copy } from 'lucide-react';
 import type { ServerInfo } from '@droplan/types';
 
@@ -16,6 +16,22 @@ export function QRPanel({ connectedDevices = 0 }: Props): JSX.Element {
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState(false);
 
+  const refreshInfo = useCallback(async (): Promise<boolean> => {
+    try {
+      const result = (await window.electron?.invoke('app:getServerInfo')) as ServerInfo | undefined;
+      if (result?.qrDataUrl && result?.sessionCode) {
+        setInfo((prev) =>
+          prev?.lanUrl === result.lanUrl && prev?.sessionCode === result.sessionCode ? prev : result
+        );
+        setError(false);
+        return true;
+      }
+    } catch {
+      /* IPC not ready yet */
+    }
+    return false;
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     let attempts = 0;
@@ -24,20 +40,9 @@ export function QRPanel({ connectedDevices = 0 }: Props): JSX.Element {
     const tryFetch = async () => {
       if (cancelled) return;
       attempts++;
-      try {
-        const result = (await window.electron?.invoke('app:getServerInfo')) as
-          | ServerInfo
-          | undefined;
-        if (result?.qrDataUrl && result?.sessionCode && !cancelled) {
-          setInfo(result);
-          setError(false);
-          return; // success — stop retrying
-        }
-      } catch {
-        /* IPC not ready yet */
-      }
+      const ok = await refreshInfo();
+      if (ok || cancelled) return;
 
-      if (cancelled) return;
       if (attempts < maxAttempts) {
         setTimeout(tryFetch, 500);
       } else {
@@ -45,11 +50,20 @@ export function QRPanel({ connectedDevices = 0 }: Props): JSX.Element {
       }
     };
 
-    tryFetch();
+    void tryFetch();
+
+    const onNetworkOrFocus = () => {
+      void refreshInfo();
+    };
+    window.addEventListener('focus', onNetworkOrFocus);
+    window.addEventListener('online', onNetworkOrFocus);
+
     return () => {
       cancelled = true;
+      window.removeEventListener('focus', onNetworkOrFocus);
+      window.removeEventListener('online', onNetworkOrFocus);
     };
-  }, []);
+  }, [refreshInfo]);
 
   const copyUrl = async () => {
     if (!info?.lanUrl) return;

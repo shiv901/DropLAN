@@ -1,10 +1,10 @@
 import { Router, type Request, type Response } from 'express';
 import { existsSync } from 'fs';
 import type { Server as SocketIOServer } from 'socket.io';
-import type { PushStatusEvent } from '@droplan/types';
+import type { PushProgressEvent, PushStatusEvent } from '@droplan/types';
 import { isLocalhost } from '../middleware/requireAuth.js';
-import { getDeviceIdFromCookie } from '../session.js';
-import { getDevice, listDevices } from '../store/deviceStore.js';
+import { getDeviceIdFromCookie, getSessionDeviceId, getSessionFromCookie } from '../session.js';
+import { getDevice, getDeviceSockets, listDevices } from '../store/deviceStore.js';
 import {
   createPushOffer,
   getPushOffer,
@@ -16,9 +16,17 @@ import {
   type PushOffer,
 } from '../store/pushStore.js';
 import { streamFileWithRange } from '../utils/streamFile.js';
+import { RENDERER_ROOM, emitToRooms } from '../utils/socketRooms.js';
 import { logger } from '../logger.js';
 
 const TOKEN_RE = /^[a-f0-9]{48}$/;
+
+function resolveRequestDeviceId(req: Request): string | undefined {
+  const sessToken = getSessionFromCookie(req.headers.cookie);
+  const bound = getSessionDeviceId(sessToken);
+  if (bound) return bound;
+  return getDeviceIdFromCookie(req.headers.cookie);
+}
 
 function emitToTargets(
   io: SocketIOServer,
@@ -26,15 +34,11 @@ function emitToTargets(
   event: string,
   payload: unknown
 ): void {
-  if (targetDeviceId === 'all') {
-    for (const dev of listDevices()) {
-      io.to(dev.socketId).emit(event, payload);
+  const deviceIds = targetDeviceId === 'all' ? listDevices().map((d) => d.id) : [targetDeviceId];
+  for (const id of deviceIds) {
+    for (const sockId of getDeviceSockets(id)) {
+      io.to(sockId).emit(event, payload);
     }
-    return;
-  }
-  const target = getDevice(targetDeviceId);
-  if (target) {
-    io.to(target.socketId).emit(event, payload);
   }
 }
 
@@ -99,7 +103,7 @@ export function createPushRouter(io: SocketIOServer): Router {
   });
 
   router.get('/push/pending', (req: Request, res: Response) => {
-    const deviceId = getDeviceIdFromCookie(req.headers.cookie);
+    const deviceId = resolveRequestDeviceId(req);
     const pushes = listPendingForDevice(deviceId).map(toPushSummary);
     res.json({ pushes });
   });
@@ -117,7 +121,7 @@ export function createPushRouter(io: SocketIOServer): Router {
       return;
     }
 
-    const deviceId = getDeviceIdFromCookie(req.headers.cookie);
+    const deviceId = resolveRequestDeviceId(req);
     if (
       !isLocalhost(req.ip) &&
       offer.targetDeviceId !== 'all' &&
@@ -133,19 +137,43 @@ export function createPushRouter(io: SocketIOServer): Router {
       return;
     }
 
-    streamFileWithRange(req, res, offer.filePath, offer.name, ({ isFullOrEnd }) => {
-      if (!isFullOrEnd) return;
-      const key = deviceId ?? 'unknown';
-      markPushDownloaded(offer.token, key);
-      const dev = deviceId ? getDevice(deviceId) : undefined;
-      const statusPayload: PushStatusEvent = {
-        token: offer.token,
-        status: 'downloaded',
-        deviceId,
-        deviceName: dev?.name,
-      };
-      io.emit('push:status', statusPayload);
-      logger.info(`Push downloaded: ${offer.name} by ${dev?.name ?? key}`);
+    const dev = deviceId ? getDevice(deviceId) : undefined;
+    streamFileWithRange(req, res, offer.filePath, offer.name, {
+      onProgress: ({ bytesTransferred, totalBytes, pct }) => {
+        const progressPayload: PushProgressEvent = {
+          token: offer.token,
+          name: offer.name,
+          pct,
+          sent: bytesTransferred,
+          total: totalBytes,
+          deviceId,
+          deviceName: dev?.name,
+        };
+        emitToRooms(io, RENDERER_ROOM, 'push:progress', progressPayload);
+      },
+      onComplete: ({ isFullOrEnd }) => {
+        if (!isFullOrEnd) return;
+        const key = deviceId ?? 'unknown';
+        markPushDownloaded(offer.token, key);
+        const statusPayload: PushStatusEvent = {
+          token: offer.token,
+          status: 'downloaded',
+          deviceId,
+          deviceName: dev?.name,
+        };
+        emitToRooms(io, RENDERER_ROOM, 'push:status', statusPayload);
+        logger.info(`Push downloaded: ${offer.name} by ${dev?.name ?? key}`);
+      },
+      onAbort: () => {
+        const statusPayload: PushStatusEvent = {
+          token: offer.token,
+          status: 'waiting',
+          deviceId,
+          deviceName: dev?.name,
+        };
+        emitToRooms(io, RENDERER_ROOM, 'push:status', statusPayload);
+        logger.warn(`Push download aborted: ${offer.name}`);
+      },
     });
   });
 

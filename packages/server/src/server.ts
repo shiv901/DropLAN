@@ -19,14 +19,20 @@ import { createFilesRouter } from './routes/files.js';
 import { createInfoRouter } from './routes/info.js';
 import { createPushRouter } from './routes/push.js';
 import {
+  PIN_LENGTH,
   SESSION_CODE,
   isValidCode,
   createSession,
   getSessionFromCookie,
   isValidSession,
+  getSessionDeviceId,
   getDeviceIdFromCookie,
+  checkAuthRateLimit,
+  recordAuthFailure,
+  resetAuthFailures,
 } from './session.js';
-import { requireAuth } from './middleware/requireAuth.js';
+import { isLocalhost, requireAuth } from './middleware/requireAuth.js';
+import { AUTH_PHONES_ROOM, RENDERER_ROOM, emitToRooms } from './utils/socketRooms.js';
 import {
   registerDevice,
   removeDeviceBySocket,
@@ -83,23 +89,40 @@ export function createApp(io: SocketIOServer, httpServer: HttpServer): Express {
 
   // Session code — localhost only (Electron main fetches this to display PIN)
   app.get('/api/session-code', (req: Request, res: Response) => {
-    const isLocal = req.ip === '127.0.0.1' || req.ip === '::1' || req.ip === '::ffff:127.0.0.1';
-    if (!isLocal) {
+    if (!isLocalhost(req.ip)) {
       res.status(403).json({ error: 'Forbidden' });
       return;
     }
     res.json({ code: SESSION_CODE });
   });
 
-  // PIN authentication — phone submits 4-digit code
+  // Auth UI config — tells phone auth page whether PIN is 4 or 6 digits
+  app.get('/api/auth/config', (_req: Request, res: Response) => {
+    res.json({ pinLength: PIN_LENGTH });
+  });
+
+  // PIN authentication — phone submits PIN code (rate-limited per IP)
   app.post('/api/auth', (req: Request, res: Response) => {
+    const limit = checkAuthRateLimit(req.ip);
+    if (!limit.allowed) {
+      res.setHeader('Retry-After', String(limit.retryAfterSec));
+      res.status(429).json({
+        error: `Too many attempts — try again in ${limit.retryAfterSec}s`,
+        retryAfter: limit.retryAfterSec,
+      });
+      return;
+    }
+
     const { code } = req.body as { code?: string };
     if (!code || !isValidCode(code)) {
+      recordAuthFailure(req.ip);
       res.status(401).json({ error: 'Invalid code' });
       return;
     }
-    const sessionToken = createSession();
+
+    resetAuthFailures(req.ip);
     const deviceId = getDeviceIdFromCookie(req.headers.cookie) ?? randomUUID();
+    const sessionToken = createSession(deviceId);
     setSessionCookies(res, sessionToken, deviceId);
     res.json({ ok: true });
   });
@@ -114,7 +137,7 @@ export function createApp(io: SocketIOServer, httpServer: HttpServer): Express {
   // Apply requireAuth to all /api routes that aren't already handled above
   app.use('/api', (req: Request, res: Response, next) => {
     // Exempt already-handled public paths
-    const publicPaths = ['/health', '/session-code', '/auth', '/status'];
+    const publicPaths = ['/health', '/session-code', '/auth', '/auth/config', '/status'];
     if (publicPaths.some((p) => req.path === p)) return next();
     requireAuth(req, res, next);
   });
@@ -124,16 +147,19 @@ export function createApp(io: SocketIOServer, httpServer: HttpServer): Express {
   app.use('/api', createInfoRouter());
   app.use('/api', createPushRouter(io));
 
-  // Connected devices list — Electron only (localhost-only via requireAuth)
-  app.get('/api/devices', (_req: Request, res: Response) => {
+  // Connected devices list — Electron only (localhost-only)
+  app.get('/api/devices', (req: Request, res: Response) => {
+    if (!isLocalhost(req.ip)) {
+      res.status(403).json({ error: 'Forbidden' });
+      return;
+    }
     res.json({ devices: listDevices() });
   });
 
   // Live folder change — Electron calls this when user changes download folder in Settings.
   // Localhost-only. Updates upload dir + reseeds file list + rewatches without restart.
   app.post('/api/admin/set-download-folder', (req: Request, res: Response) => {
-    const isLocal = req.ip === '127.0.0.1' || req.ip === '::1' || req.ip === '::ffff:127.0.0.1';
-    if (!isLocal) {
+    if (!isLocalhost(req.ip)) {
       res.status(403).json({ error: 'Forbidden' });
       return;
     }
@@ -150,8 +176,12 @@ export function createApp(io: SocketIOServer, httpServer: HttpServer): Express {
     logger.info(`Download folder changed to: ${folder}`);
   });
 
-  // Graceful shutdown
-  app.post('/api/shutdown', (_req: Request, res: Response) => {
+  // Graceful shutdown — Electron only (localhost-only)
+  app.post('/api/shutdown', (req: Request, res: Response) => {
+    if (!isLocalhost(req.ip)) {
+      res.status(403).json({ error: 'Forbidden' });
+      return;
+    }
     res.json({ ok: true });
     logger.info('Shutdown requested — stopping server gracefully');
     io.emit('server:stopping', {});
@@ -173,13 +203,23 @@ export function createApp(io: SocketIOServer, httpServer: HttpServer): Express {
   app.get('/', (req: Request, res: Response) => {
     // Auto-auth: phone opened QR code URL which includes ?c=PIN
     const code = req.query['c'] as string | undefined;
-    if (code && isValidCode(code)) {
-      const sessionToken = createSession();
-      const deviceId = getDeviceIdFromCookie(req.headers.cookie) ?? randomUUID();
-      setSessionCookies(res, sessionToken, deviceId);
-      // Redirect to strip the ?c= from the URL (cleaner address bar + avoids re-auth on reload)
-      res.redirect('/');
-      return;
+    if (code !== undefined) {
+      const limit = checkAuthRateLimit(req.ip);
+      if (!limit.allowed) {
+        res.setHeader('Retry-After', String(limit.retryAfterSec));
+        res.status(429).sendFile(authPagePath);
+        return;
+      }
+      if (code && isValidCode(code)) {
+        resetAuthFailures(req.ip);
+        const deviceId = getDeviceIdFromCookie(req.headers.cookie) ?? randomUUID();
+        const sessionToken = createSession(deviceId);
+        setSessionCookies(res, sessionToken, deviceId);
+        // Redirect to strip the ?c= from the URL (cleaner address bar + avoids re-auth on reload)
+        res.redirect('/');
+        return;
+      }
+      recordAuthFailure(req.ip);
     }
 
     // Returning device with a valid session → show upload page
@@ -260,8 +300,15 @@ export async function startServer(): Promise<{
   io.use((socket, next) => {
     const clientType = socket.handshake.query['type'] as string | undefined;
 
-    // Electron renderer is always trusted
-    if (clientType === 'renderer') return next();
+    // Electron renderer is only trusted from loopback
+    if (clientType === 'renderer') {
+      if (isLocalhost(socket.handshake.address)) return next();
+      logger.warn(
+        `Socket rejected (non-local renderer): ${socket.id} (${socket.handshake.address})`
+      );
+      next(new Error('Unauthorized'));
+      return;
+    }
 
     // Phone clients — accept all, check session in connection handler
     if (clientType === 'phone') return next();
@@ -274,12 +321,17 @@ export async function startServer(): Promise<{
     next(new Error('Unauthorized'));
   });
 
-  // Connection handler — register/unregister devices
+  // Connection handler — register/unregister devices & join scoped rooms
   io.on('connection', (socket) => {
     const clientType = socket.handshake.query['type'] as string | undefined;
+    const isRenderer = clientType === 'renderer' && isLocalhost(socket.handshake.address);
     const isPhone = clientType === 'phone';
 
     logger.info(`Client connected: ${socket.id} (type=${clientType ?? 'unknown'})`);
+
+    if (isRenderer) {
+      void socket.join(RENDERER_ROOM);
+    }
 
     if (isPhone) {
       // Only register as a device if the phone has a valid session cookie
@@ -288,9 +340,15 @@ export async function startServer(): Promise<{
 
       if (isAuthenticated) {
         const ua = socket.handshake.headers['user-agent'];
-        const existingDeviceId = getDeviceIdFromCookie(socket.handshake.headers.cookie);
+        const existingDeviceId =
+          getSessionDeviceId(sessionToken) ??
+          getDeviceIdFromCookie(socket.handshake.headers.cookie);
         registerDevice(socket.id, ua, existingDeviceId);
-        io.emit('server:connections', { count: getDeviceCount(), devices: listDevices() });
+        void socket.join(AUTH_PHONES_ROOM);
+        emitToRooms(io, RENDERER_ROOM, 'server:connections', {
+          count: getDeviceCount(),
+          devices: listDevices(),
+        });
         logger.info(`Device registered: ${socket.id} (count=${getDeviceCount()})`);
       } else {
         logger.info(`Phone connected but not yet authenticated: ${socket.id}`);
@@ -302,7 +360,10 @@ export async function startServer(): Promise<{
       if (isPhone) {
         // no-op if socket was never registered (unauthenticated phone)
         removeDeviceBySocket(socket.id);
-        io.emit('server:connections', { count: getDeviceCount(), devices: listDevices() });
+        emitToRooms(io, RENDERER_ROOM, 'server:connections', {
+          count: getDeviceCount(),
+          devices: listDevices(),
+        });
       }
     });
   });

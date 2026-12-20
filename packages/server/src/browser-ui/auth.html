@@ -93,26 +93,38 @@
     /* PIN inputs */
     .pin-row {
       display: flex;
-      gap: 12px;
+      gap: 10px;
       margin-bottom: 16px;
+      justify-content: center;
+      width: 100%;
     }
 
     .pin-box {
-      width: 62px;
-      height: 70px;
+      width: 58px;
+      height: 66px;
       background: var(--surface2);
       border: 2px solid var(--border);
       border-radius: 14px;
       color: var(--text);
-      font-size: 28px;
+      font-size: 26px;
       font-weight: 600;
       text-align: center;
       caret-color: var(--accent);
       outline: none;
       transition: border-color 0.15s, box-shadow 0.15s;
       -webkit-tap-highlight-color: transparent;
-      /* Hide the default caret on mobile to avoid flicker */
       cursor: default;
+    }
+
+    .pin-row--6 {
+      gap: 7px;
+    }
+
+    .pin-row--6 .pin-box {
+      width: 44px;
+      height: 54px;
+      font-size: 22px;
+      border-radius: 11px;
     }
 
     .pin-box:focus {
@@ -276,12 +288,13 @@
 
   <script>
     (function () {
-      const boxes   = Array.from(document.querySelectorAll('.pin-box'));
       const pinRow  = document.getElementById('pinRow');
       const statusMsg = document.getElementById('statusMsg');
       const submitBtn = document.getElementById('submitBtn');
       const successOverlay = document.getElementById('successOverlay');
 
+      let boxes = Array.from(document.querySelectorAll('.pin-box'));
+      let pinLength = 4;
       let submitting = false;
 
       function getPin() {
@@ -290,17 +303,15 @@
 
       function updateSubmitState() {
         const pin = getPin();
-        submitBtn.disabled = pin.length < 4 || submitting;
+        submitBtn.disabled = pin.length < pinLength || submitting;
       }
 
       function setError(msg) {
         statusMsg.textContent = msg;
         boxes.forEach(b => b.classList.add('error'));
         pinRow.classList.remove('shake');
-        // Force reflow to restart animation
         void pinRow.offsetWidth;
         pinRow.classList.add('shake');
-        // Clear error after animation
         setTimeout(() => {
           boxes.forEach(b => b.classList.remove('error'));
         }, 500);
@@ -313,13 +324,13 @@
 
       function clearAll() {
         boxes.forEach(b => { b.value = ''; b.classList.remove('filled', 'error'); });
-        boxes[0].focus();
+        if (boxes[0]) boxes[0].focus();
         updateSubmitState();
       }
 
       async function submit() {
         const pin = getPin();
-        if (pin.length < 4 || submitting) return;
+        if (pin.length < pinLength || submitting) return;
 
         submitting = true;
         submitBtn.innerHTML = '<span class="spinner"></span>';
@@ -334,11 +345,14 @@
           });
 
           if (res.ok) {
-            // Show success overlay then navigate to upload page
             successOverlay.classList.add('visible');
             setTimeout(() => { window.location.href = '/'; }, 700);
           } else {
-            setError('Incorrect code — try again');
+            const data = await res.json().catch(() => ({}));
+            const msg = res.status === 429 && data.error
+              ? data.error
+              : 'Incorrect code — try again';
+            setError(msg);
             submitBtn.textContent = 'Connect';
             submitting = false;
             clearAll();
@@ -351,63 +365,93 @@
         updateSubmitState();
       }
 
-      boxes.forEach((box, i) => {
-        box.addEventListener('focus', () => box.select());
+      function wireBoxes() {
+        boxes.forEach((box, i) => {
+          box.addEventListener('focus', () => box.select());
 
-        box.addEventListener('input', () => {
-          // Only allow digits
-          box.value = box.value.replace(/\D/g, '').slice(-1);
-          clearError();
+          box.addEventListener('input', () => {
+            box.value = box.value.replace(/\D/g, '').slice(-1);
+            clearError();
 
-          if (box.value) {
-            box.classList.add('filled');
-            if (i < boxes.length - 1) {
-              boxes[i + 1].focus();
+            if (box.value) {
+              box.classList.add('filled');
+              if (i < boxes.length - 1) {
+                boxes[i + 1].focus();
+              }
+            } else {
+              box.classList.remove('filled');
             }
-          } else {
-            box.classList.remove('filled');
-          }
 
-          updateSubmitState();
-
-          // Auto-submit when last digit is entered
-          if (i === boxes.length - 1 && getPin().length === 4) {
-            submit();
-          }
-        });
-
-        box.addEventListener('keydown', (e) => {
-          if (e.key === 'Backspace' && !box.value && i > 0) {
-            boxes[i - 1].value = '';
-            boxes[i - 1].classList.remove('filled');
-            boxes[i - 1].focus();
             updateSubmitState();
-          }
-          if (e.key === 'Enter') submit();
-        });
 
-        // Handle paste (e.g. from password manager)
-        box.addEventListener('paste', (e) => {
-          e.preventDefault();
-          const text = (e.clipboardData || window.clipboardData).getData('text');
-          const digits = text.replace(/\D/g, '').slice(0, 4);
-          digits.split('').forEach((d, idx) => {
-            if (boxes[idx]) {
-              boxes[idx].value = d;
-              boxes[idx].classList.add('filled');
+            if (i === boxes.length - 1 && getPin().length === pinLength) {
+              submit();
             }
           });
-          const next = Math.min(digits.length, boxes.length - 1);
-          boxes[next].focus();
-          updateSubmitState();
-          if (digits.length === 4) submit();
+
+          box.addEventListener('keydown', (e) => {
+            if (e.key === 'Backspace' && !box.value && i > 0) {
+              boxes[i - 1].value = '';
+              boxes[i - 1].classList.remove('filled');
+              boxes[i - 1].focus();
+              updateSubmitState();
+            }
+            if (e.key === 'Enter') submit();
+          });
+
+          box.addEventListener('paste', (e) => {
+            e.preventDefault();
+            const text = (e.clipboardData || window.clipboardData).getData('text');
+            const digits = text.replace(/\D/g, '').slice(0, pinLength);
+            digits.split('').forEach((d, idx) => {
+              if (boxes[idx]) {
+                boxes[idx].value = d;
+                boxes[idx].classList.add('filled');
+              }
+            });
+            const next = Math.min(digits.length, boxes.length - 1);
+            if (boxes[next]) boxes[next].focus();
+            updateSubmitState();
+            if (digits.length === pinLength) submit();
+          });
         });
-      });
+      }
+
+      function renderBoxes(len) {
+        pinLength = len === 6 ? 6 : 4;
+        pinRow.classList.toggle('pin-row--6', pinLength === 6);
+        pinRow.innerHTML = '';
+        for (let i = 0; i < pinLength; i++) {
+          const inp = document.createElement('input');
+          inp.className = 'pin-box';
+          inp.id = 'p' + i;
+          inp.type = 'tel';
+          inp.inputMode = 'numeric';
+          inp.pattern = '[0-9]*';
+          inp.maxLength = 1;
+          inp.autocomplete = i === 0 ? 'one-time-code' : 'off';
+          inp.setAttribute('aria-label', 'PIN digit ' + (i + 1));
+          pinRow.appendChild(inp);
+        }
+        boxes = Array.from(pinRow.querySelectorAll('.pin-box'));
+        wireBoxes();
+        updateSubmitState();
+        setTimeout(() => { if (boxes[0]) boxes[0].focus(); }, 100);
+      }
 
       submitBtn.addEventListener('click', submit);
+      wireBoxes();
 
-      // Auto-focus first box
-      setTimeout(() => boxes[0].focus(), 100);
+      fetch('/api/auth/config')
+        .then(r => (r.ok ? r.json() : null))
+        .then(cfg => {
+          if (cfg && cfg.pinLength === 6) {
+            renderBoxes(6);
+          }
+        })
+        .catch(() => {});
+
+      setTimeout(() => { if (boxes[0]) boxes[0].focus(); }, 100);
     })();
   </script>
 </body>

@@ -100,9 +100,6 @@ function getLanIp(): string {
   return '127.0.0.1';
 }
 
-const lanIp = getLanIp();
-const lanUrl = `http://${lanIp}:${SERVER_PORT}`;
-
 /* ------------------------------------------------------------------ */
 /*  Vite readiness check (dev mode only)                                */
 /* ------------------------------------------------------------------ */
@@ -148,7 +145,7 @@ async function fetchSessionCode(): Promise<string> {
         res.on('end', () => {
           try {
             const parsed = JSON.parse(data) as { code?: string };
-            resolve(/^\d{4}$/.test(parsed.code ?? '') ? (parsed.code as string) : '');
+            resolve(/^\d{4,6}$/.test(parsed.code ?? '') ? (parsed.code as string) : '');
           } catch {
             resolve('');
           }
@@ -241,13 +238,14 @@ function setupIpcHandlers(): void {
     };
   });
 
-  // Server info including QR code as data URL
+  // Server info including QR code as data URL (recomputed dynamically for Wi-Fi changes)
   ipcMain.handle('app:getServerInfo', async (): Promise<ServerInfo> => {
     const settings = loadSettings();
+    const currentLanUrl = `http://${getLanIp()}:${SERVER_PORT}`;
     const sessionCode = await fetchSessionCode();
     // Never generate a QR code without a valid session PIN
     const qrDataUrl = sessionCode
-      ? await QRCode.toDataURL(`${lanUrl}?c=${sessionCode}`, {
+      ? await QRCode.toDataURL(`${currentLanUrl}?c=${sessionCode}`, {
           width: 200,
           margin: 2,
           color: { dark: '#ffffff', light: '#00000000' },
@@ -256,10 +254,10 @@ function setupIpcHandlers(): void {
     const mdnsUrl = `http://${hostname()}.local:${SERVER_PORT}`;
     return {
       port: SERVER_PORT,
-      lanUrl, // clean URL shown in sidebar (without PIN)
+      lanUrl: currentLanUrl, // clean URL shown in sidebar (without PIN)
       qrDataUrl, // QR encodes lanUrl + ?c=PIN
       hostname: hostname(),
-      sessionCode, // 4-digit PIN shown in QR panel
+      sessionCode,
       mdnsUrl,
       downloadFolder: settings.downloadFolder,
     };
@@ -385,6 +383,7 @@ async function startProductionServer(): Promise<void> {
       ...process.env,
       PORT: String(SERVER_PORT),
       DOWNLOAD_FOLDER: settings.downloadFolder,
+      PIN_LENGTH: String(settings.pinLength),
     },
     stdio: 'pipe',
   });

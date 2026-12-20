@@ -32,7 +32,7 @@ Phone Browser (index.html)
   ├─ 4. Receives `file:push` (or fetches GET /api/push/pending on reconnect)
   ├─ 5. Renders "Incoming from Mac" card with [Download] + [Dismiss]
   ├─ 6. User taps Download → GET /api/push/:token (Range-enabled stream)
-  └─ 7. Server emits `push:status` { token, status: 'downloaded', deviceName } → Mac UI
+  └─ 7. Server emits `push:progress` (1s throttled) + `push:status` → Mac UI progress bar & speed
 ```
 
 ---

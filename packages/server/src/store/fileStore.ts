@@ -11,6 +11,7 @@ import { readdirSync, statSync, watch, mkdirSync } from 'fs';
 import { join } from 'path';
 import type { ReceivedFile } from '@droplan/types';
 import type { Server as SocketIOServer } from 'socket.io';
+import { AUTH_PHONES_ROOM, RENDERER_ROOM, emitToRooms } from '../utils/socketRooms.js';
 
 export interface StoredFile extends ReceivedFile {
   /** Absolute path on disk */
@@ -90,16 +91,14 @@ export function seedFromDisk(dir: string): void {
 /*  Live watcher: external file adds / deletes                         */
 /* ------------------------------------------------------------------ */
 
+/** Active watcher — closed and replaced when watchUploadDir / changeWatchDir is called */
+let activeWatcher: ReturnType<typeof watch> | null = null;
+
 /**
  * Watch the upload directory with Node's built-in fs.watch (uses macOS FSEvents).
- * - Externally added files (drag-drop, AirDrop, rsync …) are registered and
- *   broadcast as `file:received` to all connected clients.
- * - Externally deleted files are removed from the registry and broadcast
- *   as `file:removed`.
- * - Files uploaded through the server itself are already in the registry
- *   before the watcher fires, so they are silently skipped.
  */
 export function watchUploadDir(dir: string, io: SocketIOServer): ReturnType<typeof watch> {
+  activeWatcher?.close();
   const debounce = new Map<string, ReturnType<typeof setTimeout>>();
 
   const watcher = watch(dir, { persistent: false }, (_eventType, filename) => {
@@ -125,9 +124,9 @@ export function watchUploadDir(dir: string, io: SocketIOServer): ReturnType<type
           // Currently being written by multer → skip (will be registered by route handler on completion)
           if (isUploading(diskPath)) return;
 
-          // New file dropped externally — register and notify all clients
+          // New file dropped externally — register and notify authorized clients
           const file = registerFile({ name: filename, size: stat.size, diskPath });
-          io.emit('file:received', {
+          emitToRooms(io, [RENDERER_ROOM, AUTH_PHONES_ROOM], 'file:received', {
             id: file.id,
             name: file.name,
             size: file.size,
@@ -138,7 +137,9 @@ export function watchUploadDir(dir: string, io: SocketIOServer): ReturnType<type
           const existing = findByDiskPath(diskPath);
           if (existing) {
             removeFile(existing.id);
-            io.emit('file:removed', { id: existing.id });
+            emitToRooms(io, [RENDERER_ROOM, AUTH_PHONES_ROOM], 'file:removed', {
+              id: existing.id,
+            });
           }
         }
       }, 250) // 250ms debounce — long enough for large writes to finish renaming
@@ -147,12 +148,10 @@ export function watchUploadDir(dir: string, io: SocketIOServer): ReturnType<type
 
   // Clean up on process exit
   process.on('exit', () => watcher.close());
+  activeWatcher = watcher;
 
   return watcher;
 }
-
-/** Active watcher — closed and replaced when changeWatchDir is called */
-let activeWatcher: ReturnType<typeof watch> | null = null;
 
 /**
  * Switch the watched directory at runtime.
@@ -169,6 +168,7 @@ export function changeWatchDir(newDir: string, io: SocketIOServer): void {
 
   // Close the old watcher if running
   activeWatcher?.close();
+  activeWatcher = null;
 
   // Clear current registry
   files.clear();
@@ -179,8 +179,8 @@ export function changeWatchDir(newDir: string, io: SocketIOServer): void {
   // Start fresh watcher and store reference
   activeWatcher = watchUploadDir(newDir, io);
 
-  // Notify all connected clients of the reset file list
-  io.emit('files:reset', { files: listFiles() });
+  // Notify authorized clients of the reset file list
+  emitToRooms(io, [RENDERER_ROOM, AUTH_PHONES_ROOM], 'files:reset', { files: listFiles() });
 }
 
 /* ------------------------------------------------------------------ */

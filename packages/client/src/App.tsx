@@ -12,9 +12,11 @@ import { useEffect, useState, useCallback, useRef } from 'react';
 import { io as connectSocket, type Socket } from 'socket.io-client';
 import {
   AlertTriangle,
+  ArrowDownToLine,
   ArrowUpFromLine,
   Check,
   CircleAlert,
+  Inbox,
   Send,
   Settings,
   Smartphone,
@@ -30,13 +32,18 @@ import { DropLANLogo } from './components/DropLANLogo';
 import type {
   ConnectedDevice,
   PushOfferSummary,
+  PushProgressEvent,
   PushStatusEvent,
   ServerInfo,
 } from '@droplan/types';
 
 interface OutgoingPush extends PushOfferSummary {
-  status: 'waiting' | 'downloaded';
+  status: 'waiting' | 'sending' | 'downloaded';
   downloadedBy?: string;
+  pct?: number;
+  sent?: number;
+  speedBps?: number;
+  updatedAt?: number;
 }
 
 export interface UploadProgress {
@@ -100,7 +107,15 @@ export default function App(): JSX.Element {
   const [downloadFolder, setDownloadFolder] = useState<string | null>(null);
   const [errorToast, setErrorToast] = useState<string | null>(null);
   const speedTrackersRef = useRef<Map<string, SpeedTracker>>(new Map());
+  const pushSpeedTrackersRef = useRef<Map<string, SpeedTracker>>(new Map());
+  const errorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const connectedDevices = devices.length;
+
+  const showError = useCallback((msg: string) => {
+    if (errorTimerRef.current) clearTimeout(errorTimerRef.current);
+    setErrorToast(msg);
+    errorTimerRef.current = setTimeout(() => setErrorToast(null), 8000);
+  }, []);
 
   // ── IPC: get server info ──────────────────────────────────────────────────
   useEffect(() => {
@@ -143,7 +158,8 @@ export default function App(): JSX.Element {
 
     // Tag this connection as the Electron renderer so the server excludes it from phone count
     const sock = connectSocket(`http://localhost:${serverInfo.port}`, {
-      reconnectionAttempts: 10,
+      reconnectionAttempts: Infinity,
+      reconnectionDelayMax: 5000,
       transports: ['websocket', 'polling'],
       query: { type: 'renderer' },
     });
@@ -199,12 +215,65 @@ export default function App(): JSX.Element {
       }
     );
 
-    sock.on('push:status', ({ token, status: nextStatus, deviceName }: PushStatusEvent) => {
-      if (nextStatus !== 'downloaded') return;
+    sock.on('push:progress', (data: PushProgressEvent) => {
+      const now = Date.now();
+      let tracker = pushSpeedTrackersRef.current.get(data.token);
+      if (!tracker) {
+        tracker = { samples: [], emaSpeed: 0, lastUiAt: 0 };
+        pushSpeedTrackersRef.current.set(data.token, tracker);
+      }
+
+      const speedBps = updateSpeedTracker(tracker, data.sent, now);
+      const isTerminal = data.pct >= 100;
+      if (!isTerminal && tracker.lastUiAt > 0 && now - tracker.lastUiAt < 1000) {
+        return;
+      }
+      tracker.lastUiAt = now;
+
       setActivePushes((prev) =>
         prev.map((p) =>
-          p.token === token ? { ...p, status: 'downloaded', downloadedBy: deviceName } : p
+          p.token === data.token
+            ? {
+                ...p,
+                status: isTerminal ? 'downloaded' : 'sending',
+                pct: data.pct,
+                sent: data.sent,
+                speedBps,
+                downloadedBy: data.deviceName ?? p.downloadedBy,
+                updatedAt: now,
+              }
+            : p
         )
+      );
+
+      if (isTerminal) {
+        pushSpeedTrackersRef.current.delete(data.token);
+      }
+    });
+
+    sock.on('push:status', ({ token, status: nextStatus, deviceName }: PushStatusEvent) => {
+      pushSpeedTrackersRef.current.delete(token);
+      setActivePushes((prev) =>
+        prev.map((p) => {
+          if (p.token !== token) return p;
+          if (nextStatus === 'downloaded') {
+            return {
+              ...p,
+              status: 'downloaded',
+              pct: 100,
+              sent: p.size,
+              speedBps: undefined,
+              downloadedBy: deviceName ?? p.downloadedBy,
+            };
+          }
+          return {
+            ...p,
+            status: 'waiting',
+            pct: undefined,
+            sent: undefined,
+            speedBps: undefined,
+          };
+        })
       );
     });
 
@@ -225,12 +294,6 @@ export default function App(): JSX.Element {
       })
       .catch(() => {});
 
-    // Download folder changed mid-session — server reseeded its file list
-    sock.on('files:reset', () => {
-      // FileList will refetch from /api/files automatically via its own effect
-      // triggering a re-mount is enough — we signal it by bumping a key via socket
-    });
-
     // Server stopping (triggered by stop-sharing button or process exit)
     sock.on('server:stopping', () => {
       setStatus('stopped');
@@ -242,9 +305,7 @@ export default function App(): JSX.Element {
         speedTrackersRef.current.delete(uploadId);
         setActiveUploads((prev) => prev.filter((u) => u.uploadId !== uploadId));
       }
-      setErrorToast(message);
-      // Auto-dismiss after 8 seconds
-      setTimeout(() => setErrorToast(null), 8000);
+      showError(message);
     });
 
     setSocket(sock);
@@ -252,7 +313,7 @@ export default function App(): JSX.Element {
       sock.disconnect();
       setSocket(null);
     };
-  }, [serverInfo?.port]);
+  }, [serverInfo?.port, showError]);
 
   // ── Stop sharing ──────────────────────────────────────────────────────────
   const stopSharing = useCallback(async () => {
@@ -267,11 +328,6 @@ export default function App(): JSX.Element {
   }, [serverInfo?.port]);
 
   const isStopped = status === 'stopped';
-
-  const showError = useCallback((msg: string) => {
-    setErrorToast(msg);
-    setTimeout(() => setErrorToast(null), 8000);
-  }, []);
 
   const pushFilesToTarget = useCallback(
     async (filePaths: string[], targetDeviceId: string) => {
@@ -332,8 +388,9 @@ export default function App(): JSX.Element {
 
   const cancelOrDismissPush = useCallback(
     async (push: OutgoingPush) => {
+      pushSpeedTrackersRef.current.delete(push.token);
       setActivePushes((prev) => prev.filter((p) => p.token !== push.token));
-      if (push.status === 'waiting' && serverInfo?.port) {
+      if (push.status !== 'downloaded' && serverInfo?.port) {
         await fetch(`http://localhost:${serverInfo.port}/api/push/${push.token}`, {
           method: 'DELETE',
         }).catch(() => {});
@@ -362,11 +419,17 @@ export default function App(): JSX.Element {
   }, [unreadCount]);
 
   // Keep Mac awake while sharing ('sharing') and prevent display sleep during active transfers ('transfer')
+  const hasActivePush = activePushes.some((p) => p.status === 'sending');
   useEffect(() => {
     if (!window.electron) return;
-    const mode = status === 'stopped' ? 'off' : activeUploads.length > 0 ? 'transfer' : 'sharing';
+    const mode =
+      status === 'stopped'
+        ? 'off'
+        : activeUploads.length > 0 || hasActivePush
+          ? 'transfer'
+          : 'sharing';
     void window.electron.invoke('app:setPowerSave', mode);
-  }, [status, activeUploads.length]);
+  }, [status, activeUploads.length, hasActivePush]);
 
   // Prune stale upload bars if a phone disconnects mid-upload without sending pct=100
   useEffect(() => {
@@ -389,6 +452,17 @@ export default function App(): JSX.Element {
         </div>
         <div className="titlebar-actions">
           <StatusBar status={status} port={serverInfo?.port ?? null} />
+          {status === 'connected' && (
+            <button
+              id="stop-sharing-btn"
+              className="stop-btn"
+              onClick={() => stopSharing()}
+              title="Stop accepting uploads and shut down the server"
+            >
+              <Square size={11} fill="currentColor" strokeWidth={2} />
+              Stop Sharing
+            </button>
+          )}
           <button
             id="settings-btn"
             className="settings-btn"
@@ -441,7 +515,7 @@ export default function App(): JSX.Element {
           </div>
         </aside>
 
-        {/* Right: active uploads + received files */}
+        {/* Right: Send to Phone + Received Files sections */}
         <main className="content">
           {/* Upload error banner */}
           {errorToast && (
@@ -459,122 +533,162 @@ export default function App(): JSX.Element {
               </button>
             </div>
           )}
-          {status === 'connected' && (
-            <div className="content-actions">
-              <button
-                id="send-to-phone-btn"
-                className="send-btn"
-                disabled={connectedDevices === 0}
-                onClick={() => void handlePickAndSend()}
-                title={
-                  connectedDevices > 0
-                    ? 'Select files on your Mac to send to a connected phone'
-                    : 'Connect a phone first'
-                }
-              >
-                <Send size={13} strokeWidth={2} />
-                Send to Phone
-              </button>
-              <button
-                id="stop-sharing-btn"
-                className="stop-btn"
-                onClick={() => stopSharing()}
-                title="Stop accepting uploads and shut down the server"
-              >
-                <Square size={11} fill="currentColor" strokeWidth={2} />
-                Stop Sharing
-              </button>
-            </div>
-          )}
-          <div className="content-header">
-            <h2 className="content-title">Received Files</h2>
-            <span className="content-subtitle">
-              Files dropped here from any device on your network
-            </span>
-          </div>
 
-          {/* Outgoing pushes to connected phone(s) */}
-          {activePushes.length > 0 && (
-            <div className="active-pushes">
-              {activePushes.map((p) => {
-                const targetName =
-                  p.targetDeviceId === 'all'
-                    ? 'all devices'
-                    : (devices.find((d) => d.id === p.targetDeviceId)?.name ?? 'phone');
-                return (
-                  <div
-                    key={p.token}
-                    className={`push-item${p.status === 'downloaded' ? ' push-item--done' : ''}`}
-                  >
-                    <span className="push-item-icon">
-                      {p.status === 'downloaded' ? (
-                        <Check size={16} strokeWidth={2.2} />
-                      ) : (
-                        <Smartphone size={16} strokeWidth={1.9} />
-                      )}
-                    </span>
-                    <div className="push-item-info">
-                      <div className="push-item-name" title={p.name}>
-                        {p.name}
-                      </div>
-                      <div className="push-item-meta">
-                        {formatBytes(p.size)} ·{' '}
-                        {p.status === 'downloaded'
-                          ? `Saved by ${p.downloadedBy ?? targetName}`
-                          : `Waiting for ${targetName}…`}
-                      </div>
-                    </div>
-                    <button
-                      className="push-item-dismiss"
-                      onClick={() => void cancelOrDismissPush(p)}
-                      title={p.status === 'waiting' ? 'Cancel send' : 'Dismiss'}
-                      aria-label={p.status === 'waiting' ? 'Cancel send' : 'Dismiss'}
+          {/* Section 1: Send to Phone */}
+          <section className="content-section content-section--push">
+            <div className="section-header-row">
+              <div className="section-title-group">
+                <h2 className="content-title">
+                  <Send size={15} strokeWidth={2} className="section-title-icon" />
+                  Send to Phone
+                </h2>
+                <span className="content-subtitle">
+                  Push files from your Mac to any connected device
+                </span>
+              </div>
+              {status === 'connected' && (
+                <button
+                  id="send-to-phone-btn"
+                  className="send-btn"
+                  disabled={connectedDevices === 0}
+                  onClick={() => void handlePickAndSend()}
+                  title={
+                    connectedDevices > 0
+                      ? 'Select files on your Mac to send to a connected phone'
+                      : 'Connect a phone first'
+                  }
+                >
+                  <Send size={13} strokeWidth={2} />
+                  Send Files
+                </button>
+              )}
+            </div>
+
+            {activePushes.length > 0 ? (
+              <div className="active-pushes">
+                {activePushes.map((p) => {
+                  const targetName =
+                    p.targetDeviceId === 'all'
+                      ? 'all devices'
+                      : (devices.find((d) => d.id === p.targetDeviceId)?.name ?? 'phone');
+                  const isSending = p.status === 'sending';
+                  const speed = formatSpeed(p.speedBps);
+                  return (
+                    <div
+                      key={p.token}
+                      className={`push-item${p.status === 'downloaded' ? ' push-item--done' : ''}${isSending ? ' push-item--sending' : ''}`}
                     >
-                      <X size={13} strokeWidth={2} />
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          )}
+                      <div className="push-item-main">
+                        <span className="push-item-icon">
+                          {p.status === 'downloaded' ? (
+                            <Check size={16} strokeWidth={2.2} />
+                          ) : isSending ? (
+                            <ArrowDownToLine size={16} strokeWidth={2} />
+                          ) : (
+                            <Smartphone size={16} strokeWidth={1.9} />
+                          )}
+                        </span>
+                        <div className="push-item-info">
+                          <div className="push-item-header">
+                            <span className="push-item-name" title={p.name}>
+                              {p.name}
+                            </span>
+                            <span className="push-item-total">{formatBytes(p.size)}</span>
+                          </div>
+                          {isSending ? (
+                            <div className="active-upload-meta push-item-progress-meta">
+                              <span className="active-upload-bytes">
+                                {p.pct ?? 0}% · {formatBytes(p.sent ?? 0)} / {formatBytes(p.size)}
+                              </span>
+                              {speed && <span className="active-upload-speed">{speed}</span>}
+                            </div>
+                          ) : (
+                            <div className="push-item-meta">
+                              {p.status === 'downloaded'
+                                ? `Saved by ${p.downloadedBy ?? targetName}`
+                                : `Waiting for ${targetName}…`}
+                            </div>
+                          )}
+                        </div>
+                        <button
+                          className="push-item-dismiss"
+                          onClick={() => void cancelOrDismissPush(p)}
+                          title={p.status === 'downloaded' ? 'Dismiss' : 'Cancel send'}
+                          aria-label={p.status === 'downloaded' ? 'Dismiss' : 'Cancel send'}
+                        >
+                          <X size={13} strokeWidth={2} />
+                        </button>
+                      </div>
+                      {isSending && (
+                        <div className="active-upload-bar">
+                          <div className="active-upload-fill" style={{ width: `${p.pct ?? 0}%` }} />
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="section-empty-hint">
+                {connectedDevices > 0
+                  ? 'Select files above or click Send on any received file below.'
+                  : 'Connect a device via QR or PIN to send files.'}
+              </div>
+            )}
+          </section>
 
-          {/* Active uploads progress */}
-          {activeUploads.length > 0 && (
-            <div className="active-uploads">
-              {activeUploads.map((u) => {
-                const speed = formatSpeed(u.speedBps);
-                return (
-                  <div key={u.uploadId} className="active-upload-item">
-                    <div className="active-upload-header">
-                      <span className="active-upload-label" title={u.filename}>
-                        <ArrowUpFromLine size={13} strokeWidth={2} />
-                        {u.filename}
-                      </span>
-                      <span className="active-upload-total">{formatBytes(u.total)}</span>
-                    </div>
-                    <div className="active-upload-meta">
-                      <span className="active-upload-bytes">
-                        {u.pct}% · {formatBytes(u.received)} / {formatBytes(u.total)}
-                      </span>
-                      {speed && <span className="active-upload-speed">{speed}</span>}
-                    </div>
-                    <div className="active-upload-bar">
-                      <div className="active-upload-fill" style={{ width: `${u.pct}%` }} />
-                    </div>
-                  </div>
-                );
-              })}
+          {/* Section 2: Received Files */}
+          <section className="content-section content-section--received">
+            <div className="section-header-row">
+              <div className="section-title-group">
+                <h2 className="content-title">
+                  <Inbox size={15} strokeWidth={2} className="section-title-icon" />
+                  Received Files
+                </h2>
+                <span className="content-subtitle">
+                  Files dropped here from any device on your network
+                </span>
+              </div>
             </div>
-          )}
 
-          <FileList
-            serverPort={serverInfo?.port ?? 3000}
-            socket={socket}
-            disabled={isStopped}
-            canSendToPhone={connectedDevices > 0}
-            onOpenFolder={() => void window.electron?.invoke('app:openDownloadFolder')}
-            onSendToPhone={(diskPath) => startSendToPhone([diskPath])}
-          />
+            {/* Active uploads progress */}
+            {activeUploads.length > 0 && (
+              <div className="active-uploads">
+                {activeUploads.map((u) => {
+                  const speed = formatSpeed(u.speedBps);
+                  return (
+                    <div key={u.uploadId} className="active-upload-item">
+                      <div className="active-upload-header">
+                        <span className="active-upload-label" title={u.filename}>
+                          <ArrowUpFromLine size={13} strokeWidth={2} />
+                          {u.filename}
+                        </span>
+                        <span className="active-upload-total">{formatBytes(u.total)}</span>
+                      </div>
+                      <div className="active-upload-meta">
+                        <span className="active-upload-bytes">
+                          {u.pct}% · {formatBytes(u.received)} / {formatBytes(u.total)}
+                        </span>
+                        {speed && <span className="active-upload-speed">{speed}</span>}
+                      </div>
+                      <div className="active-upload-bar">
+                        <div className="active-upload-fill" style={{ width: `${u.pct}%` }} />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            <FileList
+              serverPort={serverInfo?.port ?? 3000}
+              socket={socket}
+              disabled={isStopped}
+              canSendToPhone={connectedDevices > 0}
+              onOpenFolder={() => void window.electron?.invoke('app:openDownloadFolder')}
+              onSendToPhone={(diskPath) => startSendToPhone([diskPath])}
+            />
+          </section>
         </main>
       </div>
 

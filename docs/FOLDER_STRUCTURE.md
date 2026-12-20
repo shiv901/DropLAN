@@ -23,6 +23,7 @@ droplan/
 │   │   │   │   ├── deviceStore.ts ← in-memory phone registry (socket → device ID)
 │   │   │   │   └── pushStore.ts   ← in-memory Mac → phone push offer tokens (TTL)
 │   │   │   ├── utils/
+│   │   │   │   ├── socketRooms.ts ← Socket.IO room routing helpers
 │   │   │   │   └── streamFile.ts  ← shared HTTP Range streaming helper
 │   │   │   └── browser-ui/
 │   │   │       ├── index.html     ← phone upload page (vanilla HTML/JS/CSS)

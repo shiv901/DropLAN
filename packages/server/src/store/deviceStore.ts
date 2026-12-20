@@ -1,8 +1,7 @@
 /**
  * Device Registry
  * Tracks connected phone clients by stable device ID.
- * Foundation for "send to phone" (P10) — each device has a socket ID
- * that can be used to push events to a specific phone.
+ * Supports multiple concurrent sockets/tabs per device ID.
  */
 
 import { randomUUID } from 'crypto';
@@ -10,7 +9,11 @@ import type { ConnectedDevice } from '@droplan/types';
 
 export type { ConnectedDevice };
 
-const devices = new Map<string, ConnectedDevice>();
+interface DeviceEntry extends ConnectedDevice {
+  socketIds: Set<string>;
+}
+
+const devices = new Map<string, DeviceEntry>();
 
 function inferDeviceName(ua: string | undefined): string {
   if (!ua) return 'Device';
@@ -22,34 +25,65 @@ function inferDeviceName(ua: string | undefined): string {
   return 'Device';
 }
 
-/** Add or update a connected device. Returns the device ID used. */
+function toPublicDevice(entry: DeviceEntry): ConnectedDevice {
+  return {
+    id: entry.id,
+    socketId: entry.socketId,
+    connectedAt: entry.connectedAt,
+    name: entry.name,
+  };
+}
+
+/** Add or update a connected device socket. Returns the device ID used. */
 export function registerDevice(socketId: string, userAgent?: string, existingId?: string): string {
   const id = existingId ?? randomUUID();
+  const existing = devices.get(id);
+  const name = inferDeviceName(userAgent);
+  if (existing) {
+    existing.socketIds.add(socketId);
+    existing.socketId = socketId;
+    existing.name = name;
+    return id;
+  }
+
   devices.set(id, {
     id,
     socketId,
     connectedAt: new Date().toISOString(),
-    name: inferDeviceName(userAgent),
+    name,
+    socketIds: new Set([socketId]),
   });
   return id;
 }
 
-/** Remove the device whose socket matches socketId */
+/** Remove socketId from its device; deletes the device only when no sockets remain */
 export function removeDeviceBySocket(socketId: string): void {
   for (const [id, dev] of devices) {
-    if (dev.socketId === socketId) {
-      devices.delete(id);
+    if (dev.socketIds.has(socketId)) {
+      dev.socketIds.delete(socketId);
+      if (dev.socketIds.size === 0) {
+        devices.delete(id);
+      } else if (dev.socketId === socketId) {
+        const next = dev.socketIds.values().next().value;
+        if (next) dev.socketId = next;
+      }
       return;
     }
   }
 }
 
 export function getDevice(id: string): ConnectedDevice | undefined {
-  return devices.get(id);
+  const entry = devices.get(id);
+  return entry ? toPublicDevice(entry) : undefined;
+}
+
+export function getDeviceSockets(id: string): string[] {
+  const entry = devices.get(id);
+  return entry ? Array.from(entry.socketIds) : [];
 }
 
 export function listDevices(): ConnectedDevice[] {
-  return Array.from(devices.values());
+  return Array.from(devices.values()).map(toPublicDevice);
 }
 
 export function getDeviceCount(): number {

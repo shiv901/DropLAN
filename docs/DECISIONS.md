@@ -16,7 +16,7 @@
 - _6-digit PIN_ — deemed too much friction for manual entry. Settled on 4 (configurable in a future settings panel).
 - _1-to-1 exclusive sessions_ — overly complex, breaks multi-device use. Shared PIN is simpler and sufficient.
 
-**Session storage**: `HttpOnly; SameSite=Strict` cookie (`droplan_sess`). Token is a 32-byte random hex string stored in an in-memory `Set`. Invalidated on server restart.
+**Session storage**: `HttpOnly; SameSite=Lax` cookie (`droplan_sess`). Token is a 32-byte random hex string stored in an in-memory `Map<token, { deviceId }>`. Invalidated on server restart.
 
 ---
 
@@ -74,12 +74,12 @@
 
 ## `HttpOnly` Session Cookie over localStorage / Bearer Token
 
-**Decision**: Session tokens are stored in an `HttpOnly; SameSite=Strict` cookie, not in `localStorage` or sent as an `Authorization: Bearer` header.
+**Decision**: Session tokens are stored in an `HttpOnly; SameSite=Lax` cookie, not in `localStorage` or sent as an `Authorization: Bearer` header.
 
 **Why**:
 
 - `HttpOnly` — cookie cannot be read or stolen by JavaScript (XSS protection)
-- `SameSite=Strict` — browser will not send the cookie on cross-site requests (CSRF protection)
+- `SameSite=Lax` — protects state-changing cross-site requests while preserving cookies on top-level QR redirects (`GET /?c=PIN` → `/`) on mobile browsers
 - Cookies are sent automatically by browsers in both HTTP requests AND in the WebSocket upgrade handshake — no JS plumbing needed to pass the token to socket.io
 
 **What was rejected**:

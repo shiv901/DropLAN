@@ -33,7 +33,13 @@ Returns the session PIN. **Localhost-only** — returns 403 for all other origin
 
 ### `POST /api/auth`
 
-Authenticate with the 4-digit PIN. Sets `droplan_sess` + `droplan_device` cookies on success.
+### `GET /api/auth/config`
+
+Returns `{ "pinLength": 4 }` (or `6`) so the phone PIN page renders the configured number of digit inputs.
+
+### `POST /api/auth`
+
+Authenticate with the PIN. Sets `droplan_sess` + `droplan_device` cookies on success. Rate-limited per IP (5 failures → exponential lockout with `429` + `Retry-After`).
 
 **Request body:**
 
@@ -47,7 +53,7 @@ Authenticate with the 4-digit PIN. Sets `droplan_sess` + `droplan_device` cookie
 { "ok": true }
 ```
 
-**Failure (401):**
+**Failure (401 / 429):**
 
 ```json
 { "error": "Invalid code" }
@@ -121,7 +127,7 @@ List currently connected phone clients. Localhost-only (Electron use).
 
 ### `POST /api/shutdown`
 
-Gracefully stop the server. Emits `server:stopping` to all sockets before closing.
+Gracefully stop the server (**localhost-only**, `403` otherwise). Emits `server:stopping` to all sockets before closing.
 
 ```json
 { "ok": true }
@@ -231,7 +237,8 @@ Returns 403 for non-localhost callers.
 | `upload:progress`    | `{ uploadId, filename, pct, received, total }`             | Upload progress update                                         |
 | `upload:error`       | `{ message, code }`                                        | Upload failed server-side (disk full, permission denied, etc.) |
 | `file:push`          | `{ token, name, size, createdAt, expiresAt, downloadUrl }` | Mac pushed a file to this phone (or `'all'`)                   |
-| `push:status`        | `{ token, status, deviceId, deviceName }`                  | Push offer downloaded by phone (sent to renderer)              |
+| `push:progress`      | `{ token, name, pct, sent, total, deviceId, deviceName }`  | Mac → phone download streaming progress (1s throttled)         |
+| `push:status`        | `{ token, status, deviceId, deviceName }`                  | Push state update (`'downloaded'` or `'waiting'` on abort)     |
 | `push:cancelled`     | `{ token }`                                                | Mac cancelled an active push offer                             |
 | `server:stopping`    | `{}`                                                       | Server about to shut down                                      |
 

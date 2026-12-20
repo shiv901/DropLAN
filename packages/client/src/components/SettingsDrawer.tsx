@@ -192,7 +192,9 @@ export function SettingsDrawer({ open, onClose, onSettingsChange }: Props): JSX.
                       In request-to-connect mode, phones must send a join request that you approve
                       from the DropLAN window.
                       <br />
-                      <em>This mode is planned for a future release.</em>
+                      <em>
+                        Planned for a future release — 4-digit PIN remains active until available.
+                      </em>
                     </span>
                   </div>
                 )}

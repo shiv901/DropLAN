@@ -17,10 +17,12 @@ import {
   writeFileSync,
   truncateSync,
   renameSync,
+  copyFileSync,
 } from 'fs';
 import { open as fsOpen } from 'fs/promises';
 import { randomUUID } from 'crypto';
 import { registerFile, markUploading, unmarkUploading } from '../store/fileStore.js';
+import { AUTH_PHONES_ROOM, RENDERER_ROOM, emitToRooms } from '../utils/socketRooms.js';
 import { logger } from '../logger.js';
 import type { Server as SocketIOServer } from 'socket.io';
 
@@ -29,6 +31,7 @@ export let UPLOAD_DIR = process.env['DOWNLOAD_FOLDER'] ?? join(homedir(), 'Downl
 
 const MAX_FILE_SIZE = 500 * 1024 * 1024 * 1024; // 500 GB
 const UPLOAD_ID_RE = /^[a-zA-Z0-9_-]{8,64}$/;
+const CHUNK_IDLE_TTL_MS = 30 * 60 * 1000;
 
 interface ChunkSession {
   fileName: string;
@@ -36,11 +39,25 @@ interface ChunkSession {
   receivedBytes: number;
   partPath: string;
   lastProgressAt: number;
+  lastActivityAt: number;
 }
 
 const chunkSessions = new Map<string, ChunkSession>();
 const requestInFlight = new WeakMap<Request, Set<string>>();
 const requestUploadIds = new WeakMap<Request, string>();
+
+function pruneIdleChunkSessions(now = Date.now()): void {
+  for (const [id, sess] of chunkSessions) {
+    if (now - sess.lastActivityAt > CHUNK_IDLE_TTL_MS) {
+      try {
+        if (existsSync(sess.partPath)) unlinkSync(sess.partPath);
+      } catch {
+        // Ignore cleanup failure
+      }
+      chunkSessions.delete(id);
+    }
+  }
+}
 
 function getTmpDir(): string {
   return join(UPLOAD_DIR, '.droplan-tmp');
@@ -103,7 +120,8 @@ function sanitizeName(originalname: string): string {
   )
     .join('')
     .trim();
-  return safe || randomUUID();
+  if (!safe || safe === '.' || safe === '..') return randomUUID();
+  return safe;
 }
 
 function uniqueFilename(dir: string, originalname: string): string {
@@ -167,7 +185,13 @@ function trackProgress(
     let headerParsed = false;
     let lastEmitAt = 0;
 
-    io.emit('upload:progress', { uploadId, filename, pct: 0, received: 0, total });
+    emitToRooms(io, [RENDERER_ROOM, AUTH_PHONES_ROOM], 'upload:progress', {
+      uploadId,
+      filename,
+      pct: 0,
+      received: 0,
+      total,
+    });
 
     req.on('data', (chunk: Buffer) => {
       received += chunk.length;
@@ -182,7 +206,7 @@ function trackProgress(
       const now = Date.now();
       if (now - lastEmitAt >= 1000) {
         lastEmitAt = now;
-        io.emit('upload:progress', {
+        emitToRooms(io, [RENDERER_ROOM, AUTH_PHONES_ROOM], 'upload:progress', {
           uploadId,
           filename,
           pct: Math.min(99, Math.round((received / total) * 100)),
@@ -193,7 +217,13 @@ function trackProgress(
     });
 
     req.on('end', () => {
-      io.emit('upload:progress', { uploadId, filename, pct: 100, received: total, total });
+      emitToRooms(io, [RENDERER_ROOM, AUTH_PHONES_ROOM], 'upload:progress', {
+        uploadId,
+        filename,
+        pct: 100,
+        received: total,
+        total,
+      });
     });
 
     next();
@@ -248,7 +278,7 @@ export function createUploadRouter(io: SocketIOServer): Router {
         }
 
         logger.warn('Upload aborted mid-transfer — cleaned up partial files');
-        io.emit('upload:error', {
+        emitToRooms(io, [RENDERER_ROOM, AUTH_PHONES_ROOM], 'upload:error', {
           uploadId,
           message: 'Upload interrupted — connection was lost',
           code: 'ECONNABORTED',
@@ -278,7 +308,7 @@ export function createUploadRouter(io: SocketIOServer): Router {
 
         logger.info(`File received: ${stored.name} (${stored.size} bytes) → ${f.path}`);
 
-        io.emit('file:received', {
+        emitToRooms(io, [RENDERER_ROOM, AUTH_PHONES_ROOM], 'file:received', {
           id: stored.id,
           name: stored.name,
           size: stored.size,
@@ -361,6 +391,7 @@ export function createUploadRouter(io: SocketIOServer): Router {
       return;
     }
 
+    pruneIdleChunkSessions();
     let session = chunkSessions.get(uploadId);
     if (!session) {
       if (offset !== 0) {
@@ -382,9 +413,11 @@ export function createUploadRouter(io: SocketIOServer): Router {
         receivedBytes: 0,
         partPath,
         lastProgressAt: 0,
+        lastActivityAt: Date.now(),
       };
       chunkSessions.set(uploadId, session);
     } else {
+      session.lastActivityAt = Date.now();
       if (!existsSync(session.partPath)) {
         chunkSessions.delete(uploadId);
         logger.warn(`Chunk 409 (part missing): ${fileName}`);
@@ -429,7 +462,7 @@ export function createUploadRouter(io: SocketIOServer): Router {
         if (now - session.lastProgressAt >= 1000) {
           session.lastProgressAt = now;
           const current = Math.min(session.totalSize, offset + chunkBytes);
-          io.emit('upload:progress', {
+          emitToRooms(io, [RENDERER_ROOM, AUTH_PHONES_ROOM], 'upload:progress', {
             uploadId,
             filename: session.fileName,
             pct: Math.min(99, Math.round((current / session.totalSize) * 100)),
@@ -452,11 +485,12 @@ export function createUploadRouter(io: SocketIOServer): Router {
       }
 
       session.receivedBytes = Math.min(session.totalSize, offset + chunkBytes);
+      session.lastActivityAt = Date.now();
       const nowEnd = Date.now();
       if (nowEnd - session.lastProgressAt >= 1000) {
         session.lastProgressAt = nowEnd;
         const pct = Math.min(99, Math.round((session.receivedBytes / session.totalSize) * 100));
-        io.emit('upload:progress', {
+        emitToRooms(io, [RENDERER_ROOM, AUTH_PHONES_ROOM], 'upload:progress', {
           uploadId,
           filename: session.fileName,
           pct,
@@ -470,7 +504,11 @@ export function createUploadRouter(io: SocketIOServer): Router {
       logger.error(
         `Chunk upload error (${mapped.code || (err as Error).name}): ${(err as Error).message}`
       );
-      io.emit('upload:error', { uploadId, message: mapped.message, code: mapped.code });
+      emitToRooms(io, [RENDERER_ROOM, AUTH_PHONES_ROOM], 'upload:error', {
+        uploadId,
+        message: mapped.message,
+        code: mapped.code,
+      });
       if (!res.headersSent) res.status(500).json({ error: mapped.message, code: mapped.code });
     } finally {
       req.off('aborted', onAborted);
@@ -514,7 +552,16 @@ export function createUploadRouter(io: SocketIOServer): Router {
 
       markUploading(destPath);
       try {
-        renameSync(session.partPath, destPath);
+        try {
+          renameSync(session.partPath, destPath);
+        } catch (renameErr) {
+          if ((renameErr as NodeJS.ErrnoException).code === 'EXDEV') {
+            copyFileSync(session.partPath, destPath);
+            unlinkSync(session.partPath);
+          } else {
+            throw renameErr;
+          }
+        }
       } finally {
         unmarkUploading(destPath);
       }
@@ -529,7 +576,7 @@ export function createUploadRouter(io: SocketIOServer): Router {
 
       logger.info(`Chunked file received: ${stored.name} (${stored.size} bytes) → ${destPath}`);
 
-      io.emit('upload:progress', {
+      emitToRooms(io, [RENDERER_ROOM, AUTH_PHONES_ROOM], 'upload:progress', {
         uploadId,
         filename: stored.name,
         pct: 100,
@@ -537,7 +584,7 @@ export function createUploadRouter(io: SocketIOServer): Router {
         total: stored.size,
       });
 
-      io.emit('file:received', {
+      emitToRooms(io, [RENDERER_ROOM, AUTH_PHONES_ROOM], 'file:received', {
         id: stored.id,
         name: stored.name,
         size: stored.size,
@@ -557,7 +604,11 @@ export function createUploadRouter(io: SocketIOServer): Router {
     } catch (err) {
       const mapped = mapDiskError(err as Error & { code?: string });
       logger.error(`Finalize upload error: ${(err as Error).message}`);
-      io.emit('upload:error', { uploadId, message: mapped.message, code: mapped.code });
+      emitToRooms(io, [RENDERER_ROOM, AUTH_PHONES_ROOM], 'upload:error', {
+        uploadId,
+        message: mapped.message,
+        code: mapped.code,
+      });
       res.status(500).json({ error: mapped.message, code: mapped.code });
     }
   });
@@ -581,7 +632,7 @@ export function createUploadRouter(io: SocketIOServer): Router {
         // Ignore cleanup failure
       }
       chunkSessions.delete(uploadId);
-      io.emit('upload:progress', {
+      emitToRooms(io, [RENDERER_ROOM, AUTH_PHONES_ROOM], 'upload:progress', {
         uploadId,
         filename: session.fileName,
         pct: 100,
@@ -608,7 +659,7 @@ export function createUploadRouter(io: SocketIOServer): Router {
 
       logger.error(`Upload error (${code || err.name}): ${err.message}`);
 
-      io.emit('upload:error', {
+      emitToRooms(io, [RENDERER_ROOM, AUTH_PHONES_ROOM], 'upload:error', {
         uploadId,
         message: userMessage,
         code,

@@ -56,7 +56,17 @@ export interface PushOfferSummary {
 
 export interface PushStatusEvent {
   token: string;
-  status: 'downloaded';
+  status: 'waiting' | 'downloaded';
+  deviceId?: string;
+  deviceName?: string;
+}
+
+export interface PushProgressEvent {
+  token: string;
+  name: string;
+  pct: number;
+  sent: number;
+  total: number;
   deviceId?: string;
   deviceName?: string;
 }

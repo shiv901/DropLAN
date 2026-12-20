@@ -1,65 +1,198 @@
-# TODO & Roadmap
+# DropLAN — TODO & Roadmap
 
-Priority: 🔴 Critical → 🟠 High → 🟡 Medium → 🟢 Future/Parked
-
----
-
-## 🔴 Critical
-
-- [x] **Retry on failed large file upload** — fixed: added resumable 8 MB chunked uploads (`/api/upload/chunk`, `/api/upload/complete`, `DELETE /api/upload/chunk/:uploadId`), disabled Node 5-min `requestTimeout`/`timeout`, cleaned up partial files & `activeUploads` on abort/error, added auto-retry + manual `↻ Resume (pct%)` + `✕ Dismiss`, `abort`/`timeout`/`401` XHR handlers, max-2 upload queue, and `File` readability check
+> Living roadmap derived from codebase inspection across `packages/server`, `packages/client`, `packages/electron`, `packages/types`, and `browser-ui`.
+> Related docs: [ARCHITECTURE.md](./ARCHITECTURE.md) · [API.md](./API.md) · [SECURITY.md](./SECURITY.md) · [STATE_MANAGEMENT.md](./STATE_MANAGEMENT.md) · [DECISIONS.md](./DECISIONS.md) · [SEND_TO_PHONE.md](./SEND_TO_PHONE.md)
 
 ---
 
-## 🟠 High Priority
+## Severity & Priority System
 
-- [x] **Settings panel** — ⚙️ drawer in titlebar
-  - Change download folder (live change, no restart)
-  - Toggle "launch at login"
-  - PIN length: 4-digit / 6-digit / No PIN (takes effect on restart)
-  - No-PIN option raises a "request-to-connect" notice (future feature)
-
-- [x] **Error handling on upload failures**
-  - Multer error handler in `upload.ts` catches `ENOSPC`, `EACCES`, `EPERM`, `EROFS`, `LIMIT_FILE_SIZE`
-  - Emits `upload:error` socket event with user-friendly message
-  - Phone browser: toast via `upload:error` socket listener
-  - Electron UI: dismissible red banner in the content area (auto-hides after 8s)
+| Severity          | Priority        | Definition                                                                                                                                                   |
+| ----------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **P0 – Critical** | 🔴 Critical     | Security vulnerability, data loss/corruption, unauthorized access, or a core transfer failure affecting normal use. Fix before the next release.             |
+| **P1 – High**     | 🟠 High         | Major feature broken, frequent connection/transfer failures, authentication problems, or significant reliability issues. Fix before the next stable release. |
+| **P2 – Medium**   | 🟡 Medium       | Non-blocking bugs, inconsistent UX, recoverable edge cases, or important improvements with workarounds.                                                      |
+| **P3 – Low**      | 🟢 Low / Future | Cosmetic issues, convenience improvements, optional features, and enhancements that do not affect core functionality.                                        |
 
 ---
 
-## 🟡 Medium Priority
+## 1. 🔴 Critical (P0)
 
-- [x] **Upload progress & speed UX (mobile + Mac)** — 2-line cards (L1: filename + total size; L2: `%` + transferred + speed), 1s UI/socket throttle, 4s rolling EMA speed (`>= KB/s`, no `B/s` noise)
-- [ ] **Image/video thumbnails** — generate base64 thumbnail on server after upload, send with `file:received`
-- [ ] **Right-click context menu** — native macOS context menu on file rows (`ipcMain` + `Menu.buildFromTemplate`)
-- [ ] **Sort & filter file list** — sort by name/size/date; search by filename
-- [ ] **Multiple upload queue UI** — "3 of 5 files uploading" summary instead of stacked progress bars
-- [ ] **Rate limiting on `/api/auth`** — 3 attempts then lockout (brute-force protection for 4-digit PIN)
-- [x] **Device count badge** — fixed (KI-3): phone sockets now accepted at socket level; registration gated on valid session cookie; phone transport order changed to polling-first for reliable cookie delivery
+_No confirmed P0 unauthenticated remote file-read or data-loss vulnerabilities currently open; core file transfer works. See **Security Review & Hardening** for confirmed P1/P2 gaps and **Reliability & Connection Hiccups** for active P1 bugs._
+
+### Completed Critical Fixes
+
+- [x] **Retry on failed large file upload** — resumable 8 MB chunked uploads (`/api/upload/chunk`, `/api/upload/complete`, `DELETE /api/upload/chunk/:uploadId`), disabled Node 5-min `requestTimeout`/`timeout`, partial cleanup & `activeUploads` guard on abort/error, auto-retry + manual `↻ Resume (pct%)` / Dismiss, max-2 queue, `File` readability check.
 
 ---
 
-## 🟢 Future / Parked
+## 2. 🟠 High Priority (P1) — Security Hardening & Reliability Fixes
+
+Fix before the next stable release. (Detailed evidence and behaviour notes are in Sections 6 & 7 below.)
+
+- [x] **[P1] Rate-limit `POST /api/auth` & `GET /?c=` auto-auth** — per-IP failure tracking (5 attempts → exponential lockout starting at 30s, `429` + `Retry-After`), `crypto.randomInt`, and `timingSafeEqual` in `session.ts` & `server.ts`.
+- [x] **[P1] Restrict Socket.IO `type=renderer` and stop broadcasting push tokens to all sockets** — `io.use` checks `isLocalhost(socket.handshake.address)` for `type=renderer`; renderers join `'renderer'`, authenticated phones join `'phones-auth'`, `push:progress`/`push:status`/`server:connections` emit only to `'renderer'`, and file/upload events emit via `emitToRooms` (`socketRooms.ts`).
+- [x] **[P1] Enforce localhost-only on `POST /api/shutdown` & `GET /api/devices`** — both guarded by `isLocalhost(req.ip)` (`403` for non-loopback) + verified in `server.test.ts`.
+- [x] **[P1] Recompute LAN IP dynamically instead of caching at startup** — `getLanIp()` runs per `app:getServerInfo` call (`electron/main.ts`) and `QRPanel.tsx` refreshes on window `focus`/`online`.
+- [x] **[P1] Close initial `fs.watch` watcher when download folder changes** — `watchUploadDir()` closes any prior `activeWatcher` and stores the new watcher in `activeWatcher` (`fileStore.ts`).
+
+### Completed High Priority
+
+- [x] **Settings panel** — slide-in drawer (`SettingsDrawer.tsx`): live download folder change, Launch at Login toggle, PIN length selector (UI persisted; server wiring tracked below under P2).
+- [x] **Error handling on upload failures** — `upload.ts` maps `ENOSPC`, `EACCES`, `EPERM`, `EROFS`, `LIMIT_FILE_SIZE` → `upload:error` toast on phone + dismissible banner on Mac.
+
+---
+
+## 3. 🟡 Medium Priority (P2)
+
+### Next Secondary Feature: Bidirectional Text & Clipboard Sharing (Mac ↔ Phone)
+
+> Scheduled after stabilizing the P1 security/reliability items above. Designed as a lightweight local-network text & clipboard utility — not a heavyweight chat platform.
+
+- [ ] **[P2] Bidirectional Text & Clipboard Sharing (Mac ↔ Phone)**
+  - **Shared Types & Validation (`@droplan/types`)**:
+    - Define `SharedMessage` (`id`, `text`, `sender: 'mac' | 'phone'`, `deviceId`, `deviceName`, `createdAt`, `targetDeviceId: string | 'all'`) and Socket.IO payload contracts (`message:send`, `message:received`, `message:ack`).
+    - Enforce payload validation and max length limit (e.g., 64 KB text cap) and sanitize/escape rendered text (no raw HTML injection).
+  - **Server (`packages/server`)**:
+    - Add in-memory device-scoped message store (`messageStore.ts`, bounded ring/history e.g. last 100 messages per session, cleared on restart) with duplicate-ID guard.
+    - Add `GET /api/messages` (returns device-relevant messages for reconnect catch-up), `POST /api/messages` (or Socket.IO `message:send` with ack + offline target error handling).
+    - Emit `message:received` to target device socket(s) and `'renderer'` room; surface clear feedback when target device is offline (`404`/`409`).
+  - **Mac Desktop UI (`packages/client`)**:
+    - Add a **Messages** section/tab alongside **Files** (preserving existing Send to Phone & Received Files layout).
+    - Text composer + **Send Clipboard** action (`navigator.clipboard.readText()` or Electron main `clipboard.readText()` IPC so macOS clipboard works reliably without browser gesture restrictions) + target device picker (auto-target when 1 phone, modal/selector when >1).
+    - Clear sent vs received styling, delivery status (`Sent` / `Offline`), one-click copy button, and unread message badge.
+    - Support sending selected text from Mac (e.g., paste/composer or future macOS Services shortcut).
+  - **Phone Browser UI (`packages/server/src/browser-ui/index.html`)**:
+    - Add a **Messages** section with text composer, live feed (`message:received` without page refresh), sent vs received distinction, and reconnect catch-up (`GET /api/messages`).
+    - One-tap **Copy** button using `navigator.clipboard.writeText()` on user tap gesture with fallback `textarea` + `document.execCommand('copy')` for non-HTTPS LAN contexts (`http://192.168.x.x:3000` is not a secure context in mobile browsers).
+  - **Acceptance Criteria**:
+    - Mac can send custom text or Mac clipboard text to 1 or all connected phones; phone sees it live without reload and can copy with one tap over plain LAN HTTP.
+    - Phone can send text to Mac; Mac shows it live with sender device name and one-click copy.
+    - Messages >64 KB or empty whitespace are rejected; reconnecting phone syncs missed session messages without duplicates; offline target returns clear error state.
+
+### Other P2 Improvements & Edge-Case Fixes
+
+- [x] **[P2] Wire `pinLength` setting (`0 | 4 | 6`) to server & `auth.html`** — `main.ts` passes `PIN_LENGTH`, `session.ts` supports 4- or 6-digit PINs (falling back to 4 when `0`), `fetchSessionCode` accepts `/^\d{4,6}$/`, `GET /api/auth/config` + `auth.html` render 4/6 inputs dynamically, and `SettingsDrawer.tsx` clarifies `No PIN` fallback.
+- [x] **[P2] Bind `droplan_device` identity to `droplan_sess` server-side** — `createSession(deviceId)` binds `deviceId` in `session.ts`, and `push.ts` authorizes against `getSessionDeviceId(sessToken)`.
+- [x] **[P2] Handle multi-tab / multi-socket device tracking cleanly** — `deviceStore.ts` tracks `socketIds: Set<string>` per `deviceId` and removes device only when its last socket disconnects.
+- [x] **[P2] Fix `streamFileWithRange` suffix ranges (`bytes=-500`) & upload `cleanupTempDir` idle expiry** — `streamFile.ts` parses RFC 9110 suffix ranges, `upload.ts` adds 30-min `pruneIdleChunkSessions`, `EXDEV` fallback on `renameSync`, and rejects `.`/`..` in `sanitizeName`.
+- [ ] **[P2] Sort & filter file list** — sort by name / size / date; search by filename in `FileList.tsx`.
+- [ ] **[P2] Multiple upload queue summary UI** — compact `"3 of 5 files uploading"` summary instead of tall stacked progress bars.
+- [ ] **[P2] Image/video thumbnails** — generate base64 thumbnail on server after upload, emit with `file:received`.
+- [ ] **[P2] Right-click context menu** — native macOS context menu on file rows (`ipcMain` + `Menu.buildFromTemplate`: Open, Reveal in Finder, Send to Phone, Delete).
+- [x] **[P2] Reconcile `SECURITY.md` / `DECISIONS.md` cookie docs (`SameSite=Lax`)** — updated both docs to match `server.ts` (`SameSite=Lax`) and new security controls.
+
+### Completed Medium Priority
+
+- [x] **Upload progress & speed UX (mobile + Mac)** — 2-line cards, 1s throttle, 4s rolling EMA speed (`>= KB/s`).
+- [x] **Send-to-Phone progress & speed on Mac** — `streamFileWithRange` emits 1s-throttled `push:progress`, skips `<=64B` Safari probes, resets to `'waiting'` on abort; Mac UI uses stacked **Send to Phone** & **Received Files** sections.
+- [x] **Rich UI typography & Lucide icon system** — offline `@fontsource/montserrat` + `@fontsource/jetbrains-mono` + `lucide-react` / inline SVGs across Electron & phone UI.
+- [x] **Device count badge** — fixed (KI-3) via mutable HTTP handler + polling-first phone transport.
+
+---
+
+## 4. 🚀 Upcoming Major Features
+
+- [ ] **[P2/Major] Native Kotlin Android APK** — dedicated always-connected Android client (replaces keeping a mobile browser tab open)
+  - **Android Client**:
+    - Foreground Service (`dataSync` type + persistent notification for Android 14+) keeping Socket.IO connected in background/screen-off.
+    - `NsdManager` (`_droplan._tcp`) auto-discovery + CameraX QR scanner + manual PIN entry.
+    - `OkHttp` persistent cookie jar + chunked upload worker (`WorkManager` / foreground stream) + system `DownloadManager` / direct stream saving.
+    - Android Share Sheet integration (`ACTION_SEND`, `ACTION_SEND_MULTIPLE`) + `network_security_config` allowing cleartext LAN HTTP.
+  - **Server Prerequisite**:
+    - Persistent paired-device auth tokens stored on Mac (`userData`) so Android stays paired across Mac server restarts (currently `SESSION_CODE` and `activeSessions` reset on restart → `401`).
+
+---
+
+## 5. 🟢 Future / Parked (P3)
 
 ### Features
 
 - [x] **Send to phone (H1)** — push files from Mac to one or all connected phones ([SEND_TO_PHONE.md](./SEND_TO_PHONE.md))
-  - Native multi-file picker (`app:selectFiles`), `FileList` quick-send (`📲`), `SendToPhoneModal` device picker, `pushStore` (15m TTL, zero-copy streaming), `GET /api/push/:token` (Range-enabled), `file:push`/`push:status`/`push:cancelled` Socket.IO events, and phone `"Incoming from Mac"` card + reconnect sync (`GET /api/push/pending`)
+  - `app:selectFiles`, `FileList` quick-send, `SendToPhoneModal`, `pushStore` (15m TTL), `GET /api/push/:token` (Range + `push:progress`), `file:push`/`push:status`/`push:cancelled`, phone `"Incoming from Mac"` card + `GET /api/push/pending`.
+- [ ] **[P3] Request-to-connect mode** — phone discovers DropLAN via mDNS and requests to join; Mac approves/declines via IPC dialog.
+- [ ] **[P3] Remember devices & nicknames** — store device nicknames in Mac preferences keyed by `droplan_device`, show nickname + last-seen time in device list & picker.
+- [ ] **[P3] Selective folder sharing** — toggle whether `~/Downloads/DropLAN` contents are browsable/downloadable by connected phones (currently all authenticated phones can list & download all files).
+- [ ] **[P3] Configurable PIN length (3–8 digits)** — extend beyond `4 | 6` once `pinLength` wiring is complete.
+- [ ] **[P3] In-app "Start Sharing" recovery after Stop Sharing** — allow restarting the server from Electron UI without quitting/reopening the app.
 
-- [ ] **Request-to-connect mode** — phone sees DropLAN on network, sends a join request, Mac accepts/declines
-  - Requires mDNS service discovery on the phone side + IPC approval flow in Electron
+### Infrastructure & Parked Bugs
 
-- [ ] **Remember devices & nicknames** — `droplan_device` cookie already persists 1 year; add nickname storage (Electron preferences), show in device list with last-seen time
+- [ ] **[P3] Auto-update** — `electron-updater` with GitHub Releases feed.
+- [ ] **[P3] Windows / Linux support** — path handling audit (`shortenPath` in `App.tsx`/`SettingsDrawer.tsx` assumes `/Users/`), packaging configs.
+- [ ] **[P3] mDNS UX improvement** — `DropLAN._droplan._tcp.local` is advertised, but phone browsers lack native mDNS UI; primarily unlocked by the Android APK.
+- [ ] **[P3] Notifications in unsigned dev mode** — macOS blocks native notifications from unsigned Electron dev builds (works in signed `.app`).
 
-- [ ] **Selective folder sharing** — toggle to expose/hide `~/Downloads/DropLAN` contents for phone download (currently all files are accessible to authenticated phones)
+---
 
-- [ ] **Configurable PIN length** — default 4, allow 3–8 in settings panel
+## 6. Reliability & Connection Hiccups (Audit)
 
-### Infrastructure
+### Connection Lifecycle
 
-- [ ] **Auto-update** — `electron-updater` with GitHub Releases feed
-- [ ] **Windows / Linux support** — path handling audit, platform-specific packaging
-- [ ] **mDNS UX improvement** — mDNS (`DropLAN._droplan._tcp.local`) runs but phones still need QR for practical use; investigate better discovery flow
+| Scenario                                           | Current Behaviour                                                                                                                                                                                     | Expected Behaviour                                                         | Status                                | Severity | Suggested Fix / Investigation                                                                        |
+| -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- | ------------------------------------- | -------- | ---------------------------------------------------------------------------------------------------- |
+| Phone disconnects & reconnects                     | `index.html` shows frosted reconnect overlay, auto-retries Socket.IO (`reconnectionAttempts: Infinity`), checks `/api/files`, refreshes files & pending pushes, resumes `pausedForReconnect` uploads. | Seamless reconnect and state resync without losing pending uploads/pushes. | Implemented; verified hooks           | P2       | Keep; add automated E2E/socket reconnect test.                                                       |
+| Mac server restarts while phone connected          | `activeSessions` & `SESSION_CODE` clear; phone reconnects at Socket.IO level, `/api/files` returns `401`, overlay switches to `"Session expired"` with Reload prompt.                                 | Clear re-auth prompt (web) or auto-reauth for paired native app.           | Implemented for web (`401` detection) | P2       | Persist paired tokens when building Android APK.                                                     |
+| Wi-Fi network change on Mac                        | `getLanIp()` is recomputed on each `app:getServerInfo` call; `QRPanel.tsx` refreshes on `focus`/`online`.                                                                                             | QR code & `lanUrl` reflect current LAN IP.                                 | Fixed & verified                      | —        | Covered.                                                                                             |
+| Phone switches Wi-Fi → mobile data                 | Phone loses LAN reachability; reconnect overlay appears; switches back when Wi-Fi returns.                                                                                                            | Clear `"Connection lost"` state; resumes when back on LAN.                 | Potential edge case                   | P3       | Current reconnect overlay + `online` listener handles recovery; verify on iOS Safari.                |
+| Socket.IO reconnects but device registration fails | Unauthenticated phone sockets are accepted (`io.use`), skipped in `deviceStore`; `/api/files` `401` triggers `"Session expired"` overlay.                                                             | Device count only includes authenticated phones.                           | Implemented (`server.ts`)             | —        | Covered.                                                                                             |
+| Multiple tabs / concurrent connect & disconnect    | `deviceStore` tracks `socketIds: Set<string>` per `deviceId`; device stays registered until all sockets disconnect.                                                                                   | Device stays registered until all sockets for that `deviceId` disconnect.  | Fixed & tested (`push.test.ts`)       | —        | Covered.                                                                                             |
+| Abrupt phone sleep / stale socket in memory        | Half-open TCP socket stays in `deviceStore` until Socket.IO `pingInterval` + `pingTimeout` expires (~25–45s).                                                                                         | Stale socket evicted promptly; `server:connections` updated.               | Potential edge case                   | P3       | Tune Socket.IO `pingInterval` / `pingTimeout` or add `navigator.sendBeacon` on `pagehide` if needed. |
+| Mac renderer reconnect limit                       | `App.tsx` uses `reconnectionAttempts: Infinity` (`reconnectionDelayMax: 5000`).                                                                                                                       | Renderer recovers whenever local server comes back.                        | Fixed                                 | —        | Covered.                                                                                             |
 
-### Parked Bugs (low urgency)
+### File Transfer
 
-- [ ] **Notifications** — works in signed builds; macOS blocks unsigned Electron dev process notifications
+| Scenario                                                            | Current Behaviour                                                                                                                                                                                                | Expected Behaviour                                                                                          | Status                                  | Severity | Suggested Fix / Investigation                                                                 |
+| ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- | --------------------------------------- | -------- | --------------------------------------------------------------------------------------------- |
+| Upload interrupted halfway (small `<=16 MB`)                        | `req.on('close')` + `!req.complete` deletes partial multer file, clears `activeUploads`, emits `upload:error`. Phone shows Retry/Dismiss & pauses on disconnect.                                                 | No corrupted partial file on disk; user can retry.                                                          | Implemented & tested (`upload.test.ts`) | —        | Covered.                                                                                      |
+| Upload interrupted halfway (`>16 MB` chunked)                       | 8 MB chunks written to `.droplan-tmp/<id>.part`; `499`/network errors auto-retry twice, then pause for reconnect (`GET /api/upload/chunk/:id` probes verified bytes); 30m idle TTL sweep cleans abandoned parts. | Seamless resume from last verified byte.                                                                    | Implemented & tested (`upload.test.ts`) | —        | Covered.                                                                                      |
+| Download interrupted halfway (Mac → Phone / Phone → Mac)            | `streamFileWithRange` supports `206` `Range` (including RFC 9110 suffix `bytes=-N`); destroys read stream on premature `res` `close`; `push` resets status from `'sending'` to `'waiting'`.                      | No FD leak; clean status reset and resume capability.                                                       | Implemented & tested (`push.test.ts`)   | —        | Covered.                                                                                      |
+| Duplicate upload requests / same filename                           | `uniqueFilename()` appends ` (2)`, ` (3)` like Finder; `registerFile()` upserts by `diskPath`.                                                                                                                   | No silent overwrite or duplicate UI rows.                                                                   | Implemented & tested                    | —        | Covered.                                                                                      |
+| File deleted or moved during transfer                               | Upload: `activeUploads` skips `fs.watch`; Push: `GET /api/push/:token` checks `existsSync`, auto-revokes & returns `404` (or stream `error` returns `500`/destroys `res`).                                       | Graceful `404`/error without crashing server.                                                               | Implemented & tested (`push.test.ts`)   | —        | Covered.                                                                                      |
+| Download folder unavailable / changed mid-session                   | `watchUploadDir` closes prior `activeWatcher`; `upload.ts` handles `EXDEV` fallback copy+unlink on `renameSync`.                                                                                                 | Old watcher closes cleanly; cross-volume finalization succeeds.                                             | Fixed                                   | —        | Covered.                                                                                      |
+| Insufficient disk space / permissions (`ENOSPC`, `EACCES`, `EROFS`) | `mapDiskError` catches multer + chunk write errors, returns `500`, emits `upload:error` toast/banner.                                                                                                            | Clear user-facing error; no partial file left.                                                              | Implemented & tested                    | —        | Covered.                                                                                      |
+| Large files & concurrent transfers                                  | `server.requestTimeout = 0`, `timeout = 0`; phone limits `MAX_CONCURRENT_UPLOADS = 2`; Mac `powerSaveBlocker` enters `'transfer'` mode.                                                                          | Multi-GB transfers succeed without timeout or sleep.                                                        | Implemented                             | P2       | Consider throttling UI state updates when many concurrent chunks run; add `"N of M"` summary. |
+| User closes Mac app during active transfer                          | `before-quit` kills `utilityProcess` in prod and resets `powerSaveMode('off')`. Active sockets drop; phone sees reconnect/session-expired overlay.                                                               | Clean shutdown without zombie server or orphan `.part` files (cleaned on next start by `cleanupTempDir()`). | Implemented                             | P3       | Optional confirmation dialog if `activeUploads.length > 0 \|\| hasActivePush`.                |
+
+### Push-to-Phone
+
+| Scenario                                       | Current Behaviour                                                                                                                                                  | Expected Behaviour                                                | Status                                   | Severity | Suggested Fix / Investigation                                              |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------- | ---------------------------------------- | -------- | -------------------------------------------------------------------------- |
+| Phone disconnects after push offer created     | Offer stays in `pushStore` for 15m TTL; on reconnect `index.html` calls `GET /api/push/pending` and re-renders the incoming card.                                  | Phone receives offer on reconnect if still valid.                 | Implemented & tested (`push.test.ts`)    | —        | Covered.                                                                   |
+| Push offer expires before download             | `getPushOffer` prunes expired (>15m) entries and returns `404`; Mac UI keeps stale `'waiting'` card until dismissed.                                               | Expired offers return `404` and Mac UI reflects expiry.           | Implemented (server); minor UI lag (Mac) | P3       | Emit `push:expired` or check `expiresAt` timer in `App.tsx`.               |
+| Target device no longer available at send time | `POST /api/push` checks `getDevice(target)` → returns `404`; Mac shows error toast.                                                                                | Clear error; no dangling offer created.                           | Implemented & tested                     | —        | Covered.                                                                   |
+| Multiple phones receive broadcast (`'all'`)    | `emitToTargets` emits `file:push` to all devices; `downloadedBy` `Set` tracks per-device completion so Phone A's download doesn't hide pending offer from Phone B. | Every connected phone can independently download broadcast files. | Implemented & tested                     | —        | Covered; note Mac UI marks card `'downloaded'` after first phone finishes. |
+| Duplicate push notifications / downloads       | `incomingMap` deduplicates by `token` on phone; `GET /api/push/pending` excludes offers already in `downloadedBy` for that `deviceId`.                             | No duplicate cards on reconnect.                                  | Implemented & tested                     | —        | Covered.                                                                   |
+| Server restarts while offer is pending         | In-memory `pushStore` clears on restart; phone `GET /api/push/:token` returns `401`/`404`.                                                                         | Clean failure; no stale disk leaks (offers are zero-copy).        | Expected by design                       | P3       | No change needed.                                                          |
+
+---
+
+## 7. Security Review & Hardening (Audit)
+
+### Resolved & Remaining Security Items
+
+| ID        | Area                    | Status & Implementation                                                                                                                                                            | Severity | Notes                                                  |
+| --------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | ------------------------------------------------------ |
+| **SEC-1** | Socket.IO Auth          | **Fixed**: `io.use` (`server.ts`) requires `isLocalhost(socket.handshake.address)` for `type=renderer` and rejects remote renderers.                                               | —        | Verified                                               |
+| **SEC-2** | Push Token Exposure     | **Fixed**: `push:progress` and `push:status` emit strictly to `'renderer'` room via `emitToRooms` (`socketRooms.ts`); file/upload events emit to `['renderer', 'phones-auth']`.    | —        | Verified (`push.test.ts`)                              |
+| **SEC-3** | Authentication          | **Fixed**: `POST /api/auth` & `GET /?c=` enforce per-IP rate limiting (5 failures → exponential lockout + `429`), `crypto.randomInt`, and `timingSafeEqual`.                       | —        | Verified (`session.test.ts`, `server.test.ts`)         |
+| **SEC-4** | Admin Endpoints         | **Fixed**: `POST /api/shutdown` and `GET /api/devices` enforce `isLocalhost(req.ip)` (`403` for non-loopback).                                                                     | —        | Verified (`server.test.ts`)                            |
+| **SEC-5** | Device Identity         | **Fixed**: `createSession(deviceId)` binds `deviceId` to `droplan_sess`; `push.ts` reads `getSessionDeviceId(sessToken)`.                                                          | —        | Verified (`push.test.ts`)                              |
+| **SEC-6** | Security Docs & Cookies | **Fixed**: `SECURITY.md` & `DECISIONS.md` synced to `SameSite=Lax`.                                                                                                                | —        | Verified                                               |
+| **SEC-7** | Upload Hygiene          | **Partially fixed**: `sanitizeName` now rejects bare `.`/`..`; `DELETE /api/upload/chunk/:uploadId` & `/api/files/:id` still allow any authenticated phone to delete files/chunks. | **P2**   | Optional read-only / chunk owner scoping remains open. |
+
+### Verified Protections & Threat Model Notes
+
+- **Protected HTTP Routes**: `requireAuth` protects all `/api/*` routes except `/api/health`, `/api/auth`, `/api/status`, `/api/session-code` (which enforces `isLocalhost` → `403`).
+- **Push Path Isolation**: `POST /api/push`, `GET /api/pushes`, `DELETE /api/push/:token` enforce `isLocalhost(req.ip)` (`403`), resolve `realpathSync`, and verify `stat.isFile()`; phones only see opaque 48-hex-char tokens with 15m TTL.
+- **No-PIN Mode**: UI notice exists in `SettingsDrawer.tsx`, and `pinLength` is not yet wired to the server — PIN authentication remains mandatory in all builds today. Do **not** enable No-PIN mode without an explicit Mac approval dialog (request-to-connect).
+- **Network / Transport Security (LAN Trust Model)**: Traffic runs over **plain HTTP / WS (unencrypted in transit)**, assuming a trusted home or small-office LAN. On untrusted or public Wi-Fi, passive eavesdroppers could observe files, PINs, or session cookies (`HttpOnly` prevents JS XSS theft, not network sniffing). Evaluating self-signed HTTPS / local CA TLS remains a future hardening consideration (**P3**), outside current scope.
+- **Logging Hygiene**: Server logs PIN once at startup (`Session PIN: XXXX`) on localhost stdout and logs filenames/sizes, avoiding logging raw `droplan_sess` tokens.
+
+---
+
+## 8. Recommended Implementation Order
+
+1. **Next Secondary Feature**: **Bidirectional Text & Clipboard Sharing (Mac ↔ Phone)**.
+2. **Remaining P2 Polish**: Sort & filter file list, multi-upload summary UI, thumbnails, native right-click context menu, optional phone upload-only / read-only scoping (`SEC-7`).
+3. **Upcoming Major Feature**: **Native Kotlin Android APK** + persistent paired-device auth on server.

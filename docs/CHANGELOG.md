@@ -4,6 +4,39 @@ All notable changes in chronological order. Most recent first.
 
 ---
 
+## [0.9.0] — 2026-12-20 — Security Hardening & Reliability Fixes (P1 + P2)
+
+### Security
+
+- **Auth Rate Limiting & PIN Hardening (`SEC-3`)**: Added per-IP failure tracking (5 attempts → exponential lockout starting at 30s, `429` + `Retry-After`) on `POST /api/auth` and `GET /?c=`, switched PIN generation to `crypto.randomInt`, and PIN comparison to `crypto.timingSafeEqual`.
+- **Socket.IO Room Scoping (`SEC-1`, `SEC-2`)**: Restricted `type=renderer` connections to loopback IPs (`isLocalhost`), added `'renderer'` and `'phones-auth'` rooms via `utils/socketRooms.ts`, and scoped `push:progress`, `push:status`, `server:connections`, and file/upload events so push tokens and file metadata never leak to unauthorized sockets.
+- **Localhost Admin Guards (`SEC-4`)**: Enforced `isLocalhost(req.ip)` (`403`) on `GET /api/devices` and `POST /api/shutdown`.
+- **Session-Bound Device Identity (`SEC-5`)**: Bound `deviceId` to `droplan_sess` server-side in `session.ts` and authorized `push.ts` against the session-bound ID.
+- **Upload Hygiene (`SEC-7`)**: Rejected bare `.` / `..` filenames in `sanitizeName` (`upload.ts`).
+- **Docs Sync (`SEC-6`)**: Reconciled `SECURITY.md` and `DECISIONS.md` to `SameSite=Lax` and updated `API.md`.
+
+### Fixed & Improved
+
+- **Dynamic LAN IP**: Recomputed `getLanIp()` inside `app:getServerInfo` (`electron/main.ts`) and added `focus`/`online` refresh in `QRPanel.tsx`.
+- **Watcher Leak**: Stored startup `watchUploadDir()` watcher in `activeWatcher` (`fileStore.ts`) so changing download folders closes the previous watcher cleanly.
+- **Multi-Tab Device Registry**: Updated `deviceStore.ts` to track `Set<string>` of socket IDs per `deviceId` and notify all open tabs.
+- **PIN Length Wiring**: Passed `PIN_LENGTH` from `electron/main.ts` to server, added `GET /api/auth/config`, and made `auth.html` dynamically render 4 or 6 PIN boxes (`No PIN` falls back to 4-digit PIN until request-to-connect lands).
+- **Range & Chunk Resilience**: Fixed RFC 9110 suffix range (`bytes=-N`) parsing in `streamFile.ts`, added 30-min idle TTL cleanup + `EXDEV` cross-volume fallback in `upload.ts`, and set infinite Socket.IO reconnect + timer cleanup in `App.tsx`.
+
+---
+
+## [0.8.0] — 2026-12-16 — Send-to-Phone Progress Bar & Sectioned Mac Layout
+
+### Added
+
+- **Send-to-Phone live progress & speed on Mac**: `streamFileWithRange` (`utils/streamFile.ts`) tracks bytes streamed on `GET /api/push/:token`, skips `<=64B` Safari Range probes, emits 1s-throttled `push:progress` (`PushProgressEvent`), and resets to `'waiting'` via `push:status` on mid-stream abort. Mac `App.tsx` displays a 2-line progress card with 4s rolling EMA speed and keeps `powerSaveBlocker` in `'transfer'` mode.
+
+### Changed
+
+- **Mac UI layout**: Replaced horizontal/mixed actions with dedicated vertical sections (**Send to Phone** and **Received Files**) and moved **Stop Sharing** to the titlebar action bar.
+
+---
+
 ## [0.7.0] — 2026-12-08 — Rich Typography & Icon System
 
 ### Changed

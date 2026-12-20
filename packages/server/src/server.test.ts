@@ -223,6 +223,82 @@ describe('Server Auth, QR Auto-Login & Browser UI', () => {
         })
       ).status
     ).toBe(200);
+
+    // Admin endpoints GET /api/devices and POST /api/shutdown must reject remote callers even if authenticated
+    expect(
+      (
+        await callApp(app, {
+          method: 'GET',
+          url: '/api/devices',
+          remoteIp: '192.168.1.42',
+          headers: { Cookie: authCookie },
+        })
+      ).status
+    ).toBe(403);
+    expect(
+      (
+        await callApp(app, {
+          method: 'GET',
+          url: '/api/devices',
+          remoteIp: '127.0.0.1',
+        })
+      ).status
+    ).toBe(200);
+    expect(
+      (
+        await callApp(app, {
+          method: 'POST',
+          url: '/api/shutdown',
+          remoteIp: '192.168.1.42',
+          headers: { Cookie: authCookie },
+        })
+      ).status
+    ).toBe(403);
+  });
+
+  it('exposes /api/auth/config and enforces rate-limiting on /api/auth and /?c=', async () => {
+    const cfgRes = await callApp(app, {
+      method: 'GET',
+      url: '/api/auth/config',
+      remoteIp: '192.168.1.99',
+    });
+    expect(cfgRes.status).toBe(200);
+    expect(JSON.parse(cfgRes.body)).toEqual({ pinLength: sessionCode.length });
+
+    const { clearAuthRateLimits } = await import('./session.js');
+    clearAuthRateLimits();
+
+    for (let i = 0; i < 5; i++) {
+      const fail = await callApp(app, {
+        method: 'POST',
+        url: '/api/auth',
+        remoteIp: '192.168.1.99',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: '0000' }),
+      });
+      expect(fail.status).toBe(401);
+    }
+
+    // 6th attempt is locked out with 429 even if PIN is valid
+    const locked = await callApp(app, {
+      method: 'POST',
+      url: '/api/auth',
+      remoteIp: '192.168.1.99',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: sessionCode }),
+    });
+    expect(locked.status).toBe(429);
+    expect(locked.headers['retry-after']).toBeDefined();
+
+    // Auto-auth /?c= is also locked out for that IP
+    const lockedQr = await callApp(app, {
+      method: 'GET',
+      url: `/?c=${sessionCode}`,
+      remoteIp: '192.168.1.99',
+    });
+    expect(lockedQr.status).toBe(429);
+
+    clearAuthRateLimits();
   });
 
   it('authenticates via POST /api/auth with valid PIN and rejects wrong PIN', async () => {
@@ -280,6 +356,7 @@ describe('Server Auth, QR Auto-Login & Browser UI', () => {
 
     const authHtml = readFileSync(join(__dirname, 'browser-ui', 'auth.html'), 'utf8');
     expect(authHtml).toContain('/fonts/montserrat-latin-400-normal.woff2');
+    expect(authHtml).toContain('/api/auth/config');
     expect(authHtml).not.toContain('fonts.googleapis.com');
   });
 });

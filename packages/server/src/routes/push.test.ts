@@ -8,7 +8,13 @@ import { join } from 'path';
 import { tmpdir } from 'os';
 import type { Server as SocketIOServer } from 'socket.io';
 import { createPushRouter } from './push.js';
-import { registerDevice, removeDeviceBySocket } from '../store/deviceStore.js';
+import {
+  getDevice,
+  getDeviceCount,
+  registerDevice,
+  removeDeviceBySocket,
+} from '../store/deviceStore.js';
+import { createSession } from '../session.js';
 import {
   clearPushOffers,
   createPushOffer,
@@ -467,5 +473,128 @@ describe('Push Routes & Store (Send to Phone)', () => {
     });
     expect(missingRes.status).toBe(404);
     expect(listActivePushes().some((p) => p.token === token)).toBe(false);
+  });
+
+  it('emits push:progress (skipping <=64B Safari probes) and resets to waiting on mid-stream abort', async () => {
+    const bigFile = join(tmpDir, 'probe-test.bin');
+    writeFileSync(bigFile, Buffer.alloc(512, 65));
+
+    const createRes = await dispatch(app, {
+      method: 'POST',
+      url: '/api/push',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filePaths: [bigFile], targetDeviceId: phoneAId }),
+    });
+    const token = (createRes.json()['pushes'] as Array<{ token: string }>)[0]?.token ?? '';
+
+    // Tiny Safari probe (bytes=0-1) should NOT emit push:progress or push:status
+    const probeRes = await dispatch(app, {
+      method: 'GET',
+      url: `/api/push/${token}`,
+      remoteIp: '192.168.1.10',
+      headers: { Cookie: `droplan_device=${phoneAId}`, Range: 'bytes=0-1' },
+    });
+    expect(probeRes.status).toBe(206);
+    expect(events.filter((e) => e.event === 'push:progress')).toHaveLength(0);
+    expect(events.filter((e) => e.event === 'push:status')).toHaveLength(0);
+
+    // Full download emits push:progress (including 100%) and push:status downloaded
+    const fullRes = await dispatch(app, {
+      method: 'GET',
+      url: `/api/push/${token}`,
+      remoteIp: '192.168.1.10',
+      headers: { Cookie: `droplan_device=${phoneAId}` },
+    });
+    expect(fullRes.status).toBe(200);
+    // Verify push:progress and push:status were emitted strictly to renderer room (never broadcast globally)
+    const progEvents = events.filter((e) => e.event === 'push:progress');
+    expect(progEvents.length).toBeGreaterThanOrEqual(1);
+    expect(progEvents.every((e) => e.room === 'renderer')).toBe(true);
+    expect(progEvents[progEvents.length - 1]?.data).toMatchObject({
+      token,
+      pct: 100,
+      sent: 512,
+      total: 512,
+      deviceId: phoneAId,
+      deviceName: 'iPhone',
+    });
+
+    // Simulate mid-stream abort: close res before writableEnded
+    await new Promise<void>((resolve) => {
+      const reqSock = new PassThrough() as unknown as Socket;
+      (reqSock as unknown as { remoteAddress: string }).remoteAddress = '192.168.1.10';
+      const req = new IncomingMessage(reqSock);
+      req.method = 'GET';
+      req.url = `/api/push/${token}`;
+      req.headers = { cookie: `droplan_device=${phoneAId}` };
+
+      const resSock = new PassThrough();
+      const res = new ServerResponse(req);
+      res.assignSocket(resSock as unknown as Socket);
+
+      events.length = 0;
+      app(req, res);
+      queueMicrotask(() => {
+        req.complete = true;
+        req.push(null);
+        // Trigger premature close before response finishes
+        res.emit('close');
+        setTimeout(() => {
+          const resetEvent = events.find((e) => e.event === 'push:status');
+          expect(resetEvent?.room).toBe('renderer');
+          expect(resetEvent?.data).toMatchObject({
+            token,
+            status: 'waiting',
+            deviceId: phoneAId,
+          });
+          resolve();
+        }, 20);
+      });
+    });
+  });
+
+  it('binds push authorization to session deviceId (blocks droplan_device cookie spoofing), supports suffix Range, and tracks multi-tab sockets', async () => {
+    const createRes = await dispatch(app, {
+      method: 'POST',
+      url: '/api/push',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filePaths: [sampleFile], targetDeviceId: phoneAId }),
+    });
+    const token = (createRes.json()['pushes'] as Array<{ token: string }>)[0]?.token ?? '';
+
+    const sessB = createSession(phoneBId);
+    // Phone B tries to spoof droplan_device=phoneAId while authenticated with sessB -> 403
+    const spoofRes = await dispatch(app, {
+      method: 'GET',
+      url: `/api/push/${token}`,
+      remoteIp: '192.168.1.11',
+      headers: { Cookie: `droplan_sess=${sessB}; droplan_device=${phoneAId}` },
+    });
+    expect(spoofRes.status).toBe(403);
+
+    // Suffix byte range (last 6 bytes of "Hello DropLAN Send-To-Phone!")
+    const sessA = createSession(phoneAId);
+    const suffixRes = await dispatch(app, {
+      method: 'GET',
+      url: `/api/push/${token}`,
+      remoteIp: '192.168.1.10',
+      headers: { Cookie: `droplan_sess=${sessA}`, Range: 'bytes=-6' },
+    });
+    expect(suffixRes.status).toBe(206);
+    expect(suffixRes.body).toBe('Phone!');
+
+    // Multi-tab device tracking: removing 2nd socket preserves device until last socket closes
+    const countBefore = getDeviceCount();
+    const multiId = registerDevice('sock-tab-1', 'Mozilla/5.0 (iPhone)', 'dev-multi');
+    registerDevice('sock-tab-2', 'Mozilla/5.0 (iPhone)', multiId);
+    expect(getDeviceCount()).toBe(countBefore + 1);
+
+    removeDeviceBySocket('sock-tab-2');
+    expect(getDevice(multiId)?.socketId).toBe('sock-tab-1');
+    expect(getDeviceCount()).toBe(countBefore + 1);
+
+    removeDeviceBySocket('sock-tab-1');
+    expect(getDevice(multiId)).toBeUndefined();
+    expect(getDeviceCount()).toBe(countBefore);
   });
 });
