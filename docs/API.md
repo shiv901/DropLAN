@@ -97,7 +97,7 @@ Headers set: `Content-Disposition: attachment`, `Accept-Ranges: bytes`
 
 ### `DELETE /api/files/:id`
 
-Delete file from disk and registry.
+Remove file from registry and disk (**localhost-only**, `403` otherwise). Pass `?registryOnly=1` when Electron main process already moved the file to macOS Trash via `shell.trashItem`.
 
 ```json
 { "success": true }

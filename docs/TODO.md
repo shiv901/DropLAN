@@ -62,8 +62,8 @@ Fix before the next stable release. (Detailed evidence and behaviour notes are i
 - [x] **[P2] Sort & filter file list** — `FileList.tsx` (`filterAndSortFiles`) adds case-insensitive substring search and sort order (`Newest`, `Oldest`, `Name A–Z/Z–A`, `Largest/Smallest`).
 - [x] **[P2] Multiple upload queue summary UI** — `UploadQueueSummary.tsx` (V1 & V2 Mac) collapses >1 concurrent uploads into a single `"Uploading N files"` summary bar with expandable details; `v2.html` adds `#upload-summary` banner (`"Uploading N files (M queued)"`).
 - [x] **[P2] Image/video thumbnails** — lazy macOS `nativeImage.createThumbnailFromPath` IPC (`app:getFileThumbnail` with 150-entry LRU cache) in `electron/main.ts` rendered in `FileList.tsx` with `<FileTypeIcon />` fallback.
-- [x] **[P2] Right-click context menu** — native macOS context menu on file rows (`app:showFileContextMenu` via `Menu.buildFromTemplate`: Open, Reveal in Finder, Send to Phone, Delete).
-- [ ] **[P2] Multi-select & batch delete** — checkbox selection (`Select All`, `Shift`-click range or multi-toggle) + single confirmation bar to delete selected files in `FileList.tsx` (also wire multi-file Delete in context menu / toolbar).
+- [x] **[P2] Right-click context menu** — native macOS context menu on file rows (`app:showFileContextMenu` via `Menu.buildFromTemplate`: Open, Reveal in Finder, Send to Phone, Delete / batch Send & Move to Trash).
+- [x] **[P2] Multi-select & batch delete** — row checkboxes, Select All, Shift-range & Cmd-toggle selection, bottom batch bar, and recoverable macOS Trash deletion (`app:trashFile` + `DELETE /api/files/:id?registryOnly=1`) with partial-failure reporting (`FileList.tsx`).
 - [x] **[P2] Reconcile `SECURITY.md` / `DECISIONS.md` cookie docs (`SameSite=Lax`)** — updated both docs to match `server.ts` (`SameSite=Lax`) and new security controls.
 
 ### Completed Medium Priority
@@ -178,7 +178,6 @@ Fix before the next stable release. (Detailed evidence and behaviour notes are i
 
 ## 8. Recommended Implementation Order
 
-1. **Completed**: P1 security/reliability hardening (`0.9.0`), **Bidirectional Text & Clipboard Sharing (`0.10.0`)**, **DropLAN V2 UI (`0.11.0`, now default on `main`)**, and **P2 Polish (`0.12.0`)**.
-2. **Next P2 Quick Win**: **Multi-select & batch delete** in `FileList.tsx`.
-3. **Upcoming Major Feature**: **Native Kotlin Android APK** + persistent paired-device auth on server.
-4. **Optional Future (`P3`)**: Selective folder sharing, request-to-connect mode, remember devices & nicknames, in-app Start Sharing after Stop, configurable PIN length (3–8), Windows/Linux, auto-update, local TLS / HTTPS evaluation.
+1. **Completed**: P1 security/reliability hardening (`0.9.0`), **Bidirectional Text & Clipboard Sharing (`0.10.0`)**, **DropLAN V2 UI (`0.11.0`, default on `main`)**, **P2 Polish (`0.12.0`)**, and **V2 Mac Interaction Polish (`0.13.0`)**.
+2. **Upcoming Major Feature**: **Native Kotlin Android APK** + persistent paired-device auth on server.
+3. **Optional Future (`P3`)**: Selective folder sharing, request-to-connect mode, remember devices & nicknames, in-app Start Sharing after Stop, configurable PIN length (3–8), Windows/Linux, auto-update, local TLS / HTTPS evaluation.

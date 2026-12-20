@@ -147,3 +147,22 @@
 
 - **Offline LAN guarantee**: DropLAN runs without internet access; CDN fonts fail silently on isolated networks.
 - **Consistent cross-OS rendering**: Vector SVG icons and bundled webfonts render identically across macOS Electron, iOS Safari, and Android Chrome.
+
+---
+
+## Recoverable Trash Delete (`shell.trashItem`) over Permanent Delete
+
+**Decision**: File deletions initiated from the Mac Electron UI (single or batch delete) move the file to macOS Trash via `app:trashFile` (`shell.trashItem(filePath)`) first, then call `DELETE /api/files/:id?registryOnly=1` so the server removes the registry entry and emits `file:removed` without calling `unlinkSync`.
+
+**Why**:
+
+- **Safety against accidental batch delete**: Multi-select allows deleting dozens of received files at once; macOS Trash lets users undo or Put Back deleted files in Finder.
+- **Resilient error reporting**: If `shell.trashItem` fails on a locked file, the registry entry is preserved and reported in the batch summary (`Deleted X of Y`).
+
+---
+
+## Preload Drag-Drop Path Resolution (`webUtils?.getPathForFile` + `File.path` Fallback)
+
+**Decision**: Expose `getPathForFile(file)` from `preload.ts` checking Electron 32+'s `webUtils.getPathForFile` first and falling back to Electron 27's `File.path`, paired with main-process `app:validateDropPaths` (`realpathSync` + `statSync().isFile()`).
+
+**Why**: Electron 27 does not include `webUtils.getPathForFile`, whereas Electron 32+ removes `File.path`. Wrapping both behind one preload helper keeps `nodeIntegration: false` intact today and makes upgrading Electron a drop-in change.

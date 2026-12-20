@@ -4,6 +4,20 @@ All notable changes in chronological order. Most recent first.
 
 ---
 
+## [0.13.0] — 2026-12-21 — V2 Mac Interaction Polish (`main`)
+
+### Added
+
+- **Mac Drag-and-Drop Send (`DropOverlay.tsx`, `preload.ts`, `main.ts`)**: Full-window Finder drop overlay for V2 (`isExternalFileDrag` ignores internal text drags), preload `getPathForFile` (`webUtils?.getPathForFile` with Electron 27 `File.path` fallback), `app:validateDropPaths` rejecting folders/non-regular files, and 0/1/many target chip selection reusing `POST /api/push`.
+- **Multi-Select & Recoverable Trash Batch Delete (`FileList.tsx`, `main.ts`, `files.ts`)**: Row checkboxes, Select All (with indeterminate state), Finder-style Shift-range and Cmd-toggle selection, bottom batch action bar (`Send to Phone`, `Delete`, `Clear`), batch native context menu (`app:showFileContextMenu`), resilient partial-failure reporting, and macOS Trash deletion via `app:trashFile` (`shell.trashItem`) + `DELETE /api/files/:id?registryOnly=1`.
+- **Focus-Aware Toast Feedback (`uiStore.ts`, `ToastContainer.tsx`, `useDropLanController.ts`)**: Stackable `aria-live="polite"` toasts (capped at 4, `prefers-reduced-motion`-safe) for focused file receive (with **Reveal in Finder** via `app:showItemInFolder`), device connect/disconnect, push complete/failed/cancelled, batch delete results, clipboard copied, and drop rejections — avoiding duplicate notifications when unfocused.
+
+### Changed
+
+- **V2 Design Tokens & Accessibility (`index.css`, `V2DesktopApp.tsx`, `FileList.tsx`, `MessagesPanel.tsx`)**: Added 4/8px spacing tokens (`--space-*`), two V2 radii (`--v2-radius-sm`/`--v2-radius-lg`), role-scoped semantic colors (purple = primary action, green = status, red = destructive), WCAG AA `--v2-text-muted` (`#9d9dc4`), `tabular-nums`, `:focus-visible` outlines, icon tooltips, and explicit empty states for Files & Devices.
+
+---
+
 ## [0.12.0] — 2026-12-21 — V2 Default & P2 Polish (`main`)
 
 ### Changed

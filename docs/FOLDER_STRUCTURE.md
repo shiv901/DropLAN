@@ -42,12 +42,15 @@ droplan/
 │   │   │   │   ├── v1/V1DesktopApp.tsx ← preserved V1 classic desktop shell
 │   │   │   │   ├── v2/V2DesktopApp.tsx ← clean V2 desktop shell
 │   │   │   │   ├── DropLANLogo.tsx ← SVG brand mark
+│   │   │   │   ├── DropOverlay.tsx ← full-window V2 Finder drag-and-drop overlay
 │   │   │   │   ├── FileTypeIcon.tsx ← Lucide file-category badge icons
 │   │   │   │   ├── QRPanel.tsx    ← QR image, PIN digit display, device count badge
-│   │   │   │   ├── FileList.tsx   ← file list with preview/delete/send/open-folder
+│   │   │   │   ├── FileList.tsx   ← file list with sort/filter, thumbnails, multi-select & batch Trash
 │   │   │   │   ├── SendToPhoneModal.tsx ← device picker modal for Mac → phone push
 │   │   │   │   ├── MessagesPanel.tsx    ← bidirectional text & clipboard panel
-│   │   │   │   └── StatusBar.tsx  ← top bar (server status, stop button)
+│   │   │   │   ├── StatusBar.tsx  ← top bar (server status, stop button)
+│   │   │   │   ├── ToastContainer.tsx   ← stackable focus-aware toast notifications
+│   │   │   │   └── UploadQueueSummary.tsx ← compact multi-upload summary bar
 │   │   │   ├── api/
 │   │   │   │   └── client.ts      ← typed fetch wrappers for Express API
 │   │   │   ├── stores/

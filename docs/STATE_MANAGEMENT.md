@@ -37,7 +37,7 @@ DropLAN uses a hybrid approach: React local state for UI concerns, Zustand store
 
 - `appStore.ts` — app-level state (server running status, settings)
 - `transferStore.ts` — upload transfer state
-- `uiStore.ts` — modal/drawer visibility
+- `uiStore.ts` — modal/drawer visibility + stackable toast queue (`toasts`, `addToast`, `dismissToast`, `clearToasts`, max 4)
 
 ---
 
@@ -94,20 +94,27 @@ Set<string>; // 32-byte hex session tokens
 
 ## IPC Contract (`packages/types/src/ipc.ts`)
 
-### Invoke channels (renderer → main)
+### Invoke channels (renderer → main) & Preload Helpers
+
+- Preload (`packages/electron/src/preload.ts`) additionally exposes `getPathForFile(file: File): string` (`webUtils?.getPathForFile` with Electron 27 `File.path` fallback) for OS file drops without granting Node access.
 
 ```ts
-'app:getServerInfo'    → ServerInfo
-'app:revealFile'       → void  (opens file in default app)
+'app:getServerInfo'      → ServerInfo
+'app:revealFile'         → void     (opens file in default app via shell.openPath)
+'app:showItemInFolder'   → void     (highlights file in macOS Finder)
 'app:openDownloadFolder' → void
-'app:notify'           → void  ({ title, body })
-'app:setDockBadge'     → void  (string label, '' clears)
-'app:quit'             → void
-'app:getVersion'       → string
-'app:openDevTools'     → void
-'app:selectFiles'      → string[]  (native multi-file picker for Send to Phone)
-'app:readClipboard'    → string    (native macOS clipboard text read via Electron)
-'app:writeClipboard'   → void      (native macOS clipboard text write via Electron)
+'app:notify'             → void     ({ title, body })
+'app:setDockBadge'       → void     (string label, '' clears)
+'app:quit'               → void
+'app:getVersion'         → string
+'app:openDevTools'       → void
+'app:selectFiles'        → string[] (native multi-file picker for Send to Phone)
+'app:validateDropPaths'  → { validPaths: string[]; rejectedNames: string[] }
+'app:getFileThumbnail'   → string | null  (72x72 cached media thumbnail)
+'app:showFileContextMenu'→ 'send' | 'delete' | null (single or batch native menu)
+'app:trashFile'          → { ok: boolean; error?: string } (moves file to macOS Trash)
+'app:readClipboard'      → string   (native macOS clipboard text read via Electron)
+'app:writeClipboard'     → void     (native macOS clipboard text write via Electron)
 ```
 
 ### Send channels (main → renderer)
