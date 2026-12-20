@@ -6,11 +6,66 @@
  * Real-time updates via Socket.IO (file:received / file:removed events)
  */
 
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useMemo } from 'react';
 import type { Socket } from 'socket.io-client';
 import type { ReceivedFile } from '@droplan/types';
-import { Download, Eye, FolderOpen, Inbox, Send, X } from 'lucide-react';
+import { Download, Eye, FolderOpen, Inbox, Search, Send, X } from 'lucide-react';
 import { FileTypeIcon } from './FileTypeIcon';
+
+const THUMB_EXTS = new Set([
+  'png',
+  'jpg',
+  'jpeg',
+  'gif',
+  'webp',
+  'heic',
+  'heif',
+  'bmp',
+  'tiff',
+  'mp4',
+  'mov',
+  'm4v',
+  'mkv',
+  'webm',
+  'avi',
+]);
+
+/** True when the filename extension can show an image/video thumbnail preview. */
+export function isMediaThumbnailSupported(filename: string): boolean {
+  const dot = filename.lastIndexOf('.');
+  if (dot < 0 || dot === filename.length - 1) return false;
+  return THUMB_EXTS.has(filename.slice(dot + 1).toLowerCase());
+}
+
+export type FileSortOption =
+  | 'date-desc'
+  | 'date-asc'
+  | 'name-asc'
+  | 'name-desc'
+  | 'size-desc'
+  | 'size-asc';
+
+const SORT_COMPARATORS: Record<FileSortOption, (a: ReceivedFile, b: ReceivedFile) => number> = {
+  'date-desc': (a, b) => new Date(b.receivedAt).getTime() - new Date(a.receivedAt).getTime(),
+  'date-asc': (a, b) => new Date(a.receivedAt).getTime() - new Date(b.receivedAt).getTime(),
+  'name-asc': (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }),
+  'name-desc': (a, b) => b.name.localeCompare(a.name, undefined, { sensitivity: 'base' }),
+  'size-desc': (a, b) => b.size - a.size,
+  'size-asc': (a, b) => a.size - b.size,
+};
+
+/** Filter files by filename query and apply chosen sort order without mutating source array. */
+export function filterAndSortFiles(
+  files: ReceivedFile[],
+  query: string,
+  sortBy: FileSortOption
+): ReceivedFile[] {
+  const normalized = query.trim().toLowerCase();
+  const filtered = normalized
+    ? files.filter((f) => f.name.toLowerCase().includes(normalized))
+    : files;
+  return [...filtered].sort(SORT_COMPARATORS[sortBy]);
+}
 
 function formatBytes(bytes: number): string {
   if (bytes === 0) return '0 B';
@@ -53,6 +108,36 @@ export function FileList({
   const [files, setFiles] = useState<ReceivedFile[]>([]);
   const [loading, setLoading] = useState(true);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [sortBy, setSortBy] = useState<FileSortOption>('date-desc');
+  const [thumbnails, setThumbnails] = useState<Record<string, string>>({});
+
+  const visibleFiles = useMemo(
+    () => filterAndSortFiles(files, searchQuery, sortBy),
+    [files, searchQuery, sortBy]
+  );
+
+  // Lazy-fetch macOS QuickLook/native thumbnails for visible media files in Electron
+  useEffect(() => {
+    if (!isElectron) return;
+    const pending = visibleFiles.filter(
+      (f) => f.diskPath && isMediaThumbnailSupported(f.name) && !(f.id in thumbnails)
+    );
+    if (pending.length === 0) return;
+
+    let cancelled = false;
+    for (const file of pending) {
+      if (!file.diskPath) continue;
+      void window.electron?.invoke('app:getFileThumbnail', file.diskPath).then((dataUrl) => {
+        if (cancelled) return;
+        const resolved = typeof dataUrl === 'string' ? dataUrl : '';
+        setThumbnails((prev) => (file.id in prev ? prev : { ...prev, [file.id]: resolved }));
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [visibleFiles, thumbnails]);
 
   const baseUrl = `http://localhost:${serverPort}`;
 
@@ -104,8 +189,21 @@ export function FileList({
   }, [socket]);
 
   const revealInFinder = (diskPath: string) => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    void (window.electron?.invoke as any)('app:revealFile', diskPath);
+    void window.electron?.invoke('app:revealFile', diskPath);
+  };
+
+  const openContextMenu = async (file: ReceivedFile) => {
+    if (!isElectron || disabled || !file.diskPath) return;
+    const action = await window.electron?.invoke('app:showFileContextMenu', {
+      name: file.name,
+      diskPath: file.diskPath,
+      canSendToPhone: Boolean(canSendToPhone && onSendToPhone),
+    });
+    if (action === 'send' && onSendToPhone && file.diskPath) {
+      onSendToPhone(file.diskPath);
+    } else if (action === 'delete') {
+      confirmDelete(file.id);
+    }
   };
 
   const confirmDelete = (id: string) => setConfirmDeleteId(id);
@@ -131,24 +229,66 @@ export function FileList({
 
   return (
     <>
-      {/* Header row with file count + open folder button */}
+      {/* Header row with file count + filter/sort controls + open folder button */}
       <div className="file-list-toolbar">
         <span className="file-list-count">
           {files.length === 0
             ? 'No files yet'
-            : `${files.length} file${files.length !== 1 ? 's' : ''}`}
+            : visibleFiles.length === files.length
+              ? `${files.length} file${files.length !== 1 ? 's' : ''}`
+              : `${visibleFiles.length} of ${files.length} files`}
         </span>
-        {isElectron && onOpenFolder && (
-          <button
-            id="open-folder-btn"
-            className="open-folder-btn"
-            onClick={onOpenFolder}
-            title="Open download folder in Finder"
-          >
-            <FolderOpen size={14} strokeWidth={2} />
-            Open Folder
-          </button>
-        )}
+        <div className="file-list-controls">
+          {files.length > 0 && (
+            <>
+              <div className="file-search-wrap">
+                <Search size={13} strokeWidth={2} className="file-search-icon" />
+                <input
+                  type="text"
+                  className="file-search-input"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Filter files..."
+                  aria-label="Filter files by name"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    className="file-search-clear"
+                    onClick={() => setSearchQuery('')}
+                    aria-label="Clear filter"
+                  >
+                    <X size={12} strokeWidth={2} />
+                  </button>
+                )}
+              </div>
+              <select
+                className="file-sort-select"
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as FileSortOption)}
+                aria-label="Sort files"
+              >
+                <option value="date-desc">Newest</option>
+                <option value="date-asc">Oldest</option>
+                <option value="name-asc">Name A–Z</option>
+                <option value="name-desc">Name Z–A</option>
+                <option value="size-desc">Largest</option>
+                <option value="size-asc">Smallest</option>
+              </select>
+            </>
+          )}
+          {isElectron && onOpenFolder && (
+            <button
+              id="open-folder-btn"
+              className="open-folder-btn"
+              onClick={onOpenFolder}
+              title="Open download folder in Finder"
+            >
+              <FolderOpen size={14} strokeWidth={2} />
+              Open Folder
+            </button>
+          )}
+        </div>
       </div>
 
       {files.length === 0 ? (
@@ -159,17 +299,37 @@ export function FileList({
           <p>No files received yet</p>
           <small>Scan the QR code to start uploading</small>
         </div>
+      ) : visibleFiles.length === 0 ? (
+        <div className="file-list-empty" style={{ flex: 1 }}>
+          <span className="empty-icon">
+            <Search size={36} strokeWidth={1.5} />
+          </span>
+          <p>No matching files</p>
+          <button type="button" className="open-folder-btn" onClick={() => setSearchQuery('')}>
+            Clear filter
+          </button>
+        </div>
       ) : (
         <div className="file-list">
-          {files.map((file) => {
+          {visibleFiles.map((file) => {
             const isPendingDelete = confirmDeleteId === file.id;
+            const thumbUrl = thumbnails[file.id];
             return (
               <div
                 key={file.id}
                 className={`file-item${isPendingDelete ? ' file-item--confirm' : ''}`}
+                onContextMenu={(e) => {
+                  if (!isElectron || disabled || !file.diskPath) return;
+                  e.preventDefault();
+                  void openContextMenu(file);
+                }}
               >
                 <span className="file-item-icon">
-                  <FileTypeIcon name={file.name} />
+                  {thumbUrl ? (
+                    <img src={thumbUrl} alt="" className="file-item-thumb" loading="lazy" />
+                  ) : (
+                    <FileTypeIcon name={file.name} />
+                  )}
                 </span>
                 <div className="file-item-info">
                   <div className="file-item-name" title={file.name}>

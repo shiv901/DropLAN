@@ -4,6 +4,21 @@ All notable changes in chronological order. Most recent first.
 
 ---
 
+## [0.12.0] — 2026-12-21 — V2 Default & P2 Polish (`main`)
+
+### Changed
+
+- **V2 UI Default**: Merged `feature/ui-v2` into `main` and switched default `uiVersion` to `'v2'` across `electron/main.ts`, `server.ts`, `useDropLanController.ts`, and `SettingsDrawer.tsx` (`'v1'` Classic preserved in Settings).
+
+### Added & Hardened
+
+- **File List Search & Sort (`FileList.tsx`)**: Added filename filter input, empty-filter reset, and sort selector (`Newest`, `Oldest`, `Name A–Z/Z–A`, `Largest`, `Smallest`).
+- **Multi-Upload Queue Summary (`UploadQueueSummary.tsx`, `browser-ui/v2.html`)**: Collapsed concurrent desktop uploads (`>1`) into an expandable `"Uploading N files"` summary bar and added mobile `#upload-summary` queue progress banner.
+- **Native macOS File Context Menu & Thumbnails (`electron/main.ts`, `security.ts`, `FileList.tsx`)**: Added `app:showFileContextMenu` (`Menu.buildFromTemplate`: Open, Reveal in Finder, Send to Phone, Delete) on row right-click and `app:getFileThumbnail` (`nativeImage.createThumbnailFromPath` with 150-entry cache) for media previews.
+- **Upload & Delete Scoping (`SEC-7`, `routes/upload.ts`, `routes/files.ts`)**: Bound chunk sessions to creating `droplan_device` (`403` for cross-device probe/resume/cancel) and restricted `DELETE /api/files/:id` to `isLocalhost` (`403` for remote clients).
+
+---
+
 ## [0.11.0] — 2026-12-21 — Parallel V2 UI Redesign (`feature/ui-v2`)
 
 ### Added

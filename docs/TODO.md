@@ -59,10 +59,10 @@ Fix before the next stable release. (Detailed evidence and behaviour notes are i
 - [x] **[P2] Fix `streamFileWithRange` suffix ranges (`bytes=-500`) & upload `cleanupTempDir` idle expiry** — `streamFile.ts` parses RFC 9110 suffix ranges, `upload.ts` adds 30-min `pruneIdleChunkSessions`, `EXDEV` fallback on `renameSync`, and rejects `.`/`..` in `sanitizeName`.
 - [x] **[P2] Client notifications for connected devices (Android, iOS, other laptops)** — browser UI defaults `Alerts On` (`localStorage`-persisted, `Notification` API requested on first gesture where supported + Web Audio chime + background `(N)` tab badge on `file:push` / `message:received`). Note: true background **Web Push (`PushManager` / Service Worker)** is blocked by browser security on plain `http://` LAN IPs and requires HTTPS + FCM/APNs; native OS/lock-screen push on mobile is tracked under **Native Kotlin Android APK** (and future Local TLS **P3**).
 - [x] **[P2] Message copy & scoped selection UX on connected devices (`browser-ui/index.html` + Mac)** — sticky card header **Copy** button, `user-select: none` on UI chrome with scoped `Cmd+A` / `Ctrl+A` restricted to the focused message body, and touch-and-hold / right-click context menu (`Copy Selected` / `Copy Entire Message` with icons) preserving `textContent` XSS sanitization.
-- [ ] **[P2] Sort & filter file list** — sort by name / size / date; search by filename in `FileList.tsx`.
-- [ ] **[P2] Multiple upload queue summary UI** — compact `"3 of 5 files uploading"` summary instead of tall stacked progress bars.
-- [ ] **[P2] Image/video thumbnails** — generate base64 thumbnail on server after upload, emit with `file:received`.
-- [ ] **[P2] Right-click context menu** — native macOS context menu on file rows (`ipcMain` + `Menu.buildFromTemplate`: Open, Reveal in Finder, Send to Phone, Delete).
+- [x] **[P2] Sort & filter file list** — `FileList.tsx` (`filterAndSortFiles`) adds case-insensitive substring search and sort order (`Newest`, `Oldest`, `Name A–Z/Z–A`, `Largest/Smallest`).
+- [x] **[P2] Multiple upload queue summary UI** — `UploadQueueSummary.tsx` (V1 & V2 Mac) collapses >1 concurrent uploads into a single `"Uploading N files"` summary bar with expandable details; `v2.html` adds `#upload-summary` banner (`"Uploading N files (M queued)"`).
+- [x] **[P2] Image/video thumbnails** — lazy macOS `nativeImage.createThumbnailFromPath` IPC (`app:getFileThumbnail` with 150-entry LRU cache) in `electron/main.ts` rendered in `FileList.tsx` with `<FileTypeIcon />` fallback.
+- [x] **[P2] Right-click context menu** — native macOS context menu on file rows (`app:showFileContextMenu` via `Menu.buildFromTemplate`: Open, Reveal in Finder, Send to Phone, Delete).
 - [x] **[P2] Reconcile `SECURITY.md` / `DECISIONS.md` cookie docs (`SameSite=Lax`)** — updated both docs to match `server.ts` (`SameSite=Lax`) and new security controls.
 
 ### Completed Medium Priority
@@ -155,15 +155,15 @@ Fix before the next stable release. (Detailed evidence and behaviour notes are i
 
 ### Resolved & Remaining Security Items
 
-| ID        | Area                    | Status & Implementation                                                                                                                                                            | Severity | Notes                                                  |
-| --------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | ------------------------------------------------------ |
-| **SEC-1** | Socket.IO Auth          | **Fixed**: `io.use` (`server.ts`) requires `isLocalhost(socket.handshake.address)` for `type=renderer` and rejects remote renderers.                                               | —        | Verified                                               |
-| **SEC-2** | Push Token Exposure     | **Fixed**: `push:progress` and `push:status` emit strictly to `'renderer'` room via `emitToRooms` (`socketRooms.ts`); file/upload events emit to `['renderer', 'phones-auth']`.    | —        | Verified (`push.test.ts`)                              |
-| **SEC-3** | Authentication          | **Fixed**: `POST /api/auth` & `GET /?c=` enforce per-IP rate limiting (5 failures → exponential lockout + `429`), `crypto.randomInt`, and `timingSafeEqual`.                       | —        | Verified (`session.test.ts`, `server.test.ts`)         |
-| **SEC-4** | Admin Endpoints         | **Fixed**: `POST /api/shutdown` and `GET /api/devices` enforce `isLocalhost(req.ip)` (`403` for non-loopback).                                                                     | —        | Verified (`server.test.ts`)                            |
-| **SEC-5** | Device Identity         | **Fixed**: `createSession(deviceId)` binds `deviceId` to `droplan_sess`; `push.ts` reads `getSessionDeviceId(sessToken)`.                                                          | —        | Verified (`push.test.ts`)                              |
-| **SEC-6** | Security Docs & Cookies | **Fixed**: `SECURITY.md` & `DECISIONS.md` synced to `SameSite=Lax`.                                                                                                                | —        | Verified                                               |
-| **SEC-7** | Upload Hygiene          | **Partially fixed**: `sanitizeName` now rejects bare `.`/`..`; `DELETE /api/upload/chunk/:uploadId` & `/api/files/:id` still allow any authenticated phone to delete files/chunks. | **P2**   | Optional read-only / chunk owner scoping remains open. |
+| ID        | Area                    | Status & Implementation                                                                                                                                                                                         | Severity | Notes                                          |
+| --------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | ---------------------------------------------- |
+| **SEC-1** | Socket.IO Auth          | **Fixed**: `io.use` (`server.ts`) requires `isLocalhost(socket.handshake.address)` for `type=renderer` and rejects remote renderers.                                                                            | —        | Verified                                       |
+| **SEC-2** | Push Token Exposure     | **Fixed**: `push:progress` and `push:status` emit strictly to `'renderer'` room via `emitToRooms` (`socketRooms.ts`); file/upload events emit to `['renderer', 'phones-auth']`.                                 | —        | Verified (`push.test.ts`)                      |
+| **SEC-3** | Authentication          | **Fixed**: `POST /api/auth` & `GET /?c=` enforce per-IP rate limiting (5 failures → exponential lockout + `429`), `crypto.randomInt`, and `timingSafeEqual`.                                                    | —        | Verified (`session.test.ts`, `server.test.ts`) |
+| **SEC-4** | Admin Endpoints         | **Fixed**: `POST /api/shutdown` and `GET /api/devices` enforce `isLocalhost(req.ip)` (`403` for non-loopback).                                                                                                  | —        | Verified (`server.test.ts`)                    |
+| **SEC-5** | Device Identity         | **Fixed**: `createSession(deviceId)` binds `deviceId` to `droplan_sess`; `push.ts` reads `getSessionDeviceId(sessToken)`.                                                                                       | —        | Verified (`push.test.ts`)                      |
+| **SEC-6** | Security Docs & Cookies | **Fixed**: `SECURITY.md` & `DECISIONS.md` synced to `SameSite=Lax`.                                                                                                                                             | —        | Verified                                       |
+| **SEC-7** | Upload Hygiene          | **Fixed**: `sanitizeName` rejects bare `.`/`..`, `chunkSessions` (`GET`/`POST`/`DELETE /api/upload/chunk`) enforce owning `droplan_device` (`403`), and `DELETE /api/files/:id` enforces `isLocalhost` (`403`). | —        | Verified (`upload.test.ts`)                    |
 
 ### Verified Protections & Threat Model Notes
 
@@ -177,6 +177,6 @@ Fix before the next stable release. (Detailed evidence and behaviour notes are i
 
 ## 8. Recommended Implementation Order
 
-1. **Completed**: P1 security/reliability hardening (`0.9.0`) and **Bidirectional Text & Clipboard Sharing (`0.10.0`)**.
-2. **Next P2 Polish**: Sort & filter file list, multi-upload summary UI, thumbnails, native right-click context menu, optional phone upload-only / read-only scoping (`SEC-7`).
-3. **Upcoming Major Feature**: **Native Kotlin Android APK** + persistent paired-device auth on server.
+1. **Completed**: P1 security/reliability hardening (`0.9.0`), **Bidirectional Text & Clipboard Sharing (`0.10.0`)**, **DropLAN V2 UI (`0.11.0`, now default on `main`)**, and **P2 Polish (`0.12.0`)**.
+2. **Upcoming Major Feature**: **Native Kotlin Android APK** + persistent paired-device auth on server.
+3. **Optional Future (`P3`)**: Selective folder sharing, request-to-connect mode, remember devices & nicknames, local TLS / HTTPS evaluation.

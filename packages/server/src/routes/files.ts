@@ -9,6 +9,7 @@ import { Router, type Request, type Response } from 'express';
 import { unlinkSync, existsSync } from 'fs';
 import { listFiles, getFile, removeFile } from '../store/fileStore.js';
 import { streamFileWithRange } from '../utils/streamFile.js';
+import { isLocalhost } from '../middleware/requireAuth.js';
 import { logger } from '../logger.js';
 
 export function createFilesRouter(): Router {
@@ -52,9 +53,13 @@ export function createFilesRouter(): Router {
 
   /**
    * DELETE /api/files/:id
-   * Remove file from registry and disk
+   * Remove file from registry and disk (localhost Mac UI only)
    */
   router.delete('/files/:id', (req: Request, res: Response) => {
+    if (!isLocalhost(req.ip)) {
+      res.status(403).json({ error: 'Forbidden — file deletion is localhost-only' });
+      return;
+    }
     const file = getFile(req.params['id'] ?? '');
 
     if (!file) {

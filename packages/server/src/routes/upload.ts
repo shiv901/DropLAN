@@ -23,6 +23,8 @@ import { open as fsOpen } from 'fs/promises';
 import { randomUUID } from 'crypto';
 import { registerFile, markUploading, unmarkUploading } from '../store/fileStore.js';
 import { AUTH_PHONES_ROOM, RENDERER_ROOM, emitToRooms } from '../utils/socketRooms.js';
+import { isLocalhost } from '../middleware/requireAuth.js';
+import { resolveCookieDeviceId } from '../session.js';
 import { logger } from '../logger.js';
 import type { Server as SocketIOServer } from 'socket.io';
 
@@ -38,8 +40,14 @@ interface ChunkSession {
   totalSize: number;
   receivedBytes: number;
   partPath: string;
+  ownerDeviceId?: string;
   lastProgressAt: number;
   lastActivityAt: number;
+}
+
+function isChunkOwner(req: Request, session: ChunkSession): boolean {
+  if (isLocalhost(req.ip) || !session.ownerDeviceId) return true;
+  return resolveCookieDeviceId(req.headers.cookie) === session.ownerDeviceId;
 }
 
 const chunkSessions = new Map<string, ChunkSession>();
@@ -339,6 +347,10 @@ export function createUploadRouter(io: SocketIOServer): Router {
     }
 
     const session = chunkSessions.get(uploadId);
+    if (session && !isChunkOwner(req, session)) {
+      res.status(403).json({ error: 'Forbidden — upload belongs to another device' });
+      return;
+    }
     if (!session || !existsSync(session.partPath)) {
       if (session) chunkSessions.delete(uploadId);
       res.json({ exists: false, receivedBytes: 0 });
@@ -412,11 +424,16 @@ export function createUploadRouter(io: SocketIOServer): Router {
         totalSize,
         receivedBytes: 0,
         partPath,
+        ownerDeviceId: resolveCookieDeviceId(req.headers.cookie),
         lastProgressAt: 0,
         lastActivityAt: Date.now(),
       };
       chunkSessions.set(uploadId, session);
     } else {
+      if (!isChunkOwner(req, session)) {
+        res.status(403).json({ error: 'Forbidden — upload belongs to another device' });
+        return;
+      }
       session.lastActivityAt = Date.now();
       if (!existsSync(session.partPath)) {
         chunkSessions.delete(uploadId);
@@ -528,6 +545,10 @@ export function createUploadRouter(io: SocketIOServer): Router {
     }
 
     const session = chunkSessions.get(uploadId);
+    if (session && !isChunkOwner(req, session)) {
+      res.status(403).json({ error: 'Forbidden — upload belongs to another device' });
+      return;
+    }
     if (!session || !existsSync(session.partPath)) {
       res.status(404).json({ error: 'Upload session not found' });
       return;
@@ -625,6 +646,10 @@ export function createUploadRouter(io: SocketIOServer): Router {
     }
 
     const session = chunkSessions.get(uploadId);
+    if (session && !isChunkOwner(req, session)) {
+      res.status(403).json({ error: 'Forbidden — upload belongs to another device' });
+      return;
+    }
     if (session) {
       try {
         if (existsSync(session.partPath)) unlinkSync(session.partPath);

@@ -60,8 +60,10 @@ describe('IPC Types', () => {
       'app:selectFiles',
       'app:readClipboard',
       'app:writeClipboard',
+      'app:showFileContextMenu',
+      'app:getFileThumbnail',
     ];
-    expect(channels).toHaveLength(7);
+    expect(channels).toHaveLength(9);
   });
 
   it('should have correct IPC send channels', () => {

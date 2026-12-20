@@ -48,6 +48,10 @@ export interface IpcInvokeChannels {
   'app:writeClipboard': string;
   /** Returns whether "Open at Login" is currently enabled */
   'app:getLoginItemEnabled': void;
+  /** Open a native right-click context menu for a received file row */
+  'app:showFileContextMenu': { name: string; diskPath: string; canSendToPhone: boolean };
+  /** Generate or fetch a small cached thumbnail data URL for image/video files */
+  'app:getFileThumbnail': string;
 }
 
 /**

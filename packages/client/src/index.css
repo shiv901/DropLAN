@@ -536,6 +536,16 @@ button, input, select, textarea {
   flex-shrink: 0;
 }
 
+.file-item-thumb {
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  object-fit: cover;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: var(--surface2);
+  display: block;
+}
+
 .file-badge {
   width: 36px;
   height: 36px;
@@ -612,8 +622,85 @@ button, input, select, textarea {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
   margin-bottom: 12px;
   flex-shrink: 0;
+}
+
+.file-list-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.file-search-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.file-search-icon {
+  position: absolute;
+  left: 8px;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.file-search-input {
+  width: 145px;
+  padding: 5px 24px 5px 26px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface2);
+  color: var(--text);
+  font-size: 12px;
+  font-family: inherit;
+  outline: none;
+  transition: border-color 0.15s;
+}
+
+.file-search-input:focus {
+  border-color: var(--accent);
+}
+
+.file-search-clear {
+  position: absolute;
+  right: 4px;
+  width: 18px;
+  height: 18px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.file-search-clear:hover {
+  color: var(--text);
+}
+
+.file-sort-select {
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface2);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  outline: none;
+}
+
+.file-sort-select:focus,
+.file-sort-select:hover {
+  border-color: var(--accent);
+  color: var(--text);
 }
 
 .file-list-count {
@@ -2414,4 +2501,29 @@ button, input, select, textarea {
 .v2-files-wrap .file-list-container {
   flex: 1;
   min-height: 0;
+}
+
+.upload-summary-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface2);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.upload-summary-toggle:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.v2-transfer-row--sub {
+  margin-left: 14px;
+  opacity: 0.92;
 }

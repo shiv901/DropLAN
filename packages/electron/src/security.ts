@@ -26,6 +26,8 @@ const ALLOWED_INVOKE_CHANNELS: Set<keyof IpcInvokeChannels> = new Set([
   'app:readClipboard',
   'app:writeClipboard',
   'app:getLoginItemEnabled',
+  'app:showFileContextMenu',
+  'app:getFileThumbnail',
 ]);
 
 /**

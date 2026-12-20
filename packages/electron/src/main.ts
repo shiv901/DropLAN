@@ -11,13 +11,15 @@ import {
   BrowserWindow,
   clipboard,
   ipcMain,
+  Menu,
+  nativeImage,
   utilityProcess,
   shell,
   Notification as ElectronNotification,
   dialog,
   powerSaveBlocker,
 } from 'electron';
-import { join } from 'path';
+import { extname, join } from 'path';
 import { get as httpGet } from 'http';
 import { networkInterfaces, hostname, homedir } from 'os';
 import { readFileSync, writeFileSync, mkdirSync } from 'fs';
@@ -279,10 +281,108 @@ function setupIpcHandlers(): void {
     }
   });
 
+  const THUMB_CACHE_LIMIT = 150;
+  const THUMBNAIL_EXTS = new Set([
+    '.png',
+    '.jpg',
+    '.jpeg',
+    '.gif',
+    '.webp',
+    '.heic',
+    '.heif',
+    '.bmp',
+    '.tiff',
+    '.mp4',
+    '.mov',
+    '.m4v',
+    '.mkv',
+    '.webm',
+    '.avi',
+  ]);
+  const thumbnailCache = new Map<string, string>();
+
   // Open a specific file with its default application (Preview, Photos, etc.)
   ipcMain.handle('app:revealFile', (_event, filePath: string) => {
     void shell.openPath(filePath);
   });
+
+  ipcMain.handle(
+    'app:showFileContextMenu',
+    (_event, args: { name: string; diskPath: string; canSendToPhone: boolean }) => {
+      if (!mainWindow || !args?.diskPath) return null;
+      const win = mainWindow;
+      return new Promise<'send' | 'delete' | null>((resolve) => {
+        let settled = false;
+        const settle = (val: 'send' | 'delete' | null) => {
+          if (settled) return;
+          settled = true;
+          resolve(val);
+        };
+
+        const menu = Menu.buildFromTemplate([
+          {
+            label: 'Open',
+            click: () => {
+              void shell.openPath(args.diskPath);
+              settle(null);
+            },
+          },
+          {
+            label: 'Reveal in Finder',
+            click: () => {
+              shell.showItemInFolder(args.diskPath);
+              settle(null);
+            },
+          },
+          { type: 'separator' },
+          {
+            label: 'Send to Phone',
+            enabled: args.canSendToPhone,
+            click: () => settle('send'),
+          },
+          { type: 'separator' },
+          {
+            label: 'Delete',
+            click: () => settle('delete'),
+          },
+        ]);
+
+        menu.popup({
+          window: win,
+          callback: () => setTimeout(() => settle(null), 50),
+        });
+      });
+    }
+  );
+
+  ipcMain.handle(
+    'app:getFileThumbnail',
+    async (_event, filePath: string): Promise<string | null> => {
+      if (typeof filePath !== 'string' || !filePath) return null;
+      const ext = extname(filePath).toLowerCase();
+      if (!THUMBNAIL_EXTS.has(ext)) return null;
+
+      const cached = thumbnailCache.get(filePath);
+      if (cached) return cached;
+
+      try {
+        const thumb = await nativeImage.createThumbnailFromPath(filePath, {
+          width: 72,
+          height: 72,
+        });
+        if (thumb.isEmpty()) return null;
+        const dataUrl = thumb.toDataURL();
+        if (thumbnailCache.size >= THUMB_CACHE_LIMIT) {
+          const oldestKey = thumbnailCache.keys().next().value;
+          if (oldestKey) thumbnailCache.delete(oldestKey);
+        }
+        thumbnailCache.set(filePath, dataUrl);
+        return dataUrl;
+      } catch {
+        return null;
+      }
+    }
+  );
 
   // Open the DropLAN downloads folder in Finder
   ipcMain.handle('app:openDownloadFolder', () => {

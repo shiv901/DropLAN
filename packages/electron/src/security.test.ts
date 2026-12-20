@@ -19,6 +19,8 @@ const EXPECTED_INVOKE_CHANNELS = [
   'app:readClipboard',
   'app:writeClipboard',
   'app:getLoginItemEnabled',
+  'app:showFileContextMenu',
+  'app:getFileThumbnail',
 ] as const;
 
 const EXPECTED_SEND_CHANNELS = [

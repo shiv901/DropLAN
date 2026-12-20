@@ -8,6 +8,7 @@ import { join } from 'path';
 import { tmpdir } from 'os';
 import type { Server as SocketIOServer } from 'socket.io';
 import { createUploadRouter, setUploadDir, cleanupTempDir } from './upload.js';
+import { createFilesRouter } from './files.js';
 import { isUploading } from '../store/fileStore.js';
 
 function createMockIo(): { io: SocketIOServer; events: Array<{ event: string; data: unknown }> } {
@@ -25,6 +26,7 @@ function dispatch(
   opts: {
     method: string;
     url: string;
+    remoteIp?: string;
     headers?: Record<string, string>;
     body?: Buffer | string;
     simulateAbort?: boolean;
@@ -34,7 +36,8 @@ function dispatch(
 ): Promise<{ status: number; json: () => Record<string, unknown> }> {
   return new Promise((resolve) => {
     const reqSocket = new PassThrough() as unknown as Socket;
-    (reqSocket as unknown as { remoteAddress: string }).remoteAddress = '127.0.0.1';
+    (reqSocket as unknown as { remoteAddress: string }).remoteAddress =
+      opts.remoteIp ?? '127.0.0.1';
     const resSocket = new PassThrough();
     const rawOut: Buffer[] = [];
     resSocket.on('data', (c: Buffer) => rawOut.push(c));
@@ -381,5 +384,55 @@ describe('Upload Routes', () => {
     expect(existsSync(savedPath)).toBe(false);
     expect(isUploading(savedPath)).toBe(false);
     expect(events.some((e) => e.event === 'file:received')).toBe(false);
+  });
+
+  it('scopes chunked upload probe/cancel to owning device and restricts DELETE /api/files/:id to localhost', async () => {
+    app.use('/api', createFilesRouter());
+
+    const init = await dispatch(app, {
+      method: 'POST',
+      url: '/api/upload/chunk',
+      remoteIp: '192.168.1.25',
+      headers: {
+        cookie: 'droplan_device=dev-owner-1',
+        'x-upload-id': 'up_sec7_owner_1',
+        'x-file-name': 'owned.bin',
+        'x-file-size': '100',
+        'x-chunk-offset': '0',
+      },
+      body: Buffer.alloc(10, 1),
+    });
+    expect(init.status).toBe(200);
+
+    const otherProbe = await dispatch(app, {
+      method: 'GET',
+      url: '/api/upload/chunk/up_sec7_owner_1',
+      remoteIp: '192.168.1.99',
+      headers: { cookie: 'droplan_device=dev-other-2' },
+    });
+    expect(otherProbe.status).toBe(403);
+
+    const otherDelete = await dispatch(app, {
+      method: 'DELETE',
+      url: '/api/upload/chunk/up_sec7_owner_1',
+      remoteIp: '192.168.1.99',
+      headers: { cookie: 'droplan_device=dev-other-2' },
+    });
+    expect(otherDelete.status).toBe(403);
+
+    const ownerDelete = await dispatch(app, {
+      method: 'DELETE',
+      url: '/api/upload/chunk/up_sec7_owner_1',
+      remoteIp: '192.168.1.25',
+      headers: { cookie: 'droplan_device=dev-owner-1' },
+    });
+    expect(ownerDelete.status).toBe(200);
+
+    const remoteFileDelete = await dispatch(app, {
+      method: 'DELETE',
+      url: '/api/files/nonexistent',
+      remoteIp: '192.168.1.99',
+    });
+    expect(remoteFileDelete.status).toBe(403);
   });
 });

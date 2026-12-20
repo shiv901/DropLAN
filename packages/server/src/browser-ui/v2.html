@@ -264,6 +264,35 @@
         to { transform: rotate(360deg); }
       }
 
+      #upload-summary {
+        display: none;
+        background: var(--surface);
+        border: 1px solid rgba(124, 109, 250, 0.35);
+        border-radius: var(--radius-sm);
+        padding: 10px 13px;
+        flex-direction: column;
+        gap: 6px;
+      }
+
+      #upload-summary.visible {
+        display: flex;
+      }
+
+      .upload-summary-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        font-size: 12.5px;
+        font-weight: 600;
+      }
+
+      .upload-summary-meta {
+        font-size: 11.5px;
+        color: var(--text-muted);
+        font-variant-numeric: tabular-nums;
+      }
+
       #upload-queue {
         display: flex;
         flex-direction: column;
@@ -834,6 +863,13 @@
             <div class="spinner"></div>
             <span>Preparing…</span>
           </div>
+        </div>
+        <div id="upload-summary" aria-live="polite">
+          <div class="upload-summary-top">
+            <span id="upload-summary-label"></span>
+            <span id="upload-summary-meta" class="upload-summary-meta"></span>
+          </div>
+          <div class="progress-bar"><div id="upload-summary-fill" class="progress-fill"></div></div>
         </div>
         <div id="upload-queue"></div>
       </section>
@@ -1603,7 +1639,12 @@
       /* ── Chunked & Direct File Uploads ────────────────────────────────── */
       const dropZone = document.getElementById('drop-zone');
       const fileInput = document.getElementById('file-input');
+      const uploadSummary = document.getElementById('upload-summary');
+      const uploadSummaryLabel = document.getElementById('upload-summary-label');
+      const uploadSummaryMeta = document.getElementById('upload-summary-meta');
+      const uploadSummaryFill = document.getElementById('upload-summary-fill');
       const uploadQueue = document.getElementById('upload-queue');
+      const trackedUploads = new Map();
       const CHUNK_SIZE = 8 * 1024 * 1024;
       const CHUNK_THRESHOLD = 16 * 1024 * 1024;
       const MAX_CONCURRENT_UPLOADS = 2;
@@ -1655,8 +1696,36 @@
         finally { clearTimeout(timer); }
       }
 
+      function updateUploadSummary() {
+        if (!uploadSummary) return;
+        const active = Array.from(trackedUploads.values()).filter((s) => !s.finished && !s.cancelled);
+        if (active.length <= 1) {
+          uploadSummary.classList.remove('visible');
+          return;
+        }
+        let totalBytes = 0;
+        let loadedBytes = 0;
+        active.forEach((s) => {
+          totalBytes += s.file.size || 0;
+          loadedBytes += Math.min(s.file.size || 0, s.lastLoaded || 0);
+        });
+        const pct = totalBytes > 0 ? Math.min(100, Math.round((loadedBytes / totalBytes) * 100)) : 0;
+        if (uploadSummaryLabel) {
+          const queued = uploadTaskQueue.length;
+          uploadSummaryLabel.textContent = queued > 0
+            ? `Uploading ${active.length} files (${queued} queued)`
+            : `Uploading ${active.length} files`;
+        }
+        if (uploadSummaryMeta) {
+          uploadSummaryMeta.textContent = `${pct}% · ${formatBytes(loadedBytes)} / ${formatBytes(totalBytes)}`;
+        }
+        if (uploadSummaryFill) uploadSummaryFill.style.width = pct + '%';
+        uploadSummary.classList.add('visible');
+      }
+
       function uploadFiles(files) {
         Array.from(files).forEach(createUploadEntry);
+        updateUploadSummary();
       }
 
       function pumpUploadQueue() {
@@ -1669,8 +1738,10 @@
             .finally(() => {
               activeUploadCount = Math.max(0, activeUploadCount - 1);
               pumpUploadQueue();
+              updateUploadSummary();
             });
         }
+        updateUploadSummary();
       }
 
       function enqueueUpload(fn) {
@@ -1715,12 +1786,15 @@
           uploadId,
           file,
           cancelled: false,
+          finished: false,
           isChunked: file.size > CHUNK_THRESHOLD,
           lastPct: 0,
+          lastLoaded: 0,
           lastUiAt: 0,
           speedSamples: [],
           emaSpeed: 0,
         };
+        trackedUploads.set(uploadId, state);
         enqueueUpload(() => runUpload(state));
       }
 
@@ -1731,6 +1805,8 @@
         const total = state.file.size || 1;
         const pct = Math.min(100, Math.round((loadedBytes / total) * 100));
         state.lastPct = pct;
+        state.lastLoaded = loadedBytes;
+        updateUploadSummary();
 
         const samples = state.speedSamples;
         if (samples.length && loadedBytes < samples[samples.length - 1].bytes) {
@@ -1756,7 +1832,11 @@
       }
 
       function markUploadSuccess(state) {
+        state.finished = true;
+        state.lastLoaded = state.file.size || state.lastLoaded;
         pausedForReconnect.delete(state);
+        trackedUploads.delete(state.uploadId);
+        updateUploadSummary();
         state.item.querySelector('.upload-actions')?.remove();
         const statusEl = document.getElementById(`${state.itemId}-status`);
         if (statusEl) { statusEl.textContent = '✓ Uploaded'; statusEl.className = 'upload-item-status done'; }
@@ -1800,6 +1880,8 @@
         dismiss.onclick = () => {
           state.cancelled = true;
           pausedForReconnect.delete(state);
+          trackedUploads.delete(state.uploadId);
+          updateUploadSummary();
           state.abortActive?.();
           if (state.isChunked) fetch(`/api/upload/chunk/${state.uploadId}`, { method: 'DELETE' }).catch(() => {});
           state.item.remove();

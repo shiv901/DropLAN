@@ -1,7 +1,6 @@
 import {
   AlertTriangle,
   ArrowDownToLine,
-  ArrowUpFromLine,
   Check,
   CircleAlert,
   FolderOpen,
@@ -18,6 +17,7 @@ import { FileList } from '../FileList';
 import { StatusBar } from '../StatusBar';
 import { MessagesPanel } from '../MessagesPanel';
 import { DropLANLogo } from '../DropLANLogo';
+import { UploadQueueSummary } from '../UploadQueueSummary';
 import {
   formatBytes,
   formatSpeed,
@@ -312,33 +312,7 @@ export function V1DesktopApp({ controller }: Props): JSX.Element {
                 </div>
 
                 {/* Active uploads progress */}
-                {activeUploads.length > 0 && (
-                  <div className="active-uploads">
-                    {activeUploads.map((u) => {
-                      const speed = formatSpeed(u.speedBps);
-                      return (
-                        <div key={u.uploadId} className="active-upload-item">
-                          <div className="active-upload-header">
-                            <span className="active-upload-label" title={u.filename}>
-                              <ArrowUpFromLine size={13} strokeWidth={2} />
-                              {u.filename}
-                            </span>
-                            <span className="active-upload-total">{formatBytes(u.total)}</span>
-                          </div>
-                          <div className="active-upload-meta">
-                            <span className="active-upload-bytes">
-                              {u.pct}% · {formatBytes(u.received)} / {formatBytes(u.total)}
-                            </span>
-                            {speed && <span className="active-upload-speed">{speed}</span>}
-                          </div>
-                          <div className="active-upload-bar">
-                            <div className="active-upload-fill" style={{ width: `${u.pct}%` }} />
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
+                <UploadQueueSummary uploads={activeUploads} variant="v1" />
 
                 <FileList
                   serverPort={serverInfo?.port ?? 3000}

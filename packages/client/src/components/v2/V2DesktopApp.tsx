@@ -2,7 +2,6 @@ import { useState } from 'react';
 import {
   AlertTriangle,
   ArrowDownToLine,
-  ArrowUpFromLine,
   Check,
   CircleAlert,
   Copy,
@@ -20,12 +19,8 @@ import { FileList } from '../FileList';
 import { StatusBar } from '../StatusBar';
 import { MessagesPanel } from '../MessagesPanel';
 import { DropLANLogo } from '../DropLANLogo';
-import {
-  formatBytes,
-  formatSpeed,
-  shortenPath,
-  type DropLanController,
-} from '../../hooks/useDropLanController';
+import { UploadQueueSummary } from '../UploadQueueSummary';
+import { formatSpeed, shortenPath, type DropLanController } from '../../hooks/useDropLanController';
 
 interface Props {
   controller: DropLanController;
@@ -360,30 +355,7 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
                     );
                   })}
 
-                  {activeUploads.map((u) => {
-                    const speed = formatSpeed(u.speedBps);
-                    return (
-                      <div key={u.uploadId} className="v2-transfer-row">
-                        <span className="v2-transfer-dir v2-transfer-dir--in">
-                          <ArrowUpFromLine size={14} strokeWidth={2} />
-                        </span>
-                        <div className="v2-transfer-body">
-                          <div className="v2-transfer-line">
-                            <span className="v2-transfer-name" title={u.filename}>
-                              {u.filename}
-                            </span>
-                            <span className="v2-transfer-meta">
-                              {u.pct}% · {formatBytes(u.received)} / {formatBytes(u.total)}
-                              {speed ? ` · ${speed}` : ''}
-                            </span>
-                          </div>
-                          <div className="v2-progress-track">
-                            <div className="v2-progress-fill" style={{ width: `${u.pct}%` }} />
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
+                  <UploadQueueSummary uploads={activeUploads} variant="v2" />
                 </div>
               )}
 

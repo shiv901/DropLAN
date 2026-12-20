@@ -8,7 +8,7 @@ DropLAN uses a hybrid approach: React local state for UI concerns, Zustand store
 
 ### `useDropLanController.ts` & `App.tsx` — shared desktop controller
 
-`App.tsx` mounts `useDropLanController()` once and renders either `V1DesktopApp` or `V2DesktopApp`, keeping Socket.IO, active transfers, and messages alive across V1↔V2 switches. `uiVersion` (`'v1' | 'v2'`) is persisted via `app:saveSettings` (`settings.json`) + `localStorage` cache (`droplan_ui_version`).
+`App.tsx` mounts `useDropLanController()` once and renders either `V2DesktopApp` (default) or `V1DesktopApp`, keeping Socket.IO, active transfers, and messages alive across V2↔V1 switches. `uiVersion` (`'v1' | 'v2'`, default `'v2'`) is persisted via `app:saveSettings` (`settings.json`) + `localStorage` cache (`droplan_ui_version`). `UploadQueueSummary` collapses multiple concurrent uploads into an expandable summary bar.
 
 | State              | Type                                                         | Purpose                                                    |
 | ------------------ | ------------------------------------------------------------ | ---------------------------------------------------------- |
