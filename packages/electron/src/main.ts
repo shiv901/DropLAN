@@ -53,6 +53,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   downloadFolder: join(homedir(), 'Downloads', 'DropLAN'),
   launchAtLogin: false,
   pinLength: 4,
+  uiVersion: 'v1',
 };
 
 function settingsPath(): string {
@@ -338,6 +339,19 @@ function setupIpcHandlers(): void {
         }
       }
 
+      // Apply UI version change immediately without restarting server or resetting sessions
+      if ('uiVersion' in patch && patch.uiVersion) {
+        try {
+          await fetch(`http://127.0.0.1:${SERVER_PORT}/api/admin/set-ui-version`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ uiVersion: patch.uiVersion }),
+          });
+        } catch {
+          // Server may not be running yet — synced when Electron connects
+        }
+      }
+
       return next;
     }
   );
@@ -393,6 +407,7 @@ async function startProductionServer(): Promise<void> {
       PORT: String(SERVER_PORT),
       DOWNLOAD_FOLDER: settings.downloadFolder,
       PIN_LENGTH: String(settings.pinLength),
+      UI_VERSION: settings.uiVersion,
     },
     stdio: 'pipe',
   });

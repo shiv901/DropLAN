@@ -2,6 +2,7 @@ import express, { type Express, type Request, type Response } from 'express';
 import { createServer, type Server as HttpServer } from 'http';
 import { Server as SocketIOServer } from 'socket.io';
 import { join, dirname } from 'path';
+import { existsSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { randomUUID } from 'crypto';
 import { Bonjour } from 'bonjour-service';
@@ -198,7 +199,31 @@ export function createApp(io: SocketIOServer, httpServer: HttpServer): Express {
   // ── Browser UI routing ────────────────────────────────────────────────────
 
   const uploadPagePath = join(serverDir, 'browser-ui', 'index.html');
+  const uploadPageV2Path = join(serverDir, 'browser-ui', 'v2.html');
   const authPagePath = join(serverDir, 'browser-ui', 'auth.html');
+  let activeUiVersion: 'v1' | 'v2' = process.env['UI_VERSION'] === 'v2' ? 'v2' : 'v1';
+
+  app.get('/api/admin/ui-version', (req: Request, res: Response) => {
+    if (!isLocalhost(req.ip)) {
+      res.status(403).json({ error: 'Forbidden' });
+      return;
+    }
+    res.json({ uiVersion: activeUiVersion });
+  });
+
+  app.post('/api/admin/set-ui-version', (req: Request, res: Response) => {
+    if (!isLocalhost(req.ip)) {
+      res.status(403).json({ error: 'Forbidden' });
+      return;
+    }
+    const { uiVersion } = (req.body ?? {}) as { uiVersion?: string };
+    if (uiVersion !== 'v1' && uiVersion !== 'v2') {
+      res.status(400).json({ error: "uiVersion must be 'v1' or 'v2'" });
+      return;
+    }
+    activeUiVersion = uiVersion;
+    res.json({ ok: true, uiVersion: activeUiVersion });
+  });
 
   app.use('/fonts', express.static(join(serverDir, 'browser-ui', 'fonts'), { maxAge: '1d' }));
 
@@ -224,10 +249,16 @@ export function createApp(io: SocketIOServer, httpServer: HttpServer): Express {
       recordAuthFailure(req.ip);
     }
 
-    // Returning device with a valid session → show upload page
+    // Returning device with a valid session → show upload page (V1 or V2)
     const sessionToken = getSessionFromCookie(req.headers.cookie);
     if (sessionToken && isValidSession(sessionToken)) {
-      res.sendFile(uploadPagePath);
+      const uiQuery = req.query['ui'];
+      const requestedVersion = uiQuery === 'v1' || uiQuery === 'v2' ? uiQuery : activeUiVersion;
+      const targetPage =
+        requestedVersion === 'v2' && existsSync(uploadPageV2Path)
+          ? uploadPageV2Path
+          : uploadPagePath;
+      res.sendFile(targetPage);
     } else {
       // No session → show PIN entry page
       res.sendFile(authPagePath);

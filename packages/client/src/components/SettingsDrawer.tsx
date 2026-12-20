@@ -9,7 +9,7 @@
 
 import { useEffect, useState, useCallback } from 'react';
 import { Bell, Check, X } from 'lucide-react';
-import type { AppSettings } from '@droplan/types';
+import type { AppSettings, UiVersion } from '@droplan/types';
 
 interface Props {
   open: boolean;
@@ -198,6 +198,57 @@ export function SettingsDrawer({ open, onClose, onSettingsChange }: Props): JSX.
                     </span>
                   </div>
                 )}
+              </div>
+            </section>
+
+            {/* ── Interface version (V1 / V2) ────────────────────── */}
+            <section className="settings-section">
+              <h3 className="settings-section-title">Appearance</h3>
+
+              <div className="settings-row settings-row--column">
+                <div className="settings-row-label">
+                  <span className="settings-label-text">Interface Version</span>
+                  <span className="settings-label-hint">
+                    Switches desktop immediately · phones apply on reload
+                  </span>
+                </div>
+                <div
+                  className="settings-ui-options"
+                  role="radiogroup"
+                  aria-label="Interface Version"
+                >
+                  {(
+                    [
+                      { id: 'v1', title: 'V1 — Classic', desc: 'Original layout' },
+                      { id: 'v2', title: 'V2 — Clean', desc: 'Streamlined UI' },
+                    ] as const satisfies ReadonlyArray<{
+                      id: UiVersion;
+                      title: string;
+                      desc: string;
+                    }>
+                  ).map((opt) => {
+                    const active = (settings.uiVersion ?? 'v1') === opt.id;
+                    return (
+                      <label
+                        key={opt.id}
+                        className={`settings-pin-option ${active ? 'settings-pin-option--active' : ''}`}
+                      >
+                        <input
+                          type="radio"
+                          name="uiVersion"
+                          value={opt.id}
+                          checked={active}
+                          onChange={() => void save({ uiVersion: opt.id })}
+                          disabled={saving}
+                        />
+                        <span>
+                          <strong>{opt.title}</strong>
+                          <small>{opt.desc}</small>
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
               </div>
             </section>
           </div>
