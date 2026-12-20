@@ -12,6 +12,7 @@ All notable changes in chronological order. Most recent first.
 - **Device-Scoped Messages API (`packages/server`)**: Added `store/messageStore.ts` (bounded 100-message history with `id` deduplication and 64 KB UTF-8 validation) and `routes/messages.ts` (`GET /api/messages`, `POST /api/messages`, localhost-only `DELETE /api/messages`) emitting `message:received` and `messages:cleared` via Socket.IO.
 - **Mac Messages Tab (`packages/client`)**: Added `Files` / `Messages` segmented workspace tabs (`App.tsx`) and `MessagesPanel.tsx` with text composer, **Send Clipboard**, multi-device target selector, sent/received cards, 1-click copy, unread badge + native notification, and clear history.
 - **Phone Browser Messages (`browser-ui/index.html`)**: Added **Messages & Clipboard** section with live Socket.IO updates, reconnect catch-up via `/api/messages`, XSS-safe `textContent` rendering, and 1-tap **Copy** using `navigator.clipboard.writeText()` + `execCommand('copy')` fallback for plain HTTP LAN URLs.
+- **Connected-Device Alerts & Message Ergonomics (`browser-ui/index.html`, `MessagesPanel.tsx`)**: Added arrival alerts defaulted ON (`Alerts On/Off` toggle with `Notification` API, audio chime, and `(N)` background tab badge on `file:push` / `message:received`), sticky header **Copy** button, `user-select: none` on chrome with `Cmd/Ctrl+A` scoped to individual message bodies, and icon-equipped touch-and-hold / right-click context menu (`Copy Selected` & `Copy Entire Message`).
 
 ---
 

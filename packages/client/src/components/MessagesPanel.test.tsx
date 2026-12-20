@@ -75,5 +75,6 @@ describe('MessagesPanel component', () => {
     expect(html).toContain('Sent to iPhone 16');
     expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
     expect(html).not.toContain('<script>alert(1)</script>');
+    expect(html.match(/aria-label="Copy message"/g)).toHaveLength(2);
   });
 });

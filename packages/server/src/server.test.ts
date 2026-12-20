@@ -394,6 +394,14 @@ describe('Server Auth, QR Auto-Login & Browser UI', () => {
     expect(indexHtml).toContain('message:received');
     expect(indexHtml).toContain('messages:cleared');
     expect(indexHtml).toContain('copyTextToClipboard');
+    expect(indexHtml).toContain('notify-toggle-btn');
+    expect(indexHtml).toContain('notifyIncoming');
+    expect(indexHtml).toContain('msg-context-menu');
+    expect(indexHtml).toContain('Copy Selected');
+    expect(indexHtml).toContain('Copy Entire Message');
+    expect(indexHtml).toContain('getSelectedTextWithin');
+    expect(indexHtml).toContain('selectElementText');
+    expect(indexHtml).toContain('user-select: none');
 
     const authHtml = readFileSync(join(__dirname, 'browser-ui', 'auth.html'), 'utf8');
     expect(authHtml).toContain('/fonts/montserrat-latin-400-normal.woff2');

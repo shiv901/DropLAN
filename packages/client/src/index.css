@@ -1850,10 +1850,21 @@ button, input, select, textarea {
 }
 
 .msg-card-header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: rgba(24, 24, 34, 0.94);
+  backdrop-filter: blur(8px);
+  padding: 4px 0;
+  margin: -4px 0 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+}
+
+.msg-panel {
+  user-select: none;
 }
 
 .msg-card-meta {
@@ -1929,4 +1940,11 @@ button, input, select, textarea {
   color: var(--text);
   white-space: pre-wrap;
   word-break: break-word;
+  user-select: text;
+  outline: none;
+  border-radius: 4px;
+}
+
+.msg-body:focus-visible {
+  box-shadow: 0 0 0 2px rgba(124, 109, 250, 0.45);
 }

@@ -41,6 +41,19 @@ function formatTargetLabel(msg: SharedMessage, devices: ConnectedDevice[]): stri
   return `Sent to ${match ? match.name : 'Phone'}`;
 }
 
+function selectElementContents(el: Element | null): void {
+  if (!el) return;
+  const sel = window.getSelection();
+  if (!sel) return;
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  sel.removeAllRanges();
+  sel.addRange(range);
+  if (el instanceof HTMLElement) {
+    el.focus({ preventScroll: true });
+  }
+}
+
 export function MessagesPanel({
   messages,
   devices,
@@ -263,7 +276,18 @@ export function MessagesPanel({
                     {isCopied ? 'Copied' : 'Copy'}
                   </button>
                 </div>
-                <pre className="msg-body">{msg.text}</pre>
+                <pre
+                  className="msg-body"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a') {
+                      e.preventDefault();
+                      selectElementContents(e.currentTarget);
+                    }
+                  }}
+                >
+                  {msg.text}
+                </pre>
               </article>
             );
           })}
