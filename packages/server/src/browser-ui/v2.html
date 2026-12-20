@@ -1912,7 +1912,7 @@
       /* ── Socket.IO Real-Time Sync ─────────────────────────────────────── */
       (function () {
         const script = document.createElement('script');
-        script.src = '/socket.io/socket.io.js';
+        script.src = '/vendor/socket.io.min.js';
         script.onload = () => {
           // eslint-disable-next-line no-undef
           const sock = io({

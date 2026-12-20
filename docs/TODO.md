@@ -71,6 +71,7 @@ Fix before the next stable release. (Detailed evidence and behaviour notes are i
 - [x] **Send-to-Phone progress & speed on Mac** — `streamFileWithRange` emits 1s-throttled `push:progress`, skips `<=64B` Safari probes, resets to `'waiting'` on abort; Mac UI uses stacked **Send to Phone** & **Received Files** sections.
 - [x] **Rich UI typography & Lucide icon system** — offline `@fontsource/montserrat` + `@fontsource/jetbrains-mono` + `lucide-react` / inline SVGs across Electron & phone UI.
 - [x] **Device count badge** — fixed (KI-3) via mutable HTTP handler + polling-first phone transport.
+- [x] **[P2/UI] Parallel DropLAN V2 UI (`feature/ui-v2`)** — preserved V1 (`V1DesktopApp.tsx`, `browser-ui/index.html`) alongside V2 (`V2DesktopApp.tsx`, `browser-ui/v2.html`), shared `useDropLanController.ts`, and persisted `uiVersion` selector (`V1 — Classic` | `V2 — Clean`) in `SettingsDrawer.tsx` without restarting server or resetting sessions.
 
 ---
 

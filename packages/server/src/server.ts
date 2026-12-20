@@ -227,6 +227,35 @@ export function createApp(io: SocketIOServer, httpServer: HttpServer): Express {
 
   app.use('/fonts', express.static(join(serverDir, 'browser-ui', 'fonts'), { maxAge: '1d' }));
 
+  const socketClientBundled = join(serverDir, 'browser-ui', 'socket.io.min.js');
+  const socketClientRootNodeModules = join(
+    serverDir,
+    '..',
+    '..',
+    '..',
+    'node_modules',
+    'socket.io',
+    'client-dist',
+    'socket.io.min.js'
+  );
+  const socketClientWorkspaceNodeModules = join(
+    serverDir,
+    '..',
+    '..',
+    'node_modules',
+    'socket.io',
+    'client-dist',
+    'socket.io.min.js'
+  );
+  app.get('/vendor/socket.io.min.js', (_req: Request, res: Response) => {
+    const file = existsSync(socketClientBundled)
+      ? socketClientBundled
+      : existsSync(socketClientRootNodeModules)
+        ? socketClientRootNodeModules
+        : socketClientWorkspaceNodeModules;
+    res.sendFile(file);
+  });
+
   app.get('/', (req: Request, res: Response) => {
     // Auto-auth: phone opened QR code URL which includes ?c=PIN
     const code = req.query['c'] as string | undefined;

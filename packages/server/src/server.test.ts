@@ -432,6 +432,15 @@ describe('Server Auth, QR Auto-Login & Browser UI', () => {
     });
     expect(pageV1.status).toBe(200);
     expect(pageV1.body).toContain('id="incoming-section"');
+
+    // Socket.IO client bundle serves cleanly via Express (CJS/esbuild safe)
+    const sioClientRes = await callApp(app, {
+      method: 'GET',
+      url: '/vendor/socket.io.min.js',
+      remoteIp: '192.168.1.77',
+    });
+    expect(sioClientRes.status).toBe(200);
+    expect(sioClientRes.body.length).toBeGreaterThan(1000);
   });
 
   it('validates browser-ui HTML inline scripts and upload resilience hooks', () => {
