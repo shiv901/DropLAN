@@ -201,7 +201,7 @@ export function createApp(io: SocketIOServer, httpServer: HttpServer): Express {
   const uploadPagePath = join(serverDir, 'browser-ui', 'index.html');
   const uploadPageV2Path = join(serverDir, 'browser-ui', 'v2.html');
   const authPagePath = join(serverDir, 'browser-ui', 'auth.html');
-  let activeUiVersion: 'v1' | 'v2' = process.env['UI_VERSION'] === 'v2' ? 'v2' : 'v1';
+  let activeUiVersion: 'v1' | 'v2' = process.env['UI_VERSION'] === 'v1' ? 'v1' : 'v2';
 
   app.get('/api/admin/ui-version', (req: Request, res: Response) => {
     if (!isLocalhost(req.ip)) {

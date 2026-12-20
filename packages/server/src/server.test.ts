@@ -414,7 +414,7 @@ describe('Server Auth, QR Auto-Login & Browser UI', () => {
     expect(pageV2.status).toBe(200);
     expect(pageV2.body).toContain('id="v2-bottom-nav"');
 
-    // Session cookie remains valid across UI switch; restore V1
+    // Session cookie remains valid across UI switch; test V1 then restore default V2
     const setV1 = await callApp(app, {
       method: 'POST',
       url: '/api/admin/set-ui-version',
@@ -432,6 +432,14 @@ describe('Server Auth, QR Auto-Login & Browser UI', () => {
     });
     expect(pageV1.status).toBe(200);
     expect(pageV1.body).toContain('id="incoming-section"');
+
+    await callApp(app, {
+      method: 'POST',
+      url: '/api/admin/set-ui-version',
+      remoteIp: '127.0.0.1',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ uiVersion: 'v2' }),
+    });
 
     // Socket.IO client bundle serves cleanly via Express (CJS/esbuild safe)
     const sioClientRes = await callApp(app, {

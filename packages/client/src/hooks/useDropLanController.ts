@@ -40,11 +40,11 @@ export interface SpeedTracker {
 const UI_VERSION_STORAGE_KEY = 'droplan_ui_version';
 
 export function readCachedUiVersion(): UiVersion {
-  if (typeof window === 'undefined') return 'v1';
+  if (typeof window === 'undefined') return 'v2';
   try {
-    return window.localStorage.getItem(UI_VERSION_STORAGE_KEY) === 'v2' ? 'v2' : 'v1';
+    return window.localStorage.getItem(UI_VERSION_STORAGE_KEY) === 'v1' ? 'v1' : 'v2';
   } catch {
-    return 'v1';
+    return 'v2';
   }
 }
 

@@ -53,7 +53,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   downloadFolder: join(homedir(), 'Downloads', 'DropLAN'),
   launchAtLogin: false,
   pinLength: 4,
-  uiVersion: 'v1',
+  uiVersion: 'v2',
 };
 
 function settingsPath(): string {

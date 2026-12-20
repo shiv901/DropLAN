@@ -227,7 +227,7 @@ export function SettingsDrawer({ open, onClose, onSettingsChange }: Props): JSX.
                       desc: string;
                     }>
                   ).map((opt) => {
-                    const active = (settings.uiVersion ?? 'v1') === opt.id;
+                    const active = (settings.uiVersion ?? 'v2') === opt.id;
                     return (
                       <label
                         key={opt.id}

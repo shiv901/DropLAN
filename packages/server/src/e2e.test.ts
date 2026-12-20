@@ -324,18 +324,9 @@ describe('End-to-End Real Server, Socket.IO & Edge-Case Flows', () => {
     expect(receivedOnA).toEqual(['only-for-A']);
     expect(receivedOnB).toEqual([]);
 
-    // 7. V1 <-> V2 UI switching preserves sockets, devices & session + /vendor/socket.io.min.js works
-    expect(
-      (
-        await fetch(`${baseUrl}/api/admin/set-ui-version`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ uiVersion: 'v2' }),
-        })
-      ).status
-    ).toBe(200);
-    const v2Body = await (await fetch(`${baseUrl}/`, { headers: { Cookie: cookieA } })).text();
-    expect(v2Body).toContain('id="v2-bottom-nav"');
+    // 7. V2 default + V1 <-> V2 UI switching preserves sockets, devices & session + /vendor/socket.io.min.js works
+    const defaultBody = await (await fetch(`${baseUrl}/`, { headers: { Cookie: cookieA } })).text();
+    expect(defaultBody).toContain('id="v2-bottom-nav"');
 
     const vendorRes = await fetch(`${baseUrl}/vendor/socket.io.min.js`);
     expect(vendorRes.status).toBe(200);
@@ -351,6 +342,18 @@ describe('End-to-End Real Server, Socket.IO & Edge-Case Flows', () => {
     ).toBe(200);
     const v1Body = await (await fetch(`${baseUrl}/`, { headers: { Cookie: cookieA } })).text();
     expect(v1Body).toContain('id="incoming-section"');
+
+    expect(
+      (
+        await fetch(`${baseUrl}/api/admin/set-ui-version`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ uiVersion: 'v2' }),
+        })
+      ).status
+    ).toBe(200);
+    const v2Body = await (await fetch(`${baseUrl}/`, { headers: { Cookie: cookieA } })).text();
+    expect(v2Body).toContain('id="v2-bottom-nav"');
 
     // Connected devices remained alive throughout UI switch
     expect(
