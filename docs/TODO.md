@@ -49,26 +49,7 @@ Fix before the next stable release. (Detailed evidence and behaviour notes are i
 
 > Scheduled after stabilizing the P1 security/reliability items above. Designed as a lightweight local-network text & clipboard utility — not a heavyweight chat platform.
 
-- [ ] **[P2] Bidirectional Text & Clipboard Sharing (Mac ↔ Phone)**
-  - **Shared Types & Validation (`@droplan/types`)**:
-    - Define `SharedMessage` (`id`, `text`, `sender: 'mac' | 'phone'`, `deviceId`, `deviceName`, `createdAt`, `targetDeviceId: string | 'all'`) and Socket.IO payload contracts (`message:send`, `message:received`, `message:ack`).
-    - Enforce payload validation and max length limit (e.g., 64 KB text cap) and sanitize/escape rendered text (no raw HTML injection).
-  - **Server (`packages/server`)**:
-    - Add in-memory device-scoped message store (`messageStore.ts`, bounded ring/history e.g. last 100 messages per session, cleared on restart) with duplicate-ID guard.
-    - Add `GET /api/messages` (returns device-relevant messages for reconnect catch-up), `POST /api/messages` (or Socket.IO `message:send` with ack + offline target error handling).
-    - Emit `message:received` to target device socket(s) and `'renderer'` room; surface clear feedback when target device is offline (`404`/`409`).
-  - **Mac Desktop UI (`packages/client`)**:
-    - Add a **Messages** section/tab alongside **Files** (preserving existing Send to Phone & Received Files layout).
-    - Text composer + **Send Clipboard** action (`navigator.clipboard.readText()` or Electron main `clipboard.readText()` IPC so macOS clipboard works reliably without browser gesture restrictions) + target device picker (auto-target when 1 phone, modal/selector when >1).
-    - Clear sent vs received styling, delivery status (`Sent` / `Offline`), one-click copy button, and unread message badge.
-    - Support sending selected text from Mac (e.g., paste/composer or future macOS Services shortcut).
-  - **Phone Browser UI (`packages/server/src/browser-ui/index.html`)**:
-    - Add a **Messages** section with text composer, live feed (`message:received` without page refresh), sent vs received distinction, and reconnect catch-up (`GET /api/messages`).
-    - One-tap **Copy** button using `navigator.clipboard.writeText()` on user tap gesture with fallback `textarea` + `document.execCommand('copy')` for non-HTTPS LAN contexts (`http://192.168.x.x:3000` is not a secure context in mobile browsers).
-  - **Acceptance Criteria**:
-    - Mac can send custom text or Mac clipboard text to 1 or all connected phones; phone sees it live without reload and can copy with one tap over plain LAN HTTP.
-    - Phone can send text to Mac; Mac shows it live with sender device name and one-click copy.
-    - Messages >64 KB or empty whitespace are rejected; reconnecting phone syncs missed session messages without duplicates; offline target returns clear error state.
+- [x] **[P2] Bidirectional Text & Clipboard Sharing (Mac ↔ Phone)** — completed in v0.10.0 (`messageStore.ts`, `/api/messages`, Socket.IO `message:received` / `messages:cleared`, `app:readClipboard` / `app:writeClipboard` IPC, `MessagesPanel.tsx`, and phone UI Messages section with `execCommand` HTTP clipboard fallback).
 
 ### Other P2 Improvements & Edge-Case Fixes
 
@@ -76,6 +57,8 @@ Fix before the next stable release. (Detailed evidence and behaviour notes are i
 - [x] **[P2] Bind `droplan_device` identity to `droplan_sess` server-side** — `createSession(deviceId)` binds `deviceId` in `session.ts`, and `push.ts` authorizes against `getSessionDeviceId(sessToken)`.
 - [x] **[P2] Handle multi-tab / multi-socket device tracking cleanly** — `deviceStore.ts` tracks `socketIds: Set<string>` per `deviceId` and removes device only when its last socket disconnects.
 - [x] **[P2] Fix `streamFileWithRange` suffix ranges (`bytes=-500`) & upload `cleanupTempDir` idle expiry** — `streamFile.ts` parses RFC 9110 suffix ranges, `upload.ts` adds 30-min `pruneIdleChunkSessions`, `EXDEV` fallback on `renameSync`, and rejects `.`/`..` in `sanitizeName`.
+- [ ] **[P2] Client notifications for connected devices (Android, iOS, other laptops)** — add opt-in Web Notifications (`Notification` API on user gesture where allowed by browser, plus tab-title unread badge `(N) DropLAN` / optional audio chime for `http://` LAN origins where mobile browsers restrict background Push/Notifications) on incoming `file:push` and `message:received`; pair with native notification support in the upcoming Kotlin Android client.
+- [ ] **[P2] Message copy & scoped selection UX on connected devices (`browser-ui/index.html`)** — sticky/hovering **Copy** action for long messages (no scrolling back to card top), scoped `user-select: text` on `.msg-item-body` vs `user-select: none` on surrounding UI chrome (so mobile/desktop "Select All" selects only message text rather than the whole page), and touch-and-hold / action menu to select an entire message cleanly while preserving `textContent` XSS sanitization.
 - [ ] **[P2] Sort & filter file list** — sort by name / size / date; search by filename in `FileList.tsx`.
 - [ ] **[P2] Multiple upload queue summary UI** — compact `"3 of 5 files uploading"` summary instead of tall stacked progress bars.
 - [ ] **[P2] Image/video thumbnails** — generate base64 thumbnail on server after upload, emit with `file:received`.
@@ -193,6 +176,6 @@ Fix before the next stable release. (Detailed evidence and behaviour notes are i
 
 ## 8. Recommended Implementation Order
 
-1. **Next Secondary Feature**: **Bidirectional Text & Clipboard Sharing (Mac ↔ Phone)**.
-2. **Remaining P2 Polish**: Sort & filter file list, multi-upload summary UI, thumbnails, native right-click context menu, optional phone upload-only / read-only scoping (`SEC-7`).
+1. **Completed**: P1 security/reliability hardening (`0.9.0`) and **Bidirectional Text & Clipboard Sharing (`0.10.0`)**.
+2. **Next P2 Polish**: Sort & filter file list, multi-upload summary UI, thumbnails, native right-click context menu, optional phone upload-only / read-only scoping (`SEC-7`).
 3. **Upcoming Major Feature**: **Native Kotlin Android APK** + persistent paired-device auth on server.

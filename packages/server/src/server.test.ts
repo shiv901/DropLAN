@@ -28,7 +28,7 @@ function callApp(
   return new Promise((resolve) => {
     const reqSock = new PassThrough() as unknown as Socket;
     (reqSock as unknown as { remoteAddress: string }).remoteAddress = opts.remoteIp ?? '127.0.0.1';
-    const resSock = new PassThrough();
+    const resSock = new PassThrough({ highWaterMark: 1024 * 1024 });
     const chunks: Buffer[] = [];
     resSock.on('data', (c: Buffer) => chunks.push(c));
 
@@ -254,6 +254,42 @@ describe('Server Auth, QR Auto-Login & Browser UI', () => {
         })
       ).status
     ).toBe(403);
+
+    // Messages endpoints require session auth for remote callers
+    expect(
+      (await callApp(app, { method: 'GET', url: '/api/messages', remoteIp: '192.168.1.42' })).status
+    ).toBe(401);
+    expect(
+      (
+        await callApp(app, {
+          method: 'POST',
+          url: '/api/messages',
+          remoteIp: '192.168.1.42',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: 'unauthenticated' }),
+        })
+      ).status
+    ).toBe(401);
+    expect(
+      (
+        await callApp(app, {
+          method: 'GET',
+          url: '/api/messages',
+          remoteIp: '192.168.1.42',
+          headers: { Cookie: authCookie },
+        })
+      ).status
+    ).toBe(200);
+    expect(
+      (
+        await callApp(app, {
+          method: 'DELETE',
+          url: '/api/messages',
+          remoteIp: '192.168.1.42',
+          headers: { Cookie: authCookie },
+        })
+      ).status
+    ).toBe(403);
   });
 
   it('exposes /api/auth/config and enforces rate-limiting on /api/auth and /?c=', async () => {
@@ -353,6 +389,11 @@ describe('Server Auth, QR Auto-Login & Browser UI', () => {
     expect(indexHtml).toContain('push:cancelled');
     expect(indexHtml).toContain('/fonts/montserrat-latin-400-normal.woff2');
     expect(indexHtml).toContain('file-badge--');
+    expect(indexHtml).toContain('messages-section');
+    expect(indexHtml).toContain('/api/messages');
+    expect(indexHtml).toContain('message:received');
+    expect(indexHtml).toContain('messages:cleared');
+    expect(indexHtml).toContain('copyTextToClipboard');
 
     const authHtml = readFileSync(join(__dirname, 'browser-ui', 'auth.html'), 'utf8');
     expect(authHtml).toContain('/fonts/montserrat-latin-400-normal.woff2');

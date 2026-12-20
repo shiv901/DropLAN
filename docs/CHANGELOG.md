@@ -4,6 +4,17 @@ All notable changes in chronological order. Most recent first.
 
 ---
 
+## [0.10.0] — 2026-12-20 — Bidirectional Text & Clipboard Sharing (Mac ↔ Phone)
+
+### Added
+
+- **Shared Message Contract & Clipboard IPC (`@droplan/types`, `packages/electron`)**: Added `SharedMessage`, `SendMessagePayload`, `MAX_MESSAGE_BYTES` (64 KB), and allowlisted native `app:readClipboard` / `app:writeClipboard` Electron IPC handlers (`main.ts`, `security.ts`).
+- **Device-Scoped Messages API (`packages/server`)**: Added `store/messageStore.ts` (bounded 100-message history with `id` deduplication and 64 KB UTF-8 validation) and `routes/messages.ts` (`GET /api/messages`, `POST /api/messages`, localhost-only `DELETE /api/messages`) emitting `message:received` and `messages:cleared` via Socket.IO.
+- **Mac Messages Tab (`packages/client`)**: Added `Files` / `Messages` segmented workspace tabs (`App.tsx`) and `MessagesPanel.tsx` with text composer, **Send Clipboard**, multi-device target selector, sent/received cards, 1-click copy, unread badge + native notification, and clear history.
+- **Phone Browser Messages (`browser-ui/index.html`)**: Added **Messages & Clipboard** section with live Socket.IO updates, reconnect catch-up via `/api/messages`, XSS-safe `textContent` rendering, and 1-tap **Copy** using `navigator.clipboard.writeText()` + `execCommand('copy')` fallback for plain HTTP LAN URLs.
+
+---
+
 ## [0.9.0] — 2026-12-20 — Security Hardening & Reliability Fixes (P1 + P2)
 
 ### Security

@@ -16,6 +16,8 @@ const EXPECTED_INVOKE_CHANNELS = [
   'app:saveSettings',
   'app:selectFolder',
   'app:selectFiles',
+  'app:readClipboard',
+  'app:writeClipboard',
   'app:getLoginItemEnabled',
 ] as const;
 

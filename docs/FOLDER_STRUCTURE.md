@@ -17,10 +17,12 @@ droplan/
 │   │   │   │   ├── upload.ts      ← POST /api/upload (multer, progress tracking)
 │   │   │   │   ├── files.ts       ← GET /api/files, GET /api/files/:id/download, DELETE
 │   │   │   │   ├── push.ts        ← POST /api/push, GET /api/push/:token, pending/cancel
+│   │   │   │   ├── messages.ts    ← GET/POST/DELETE /api/messages (Mac ↔ phone text/clipboard)
 │   │   │   │   └── info.ts        ← GET /api/info
 │   │   │   ├── store/
 │   │   │   │   ├── fileStore.ts   ← in-memory file registry, disk seed, fs.watch
 │   │   │   │   ├── deviceStore.ts ← in-memory phone registry (socket → device ID)
+│   │   │   │   ├── messageStore.ts← bounded in-memory message history (Mac ↔ phone)
 │   │   │   │   └── pushStore.ts   ← in-memory Mac → phone push offer tokens (TTL)
 │   │   │   ├── utils/
 │   │   │   │   ├── socketRooms.ts ← Socket.IO room routing helpers
@@ -39,6 +41,7 @@ droplan/
 │   │   │   │   ├── QRPanel.tsx    ← QR image, PIN digit display, device count badge
 │   │   │   │   ├── FileList.tsx   ← file list with preview/delete/send/open-folder
 │   │   │   │   ├── SendToPhoneModal.tsx ← device picker modal for Mac → phone push
+│   │   │   │   ├── MessagesPanel.tsx    ← bidirectional text & clipboard panel
 │   │   │   │   └── StatusBar.tsx  ← top bar (server status, stop button)
 │   │   │   ├── api/
 │   │   │   │   └── client.ts      ← typed fetch wrappers for Express API

@@ -71,6 +71,24 @@ export interface PushProgressEvent {
   deviceName?: string;
 }
 
+export const MAX_MESSAGE_BYTES = 64 * 1024;
+
+export interface SharedMessage {
+  id: string;
+  text: string;
+  sender: 'mac' | 'phone';
+  deviceId: string;
+  deviceName: string;
+  targetDeviceId: string;
+  createdAt: string;
+}
+
+export interface SendMessagePayload {
+  id?: string;
+  text: string;
+  targetDeviceId?: string;
+}
+
 /**
  * Generic IPC message wrapper
  */

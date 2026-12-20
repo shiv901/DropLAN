@@ -8,14 +8,17 @@ DropLAN uses a hybrid approach: React local state for UI concerns, Zustand store
 
 ### `App.tsx` — local React state
 
-| State              | Type                                                         | Purpose                                                 |
-| ------------------ | ------------------------------------------------------------ | ------------------------------------------------------- |
-| `serverInfo`       | `ServerInfo \| null`                                         | Port, LAN URL, QR data URL, session code                |
-| `status`           | `'connecting' \| 'connected' \| 'disconnected' \| 'stopped'` | UI connection state                                     |
-| `socket`           | `Socket \| null`                                             | Active Socket.IO connection                             |
-| `connectedDevices` | `number`                                                     | Phone count from `server:connections` event             |
-| `unreadCount`      | `number`                                                     | Increments on `file:received`, resets on `window focus` |
-| `activeUploads`    | `UploadProgress[]`                                           | In-progress uploads shown in status area                |
+| State              | Type                                                         | Purpose                                                    |
+| ------------------ | ------------------------------------------------------------ | ---------------------------------------------------------- |
+| `serverInfo`       | `ServerInfo \| null`                                         | Port, LAN URL, QR data URL, session code                   |
+| `status`           | `'connecting' \| 'connected' \| 'disconnected' \| 'stopped'` | UI connection state                                        |
+| `socket`           | `Socket \| null`                                             | Active Socket.IO connection                                |
+| `connectedDevices` | `number`                                                     | Phone count from `server:connections` event                |
+| `unreadCount`      | `number`                                                     | Increments on `file:received`, resets on `window focus`    |
+| `activeTab`        | `'files' \| 'messages'`                                      | Active Mac workspace tab                                   |
+| `messages`         | `SharedMessage[]`                                            | Shared Mac ↔ phone text history (synced via HTTP + Socket) |
+| `unreadMessages`   | `number`                                                     | Unread phone messages when tab unfocused / inactive        |
+| `activeUploads`    | `UploadProgress[]`                                           | In-progress uploads shown in status area                   |
 
 ### Startup Sequence
 
@@ -68,6 +71,12 @@ Map<string, PushOffer>; // keyed by 24-byte random hex token
 - 15-minute TTL (allows iOS Safari `Range` probes without burning the token on 1st hit)
 - Cleared on expiry, explicit `DELETE /api/push/:token`, or server restart
 
+### `messageStore.ts` — bidirectional text & clipboard history
+
+- Bounded newest-first array (max 100 `SharedMessage` items) in memory
+- Deduplicates by `id`, enforces 64 KB UTF-8 cap (`MAX_MESSAGE_BYTES`), and scopes `GET /api/messages` per device (`listMessagesForDevice`) or full view on localhost (`listMessagesForMac`)
+- Cleared on `DELETE /api/messages` or server restart
+
 ### `session.ts` — session tokens
 
 ```ts
@@ -94,6 +103,8 @@ Set<string>; // 32-byte hex session tokens
 'app:getVersion'       → string
 'app:openDevTools'     → void
 'app:selectFiles'      → string[]  (native multi-file picker for Send to Phone)
+'app:readClipboard'    → string    (native macOS clipboard text read via Electron)
+'app:writeClipboard'   → void      (native macOS clipboard text write via Electron)
 ```
 
 ### Send channels (main → renderer)

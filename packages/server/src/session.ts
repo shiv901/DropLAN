@@ -127,3 +127,9 @@ export function getDeviceIdFromCookie(cookieHeader: string | undefined): string 
   const m = /droplan_device=([^;]+)/.exec(cookieHeader);
   return m?.[1];
 }
+
+/** Resolve deviceId from verified session first, falling back to droplan_device cookie */
+export function resolveCookieDeviceId(cookieHeader: string | undefined): string | undefined {
+  const sessToken = getSessionFromCookie(cookieHeader);
+  return getSessionDeviceId(sessToken) ?? getDeviceIdFromCookie(cookieHeader);
+}

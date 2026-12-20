@@ -3,7 +3,7 @@ import { existsSync } from 'fs';
 import type { Server as SocketIOServer } from 'socket.io';
 import type { PushProgressEvent, PushStatusEvent } from '@droplan/types';
 import { isLocalhost } from '../middleware/requireAuth.js';
-import { getDeviceIdFromCookie, getSessionDeviceId, getSessionFromCookie } from '../session.js';
+import { resolveCookieDeviceId } from '../session.js';
 import { getDevice, getDeviceSockets, listDevices } from '../store/deviceStore.js';
 import {
   createPushOffer,
@@ -20,13 +20,6 @@ import { RENDERER_ROOM, emitToRooms } from '../utils/socketRooms.js';
 import { logger } from '../logger.js';
 
 const TOKEN_RE = /^[a-f0-9]{48}$/;
-
-function resolveRequestDeviceId(req: Request): string | undefined {
-  const sessToken = getSessionFromCookie(req.headers.cookie);
-  const bound = getSessionDeviceId(sessToken);
-  if (bound) return bound;
-  return getDeviceIdFromCookie(req.headers.cookie);
-}
 
 function emitToTargets(
   io: SocketIOServer,
@@ -103,7 +96,7 @@ export function createPushRouter(io: SocketIOServer): Router {
   });
 
   router.get('/push/pending', (req: Request, res: Response) => {
-    const deviceId = resolveRequestDeviceId(req);
+    const deviceId = resolveCookieDeviceId(req.headers.cookie);
     const pushes = listPendingForDevice(deviceId).map(toPushSummary);
     res.json({ pushes });
   });
@@ -121,7 +114,7 @@ export function createPushRouter(io: SocketIOServer): Router {
       return;
     }
 
-    const deviceId = resolveRequestDeviceId(req);
+    const deviceId = resolveCookieDeviceId(req.headers.cookie);
     if (
       !isLocalhost(req.ip) &&
       offer.targetDeviceId !== 'all' &&

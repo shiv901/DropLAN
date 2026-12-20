@@ -9,6 +9,7 @@
 import {
   app,
   BrowserWindow,
+  clipboard,
   ipcMain,
   utilityProcess,
   shell,
@@ -359,6 +360,14 @@ function setupIpcHandlers(): void {
     });
     if (result.canceled) return [];
     return result.filePaths;
+  });
+
+  ipcMain.handle('app:readClipboard', (): string => {
+    return clipboard.readText();
+  });
+
+  ipcMain.handle('app:writeClipboard', (_event, text: string): void => {
+    clipboard.writeText(typeof text === 'string' ? text : '');
   });
 }
 

@@ -158,6 +158,31 @@ Stream a pushed file from Mac to the target phone. Supports HTTP `Range` request
 
 ---
 
+## Text & Clipboard Messages
+
+### `GET /api/messages`
+
+Return newest-first message history (bounded to 100 items, cleared on restart). Localhost receives all messages; authenticated phones only receive messages sent by them, targeted at them, or broadcast to `'all'`.
+
+### `POST /api/messages`
+
+Send a text or clipboard message (max 64 KB UTF-8, non-empty).
+
+**Request body:**
+
+```json
+{ "id": "optional-uuid", "text": "Hello from Mac", "targetDeviceId": "device-uuid-or-all" }
+```
+
+- When called from localhost (Mac → Phone): requires at least one connected phone (`409` if none), validates `targetDeviceId` if specified (`404` if offline), emits `message:received` to target device sockets + `'renderer'`.
+- When called from an authenticated phone (Phone → Mac): derives `deviceId` / `deviceName` from session + `deviceStore`, emits `message:received` to `'renderer'` + sender's sockets.
+
+### `DELETE /api/messages`
+
+Clear in-memory message history (localhost-only, returns `403` for non-loopback callers). Emits `messages:cleared` to `'renderer'` and `'phones-auth'`.
+
+---
+
 ## Browser Routes
 
 ### `GET /`
@@ -228,19 +253,21 @@ Returns 403 for non-localhost callers.
 
 ### Server → Client
 
-| Event                | Payload                                                    | Description                                                    |
-| -------------------- | ---------------------------------------------------------- | -------------------------------------------------------------- |
-| `file:received`      | `{ id, name, size, receivedAt }`                           | New file uploaded by phone                                     |
-| `file:removed`       | `{ id }`                                                   | File deleted from disk                                         |
-| `files:reset`        | `{ files[] }`                                              | Download folder changed — full file list reset                 |
-| `server:connections` | `{ count, devices[] }`                                     | Phone connection count changed                                 |
-| `upload:progress`    | `{ uploadId, filename, pct, received, total }`             | Upload progress update                                         |
-| `upload:error`       | `{ message, code }`                                        | Upload failed server-side (disk full, permission denied, etc.) |
-| `file:push`          | `{ token, name, size, createdAt, expiresAt, downloadUrl }` | Mac pushed a file to this phone (or `'all'`)                   |
-| `push:progress`      | `{ token, name, pct, sent, total, deviceId, deviceName }`  | Mac → phone download streaming progress (1s throttled)         |
-| `push:status`        | `{ token, status, deviceId, deviceName }`                  | Push state update (`'downloaded'` or `'waiting'` on abort)     |
-| `push:cancelled`     | `{ token }`                                                | Mac cancelled an active push offer                             |
-| `server:stopping`    | `{}`                                                       | Server about to shut down                                      |
+| Event                | Payload                                                                 | Description                                                    |
+| -------------------- | ----------------------------------------------------------------------- | -------------------------------------------------------------- |
+| `file:received`      | `{ id, name, size, receivedAt }`                                        | New file uploaded by phone                                     |
+| `file:removed`       | `{ id }`                                                                | File deleted from disk                                         |
+| `files:reset`        | `{ files[] }`                                                           | Download folder changed — full file list reset                 |
+| `server:connections` | `{ count, devices[] }`                                                  | Phone connection count changed                                 |
+| `upload:progress`    | `{ uploadId, filename, pct, received, total }`                          | Upload progress update                                         |
+| `upload:error`       | `{ message, code }`                                                     | Upload failed server-side (disk full, permission denied, etc.) |
+| `file:push`          | `{ token, name, size, createdAt, expiresAt, downloadUrl }`              | Mac pushed a file to this phone (or `'all'`)                   |
+| `push:progress`      | `{ token, name, pct, sent, total, deviceId, deviceName }`               | Mac → phone download streaming progress (1s throttled)         |
+| `push:status`        | `{ token, status, deviceId, deviceName }`                               | Push state update (`'downloaded'` or `'waiting'` on abort)     |
+| `push:cancelled`     | `{ token }`                                                             | Mac cancelled an active push offer                             |
+| `message:received`   | `{ id, text, sender, deviceId, deviceName, targetDeviceId, createdAt }` | New text/clipboard message routed to target + renderer         |
+| `messages:cleared`   | `{}`                                                                    | Message history cleared from localhost                         |
+| `server:stopping`    | `{}`                                                                    | Server about to shut down                                      |
 
 ### Auth
 

@@ -18,6 +18,7 @@ import { seedFromDisk, watchUploadDir, changeWatchDir } from './store/fileStore.
 import { createFilesRouter } from './routes/files.js';
 import { createInfoRouter } from './routes/info.js';
 import { createPushRouter } from './routes/push.js';
+import { createMessagesRouter } from './routes/messages.js';
 import {
   PIN_LENGTH,
   SESSION_CODE,
@@ -146,6 +147,7 @@ export function createApp(io: SocketIOServer, httpServer: HttpServer): Express {
   app.use('/api', createFilesRouter());
   app.use('/api', createInfoRouter());
   app.use('/api', createPushRouter(io));
+  app.use('/api', createMessagesRouter(io));
 
   // Connected devices list — Electron only (localhost-only)
   app.get('/api/devices', (req: Request, res: Response) => {

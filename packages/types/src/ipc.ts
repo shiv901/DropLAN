@@ -42,6 +42,10 @@ export interface IpcInvokeChannels {
   'app:selectFolder': void;
   /** Open native multi-file picker — returns selected absolute paths */
   'app:selectFiles': void;
+  /** Read plain text from the system clipboard */
+  'app:readClipboard': void;
+  /** Write plain text to the system clipboard */
+  'app:writeClipboard': string;
   /** Returns whether "Open at Login" is currently enabled */
   'app:getLoginItemEnabled': void;
 }

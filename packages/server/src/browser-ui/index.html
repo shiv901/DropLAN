@@ -590,6 +590,171 @@
         color: var(--text);
         border-color: var(--text-muted);
       }
+
+      /* ── Bidirectional Messages ──────────────────────────────────────── */
+      #messages-section {
+        margin-bottom: 20px;
+      }
+
+      #msg-byte-info {
+        font-size: 11px;
+        color: var(--text-muted);
+        font-variant-numeric: tabular-nums;
+      }
+
+      #msg-byte-info.over {
+        color: var(--error);
+        font-weight: 600;
+      }
+
+      #msg-composer {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        margin-bottom: 10px;
+      }
+
+      #msg-input {
+        width: 100%;
+        padding: 10px 12px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border);
+        background: var(--surface);
+        color: var(--text);
+        font-family: inherit;
+        font-size: 13px;
+        line-height: 1.45;
+        resize: vertical;
+        min-height: 60px;
+      }
+
+      #msg-input:focus {
+        outline: none;
+        border-color: var(--accent);
+      }
+
+      .msg-composer-footer {
+        display: flex;
+        justify-content: flex-end;
+      }
+
+      #msg-send-btn {
+        background: var(--accent);
+        color: #fff;
+        border: none;
+        border-radius: 8px;
+        padding: 8px 16px;
+        font-family: inherit;
+        font-size: 12.5px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: background 0.15s, opacity 0.15s;
+      }
+
+      #msg-send-btn:hover:not(:disabled) {
+        background: var(--accent-hover);
+      }
+
+      #msg-send-btn:disabled {
+        opacity: 0.4;
+        cursor: not-allowed;
+      }
+
+      #msg-feed {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        max-height: 260px;
+        overflow-y: auto;
+      }
+
+      .msg-empty {
+        font-size: 12px;
+        color: var(--text-muted);
+        padding: 10px 12px;
+        border: 1px dashed var(--border);
+        border-radius: var(--radius-sm);
+        text-align: center;
+      }
+
+      .msg-item {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        padding: 10px 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        animation: fadein 0.2s ease;
+      }
+
+      .msg-item--sent {
+        border-left: 3px solid var(--accent);
+      }
+
+      .msg-item--received {
+        border-left: 3px solid var(--success);
+        background: rgba(52, 211, 153, 0.06);
+      }
+
+      .msg-item-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      .msg-item-meta {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 11px;
+        color: var(--text-muted);
+      }
+
+      .msg-item-dir {
+        font-weight: 600;
+        padding: 2px 7px;
+        border-radius: 999px;
+      }
+
+      .msg-item--sent .msg-item-dir {
+        background: rgba(124, 109, 250, 0.16);
+        color: var(--accent-hover);
+      }
+
+      .msg-item--received .msg-item-dir {
+        background: rgba(52, 211, 153, 0.16);
+        color: var(--success);
+      }
+
+      .msg-copy-btn {
+        background: none;
+        border: 1px solid var(--border);
+        color: var(--text-muted);
+        border-radius: 6px;
+        padding: 4px 10px;
+        font-family: inherit;
+        font-size: 11.5px;
+        font-weight: 600;
+        cursor: pointer;
+        flex-shrink: 0;
+      }
+
+      .msg-copy-btn.copied {
+        border-color: var(--success);
+        color: var(--success);
+      }
+
+      .msg-item-body {
+        margin: 0;
+        font-family: inherit;
+        font-size: 13px;
+        line-height: 1.45;
+        color: var(--text);
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
     </style>
   </head>
   <body>
@@ -636,6 +801,26 @@
         </h3>
       </div>
       <div id="incoming-list"></div>
+    </section>
+
+    <!-- Bidirectional Text & Clipboard Messages -->
+    <section id="messages-section">
+      <div class="section-header">
+        <h3>
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+          </svg>
+          Messages &amp; Clipboard
+        </h3>
+        <span id="msg-byte-info">Max 64 KB</span>
+      </div>
+      <div id="msg-composer">
+        <textarea id="msg-input" rows="2" placeholder="Send text to Mac…"></textarea>
+        <div class="msg-composer-footer">
+          <button type="button" id="msg-send-btn" disabled>Send Text</button>
+        </div>
+      </div>
+      <div id="msg-feed"></div>
     </section>
 
     <!-- Files available for download -->
@@ -902,6 +1087,190 @@
       }
 
       loadPendingPushes();
+
+      /* ------------------------------------------------------------------ */
+      /*  Bidirectional Text & Clipboard                                     */
+      /* ------------------------------------------------------------------ */
+      const MAX_MESSAGE_BYTES = 65536;
+      const msgInput = document.getElementById('msg-input');
+      const msgSendBtn = document.getElementById('msg-send-btn');
+      const msgByteInfo = document.getElementById('msg-byte-info');
+      const msgFeed = document.getElementById('msg-feed');
+      const messageList = [];
+
+      function getUtf8Bytes(str) {
+        return new TextEncoder().encode(str).length;
+      }
+
+      async function copyTextToClipboard(text) {
+        if (navigator.clipboard && window.isSecureContext) {
+          try {
+            await navigator.clipboard.writeText(text);
+            return true;
+          } catch {
+            // Fall through to execCommand fallback on permission failure
+          }
+        }
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.top = '-9999px';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.setSelectionRange(0, text.length);
+        let copied = false;
+        try {
+          copied = document.execCommand('copy');
+        } catch {
+          copied = false;
+        }
+        document.body.removeChild(ta);
+        return copied;
+      }
+
+      function formatMessageClock(iso) {
+        const d = new Date(iso);
+        if (Number.isNaN(d.getTime())) return '';
+        return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      }
+
+      function renderMessages() {
+        if (!msgFeed) return;
+        msgFeed.innerHTML = '';
+        if (messageList.length === 0) {
+          const empty = document.createElement('div');
+          empty.className = 'msg-empty';
+          empty.textContent = 'No messages yet — send text to Mac or wait for clipboard from Mac.';
+          msgFeed.appendChild(empty);
+          return;
+        }
+
+        messageList.forEach((msg) => {
+          const isSent = msg.sender === 'phone';
+          const card = document.createElement('div');
+          card.className = `msg-item ${isSent ? 'msg-item--sent' : 'msg-item--received'}`;
+
+          const header = document.createElement('div');
+          header.className = 'msg-item-header';
+
+          const meta = document.createElement('div');
+          meta.className = 'msg-item-meta';
+
+          const dir = document.createElement('span');
+          dir.className = 'msg-item-dir';
+          dir.textContent = isSent ? 'Sent to Mac' : 'From Mac';
+
+          const time = document.createElement('span');
+          time.textContent = formatMessageClock(msg.createdAt);
+
+          meta.appendChild(dir);
+          meta.appendChild(time);
+
+          const copyBtn = document.createElement('button');
+          copyBtn.type = 'button';
+          copyBtn.className = 'msg-copy-btn';
+          copyBtn.textContent = 'Copy';
+          copyBtn.addEventListener('click', async () => {
+            const ok = await copyTextToClipboard(msg.text);
+            if (!ok) {
+              showToast('Copy failed — tap text to copy manually', 'error');
+              return;
+            }
+            copyBtn.classList.add('copied');
+            copyBtn.textContent = 'Copied';
+            setTimeout(() => {
+              copyBtn.classList.remove('copied');
+              copyBtn.textContent = 'Copy';
+            }, 1500);
+          });
+
+          header.appendChild(meta);
+          header.appendChild(copyBtn);
+
+          const body = document.createElement('pre');
+          body.className = 'msg-item-body';
+          body.textContent = msg.text;
+
+          card.appendChild(header);
+          card.appendChild(body);
+          msgFeed.appendChild(card);
+        });
+      }
+
+      function upsertMessage(msg) {
+        if (!msg || !msg.id) return;
+        if (messageList.some((m) => m.id === msg.id)) return;
+        messageList.unshift(msg);
+        if (messageList.length > 100) messageList.length = 100;
+        renderMessages();
+      }
+
+      async function loadMessages() {
+        try {
+          const res = await fetch('/api/messages');
+          if (!res.ok) return;
+          const data = await res.json();
+          const incoming = Array.isArray(data.messages) ? data.messages : [];
+          messageList.length = 0;
+          incoming.forEach((m) => {
+            if (m && m.id && !messageList.some((x) => x.id === m.id)) {
+              messageList.push(m);
+            }
+          });
+          renderMessages();
+        } catch {
+          // Ignore transient fetch errors
+        }
+      }
+
+      function updateComposerState() {
+        if (!msgInput || !msgSendBtn || !msgByteInfo) return;
+        const val = msgInput.value;
+        const bytes = getUtf8Bytes(val);
+        const over = bytes > MAX_MESSAGE_BYTES;
+        msgByteInfo.textContent =
+          bytes > 0 ? `${(bytes / 1024).toFixed(1)} / 64 KB` : 'Max 64 KB';
+        msgByteInfo.classList.toggle('over', over);
+        msgSendBtn.disabled = !val.trim() || over || msgSendBtn.dataset.sending === 'true';
+      }
+
+      async function sendPhoneMessage() {
+        if (!msgInput || !msgSendBtn) return;
+        const text = msgInput.value;
+        if (!text.trim() || getUtf8Bytes(text) > MAX_MESSAGE_BYTES) return;
+        msgSendBtn.dataset.sending = 'true';
+        updateComposerState();
+        const id =
+          typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+            ? crypto.randomUUID()
+            : `msg-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        try {
+          const res = await fetch('/api/messages', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id, text }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            showToast(data.error || 'Failed to send message', 'error');
+            return;
+          }
+          msgInput.value = '';
+          if (data.message) upsertMessage(data.message);
+        } catch {
+          showToast('Network error sending message', 'error');
+        } finally {
+          delete msgSendBtn.dataset.sending;
+          updateComposerState();
+        }
+      }
+
+      if (msgInput) msgInput.addEventListener('input', updateComposerState);
+      if (msgSendBtn) msgSendBtn.addEventListener('click', sendPhoneMessage);
+      renderMessages();
+      loadMessages();
 
       /* ------------------------------------------------------------------ */
       /*  Upload                                                              */
@@ -1634,6 +2003,7 @@
             hideReconnectOverlay();
             loadFiles(); // refresh file list from new server state
             loadPendingPushes(); // sync any pushes missed while disconnected
+            loadMessages(); // sync any messages missed while disconnected
             const zone = document.getElementById('drop-zone');
             const input = document.getElementById('file-input');
             if (zone && zone.dataset.stoppedByServer !== 'true') {
@@ -1664,6 +2034,8 @@
               zone.dataset.stoppedByServer = 'true';
             }
             if (input) input.disabled = true;
+            if (msgInput) msgInput.disabled = true;
+            if (msgSendBtn) msgSendBtn.disabled = true;
 
             showToast('Server stopped — uploads disabled', 'error');
             const toast = document.getElementById('toast');
@@ -1686,6 +2058,18 @@
 
           sock.on('push:cancelled', ({ token }) => {
             removeIncoming(token);
+          });
+
+          sock.on('message:received', (msg) => {
+            upsertMessage(msg);
+            if (msg && msg.sender === 'mac') {
+              showToast('New text from Mac', 'success');
+            }
+          });
+
+          sock.on('messages:cleared', () => {
+            messageList.length = 0;
+            renderMessages();
           });
 
         };
