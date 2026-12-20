@@ -1,3 +1,5 @@
+export type UiVersion = 'v1' | 'v2';
+
 /**
  * AppSettings — persisted to ~/Library/Application Support/DropLAN/settings.json
  */
@@ -12,4 +14,6 @@ export interface AppSettings {
    * Changes take effect on next server restart.
    */
   pinLength: 0 | 4 | 6;
+  /** Active interface version ('v1' = Classic, 'v2' = Clean) */
+  uiVersion: UiVersion;
 }

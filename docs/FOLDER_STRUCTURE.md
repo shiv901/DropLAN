@@ -28,14 +28,19 @@ droplan/
 │   │   │   │   ├── socketRooms.ts ← Socket.IO room routing helpers
 │   │   │   │   └── streamFile.ts  ← shared HTTP Range streaming helper
 │   │   │   └── browser-ui/
-│   │   │       ├── index.html     ← phone upload page (vanilla HTML/JS/CSS)
+│   │   │       ├── index.html     ← V1 phone web UI (vanilla HTML/JS/CSS)
+│   │   │       ├── v2.html        ← V2 mobile-first bottom-nav phone UI
 │   │   │       └── auth.html      ← phone PIN entry page
 │   │   └── package.json           ← build: tsc && cp -r src/browser-ui/. dist/
 │   │
 │   ├── client/
 │   │   ├── src/
-│   │   │   ├── App.tsx            ← root component, IPC poll, socket init, unread badge
+│   │   │   ├── App.tsx            ← V1/V2 shell switcher + shared modals
+│   │   │   ├── hooks/
+│   │   │   │   └── useDropLanController.ts ← shared state, Socket.IO & transfer logic
 │   │   │   ├── components/
+│   │   │   │   ├── v1/V1DesktopApp.tsx ← preserved V1 classic desktop shell
+│   │   │   │   ├── v2/V2DesktopApp.tsx ← clean V2 desktop shell
 │   │   │   │   ├── DropLANLogo.tsx ← SVG brand mark
 │   │   │   │   ├── FileTypeIcon.tsx ← Lucide file-category badge icons
 │   │   │   │   ├── QRPanel.tsx    ← QR image, PIN digit display, device count badge

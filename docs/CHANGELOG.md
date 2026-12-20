@@ -4,6 +4,17 @@ All notable changes in chronological order. Most recent first.
 
 ---
 
+## [0.11.0] — 2026-12-21 — Parallel V2 UI Redesign (`feature/ui-v2`)
+
+### Added
+
+- **V1 Isolation & Shared Controller (`packages/client`)**: Extracted all desktop state, Socket.IO handlers, chunked/push transfer tracking, and messaging callbacks into `hooks/useDropLanController.ts` and preserved V1 presentation cleanly in `components/v1/V1DesktopApp.tsx`.
+- **Interface Version Switcher (`packages/types`, `packages/electron`, `packages/server`, `SettingsDrawer.tsx`)**: Added persisted `uiVersion` (`'v1'` — Classic | `'v2'` — Clean) in `settings.json`, localhost-only `GET /api/admin/ui-version` & `POST /api/admin/set-ui-version`, and live shell switching without restarting the server, resetting sessions, or interrupting active transfers.
+- **V2 Mac Desktop UI (`components/v2/V2DesktopApp.tsx`)**: Streamlined connection sidebar (QR, online count, PIN digits, URL + copy, live connected device list & online status, host/folder footer) and uncluttered Files / Messages workspace.
+- **V2 Mobile Browser UI (`packages/server/src/browser-ui/v2.html`)**: Added 3-tab bottom-navigation mobile layout (**Send Files**, **Messages** with **Send Text** + **Send Clipboard**, **Get Files**) with safe-area padding, keyboard-aware bottom-bar hiding, connection status pill, and full chunked upload/push/message compatibility.
+
+---
+
 ## [0.10.0] — 2026-12-20 — Bidirectional Text & Clipboard Sharing (Mac ↔ Phone)
 
 ### Added

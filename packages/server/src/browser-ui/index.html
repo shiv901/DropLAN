@@ -1427,14 +1427,14 @@
 
       function getSelectedTextWithin(el) {
         const sel = window.getSelection();
-        if (!sel || sel.rangeCount === 0 || sel.isCollapsed || !el) return '';
+        if (!sel || sel.rangeCount === 0 || sel.isCollapsed || !el) return { text: '', rect: null };
         for (let i = 0; i < sel.rangeCount; i++) {
           const r = sel.getRangeAt(i);
           if (el.contains(r.commonAncestorContainer)) {
-            return sel.toString();
+            return { text: sel.toString(), rect: r.getBoundingClientRect() };
           }
         }
-        return '';
+        return { text: '', rect: null };
       }
 
       function closeMsgContextMenu() {
@@ -1447,16 +1447,30 @@
 
       function openMsgContextMenu(msg, bodyEl, x, y) {
         if (!msgContextMenu) return;
+        const selInfo = getSelectedTextWithin(bodyEl);
         ctxTargetMsg = msg;
-        ctxSelectedText = getSelectedTextWithin(bodyEl);
+        ctxSelectedText = selInfo.text;
         if (msgCtxCopySelectedBtn) {
           msgCtxCopySelectedBtn.disabled = !ctxSelectedText;
         }
         msgContextMenu.classList.add('visible');
         msgContextMenu.setAttribute('aria-hidden', 'false');
         const rect = msgContextMenu.getBoundingClientRect();
-        const clampedX = Math.max(8, Math.min(x, window.innerWidth - rect.width - 8));
-        const clampedY = Math.max(8, Math.min(y, window.innerHeight - rect.height - 8));
+
+        let targetX = x;
+        let targetY = y + 24;
+        if (selInfo.text && selInfo.rect && (selInfo.rect.width > 0 || selInfo.rect.height > 0)) {
+          targetX = selInfo.rect.left;
+          targetY = selInfo.rect.bottom + 46;
+          if (targetY + rect.height > window.innerHeight - 10) {
+            targetY = selInfo.rect.top - rect.height - 16;
+          }
+        } else if (targetY + rect.height > window.innerHeight - 10) {
+          targetY = y - rect.height - 16;
+        }
+
+        const clampedX = Math.max(8, Math.min(targetX, window.innerWidth - rect.width - 8));
+        const clampedY = Math.max(8, Math.min(targetY, window.innerHeight - rect.height - 8));
         msgContextMenu.style.left = `${clampedX}px`;
         msgContextMenu.style.top = `${clampedY}px`;
       }
@@ -1492,6 +1506,24 @@
           closeMsgContextMenu();
         }
       });
+
+      document.addEventListener(
+        'touchstart',
+        (e) => {
+          if (
+            msgContextMenu &&
+            msgContextMenu.classList.contains('visible') &&
+            !msgContextMenu.contains(e.target)
+          ) {
+            closeMsgContextMenu();
+          }
+        },
+        { passive: true }
+      );
+
+      if (msgFeed) {
+        msgFeed.addEventListener('scroll', closeMsgContextMenu, { passive: true });
+      }
 
       document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') {

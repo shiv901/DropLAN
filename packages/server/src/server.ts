@@ -2,6 +2,7 @@ import express, { type Express, type Request, type Response } from 'express';
 import { createServer, type Server as HttpServer } from 'http';
 import { Server as SocketIOServer } from 'socket.io';
 import { join, dirname } from 'path';
+import { existsSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { randomUUID } from 'crypto';
 import { Bonjour } from 'bonjour-service';
@@ -198,9 +199,62 @@ export function createApp(io: SocketIOServer, httpServer: HttpServer): Express {
   // ── Browser UI routing ────────────────────────────────────────────────────
 
   const uploadPagePath = join(serverDir, 'browser-ui', 'index.html');
+  const uploadPageV2Path = join(serverDir, 'browser-ui', 'v2.html');
   const authPagePath = join(serverDir, 'browser-ui', 'auth.html');
+  let activeUiVersion: 'v1' | 'v2' = process.env['UI_VERSION'] === 'v1' ? 'v1' : 'v2';
+
+  app.get('/api/admin/ui-version', (req: Request, res: Response) => {
+    if (!isLocalhost(req.ip)) {
+      res.status(403).json({ error: 'Forbidden' });
+      return;
+    }
+    res.json({ uiVersion: activeUiVersion });
+  });
+
+  app.post('/api/admin/set-ui-version', (req: Request, res: Response) => {
+    if (!isLocalhost(req.ip)) {
+      res.status(403).json({ error: 'Forbidden' });
+      return;
+    }
+    const { uiVersion } = (req.body ?? {}) as { uiVersion?: string };
+    if (uiVersion !== 'v1' && uiVersion !== 'v2') {
+      res.status(400).json({ error: "uiVersion must be 'v1' or 'v2'" });
+      return;
+    }
+    activeUiVersion = uiVersion;
+    res.json({ ok: true, uiVersion: activeUiVersion });
+  });
 
   app.use('/fonts', express.static(join(serverDir, 'browser-ui', 'fonts'), { maxAge: '1d' }));
+
+  const socketClientBundled = join(serverDir, 'browser-ui', 'socket.io.min.js');
+  const socketClientRootNodeModules = join(
+    serverDir,
+    '..',
+    '..',
+    '..',
+    'node_modules',
+    'socket.io',
+    'client-dist',
+    'socket.io.min.js'
+  );
+  const socketClientWorkspaceNodeModules = join(
+    serverDir,
+    '..',
+    '..',
+    'node_modules',
+    'socket.io',
+    'client-dist',
+    'socket.io.min.js'
+  );
+  app.get('/vendor/socket.io.min.js', (_req: Request, res: Response) => {
+    const file = existsSync(socketClientBundled)
+      ? socketClientBundled
+      : existsSync(socketClientRootNodeModules)
+        ? socketClientRootNodeModules
+        : socketClientWorkspaceNodeModules;
+    res.sendFile(file);
+  });
 
   app.get('/', (req: Request, res: Response) => {
     // Auto-auth: phone opened QR code URL which includes ?c=PIN
@@ -224,10 +278,16 @@ export function createApp(io: SocketIOServer, httpServer: HttpServer): Express {
       recordAuthFailure(req.ip);
     }
 
-    // Returning device with a valid session → show upload page
+    // Returning device with a valid session → show upload page (V1 or V2)
     const sessionToken = getSessionFromCookie(req.headers.cookie);
     if (sessionToken && isValidSession(sessionToken)) {
-      res.sendFile(uploadPagePath);
+      const uiQuery = req.query['ui'];
+      const requestedVersion = uiQuery === 'v1' || uiQuery === 'v2' ? uiQuery : activeUiVersion;
+      const targetPage =
+        requestedVersion === 'v2' && existsSync(uploadPageV2Path)
+          ? uploadPageV2Path
+          : uploadPagePath;
+      res.sendFile(targetPage);
     } else {
       // No session → show PIN entry page
       res.sendFile(authPagePath);
@@ -257,44 +317,8 @@ export function createApp(io: SocketIOServer, httpServer: HttpServer): Express {
  *   server-level 'upgrade' event (WebSocket) and by overriding the request handler internally
  *   for /socket.io/* paths — Express never sees those requests.
  */
-export async function startServer(): Promise<{
-  server: ReturnType<typeof createServer>;
-  io: SocketIOServer;
-  port: number;
-}> {
-  // Use a mutable handler reference so we can pass a function to createServer()
-  // upfront (before the Express app exists) and then swap it in once io is ready.
-  // This avoids the chicken-and-egg: createServer needs a handler, createApp needs io,
-  // io needs server. With this pattern Socket.IO intercepts /socket.io/* internally
-  // before Express ever sees those requests — no ERR_HTTP_HEADERS_SENT.
-  let handler: express.Express | null = null;
-
-  const server = createServer((req, res) => {
-    if (handler) {
-      handler(req, res);
-    } else {
-      res.writeHead(503);
-      res.end('Starting…');
-    }
-  });
-  // Disable Node's 5-min requestTimeout & socket timeout for multi-GB LAN uploads;
-  // raise keepAliveTimeout above Safari's reuse window to avoid half-closed sockets.
-  server.requestTimeout = 0;
-  server.timeout = 0;
-  server.keepAliveTimeout = 65_000;
-  server.headersTimeout = 66_000;
-
-  // Socket.IO — attaches to the HTTP server
-  const io = new SocketIOServer(server, {
-    cors: { origin: '*', methods: ['GET', 'POST'] },
-  });
-
-  // Build the real Express app (needs io for emitting socket events in routes)
-  const app = createApp(io, server);
-
-  // Swap in the real handler — from this point all non-socket.io HTTP requests go to Express
-  handler = app;
-
+/** Attach DropLAN Socket.IO auth middleware and connection handlers */
+export function attachSocketHandlers(io: SocketIOServer): void {
   // Socket.IO auth middleware — phone sockets are accepted at socket level.
   // Device registration is gated on session cookie in the connection handler.
   // Unauthenticated phones can receive broadcast events (server:stopping etc.)
@@ -369,6 +393,47 @@ export async function startServer(): Promise<{
       }
     });
   });
+}
+
+export async function startServer(): Promise<{
+  server: ReturnType<typeof createServer>;
+  io: SocketIOServer;
+  port: number;
+}> {
+  // Use a mutable handler reference so we can pass a function to createServer()
+  // upfront (before the Express app exists) and then swap it in once io is ready.
+  // This avoids the chicken-and-egg: createServer needs a handler, createApp needs io,
+  // io needs server. With this pattern Socket.IO intercepts /socket.io/* internally
+  // before Express ever sees those requests — no ERR_HTTP_HEADERS_SENT.
+  let handler: express.Express | null = null;
+
+  const server = createServer((req, res) => {
+    if (handler) {
+      handler(req, res);
+    } else {
+      res.writeHead(503);
+      res.end('Starting…');
+    }
+  });
+  // Disable Node's 5-min requestTimeout & socket timeout for multi-GB LAN uploads;
+  // raise keepAliveTimeout above Safari's reuse window to avoid half-closed sockets.
+  server.requestTimeout = 0;
+  server.timeout = 0;
+  server.keepAliveTimeout = 65_000;
+  server.headersTimeout = 66_000;
+
+  // Socket.IO — attaches to the HTTP server
+  const io = new SocketIOServer(server, {
+    cors: { origin: '*', methods: ['GET', 'POST'] },
+  });
+
+  // Build the real Express app (needs io for emitting socket events in routes)
+  const app = createApp(io, server);
+
+  // Swap in the real handler — from this point all non-socket.io HTTP requests go to Express
+  handler = app;
+
+  attachSocketHandlers(io);
 
   return new Promise((resolve, reject) => {
     server.listen(config.server.port, '0.0.0.0', () => {
