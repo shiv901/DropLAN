@@ -457,8 +457,16 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
                 socket={socket}
                 disabled={isStopped}
                 canSendToPhone={connectedDevices > 0}
+                enableMultiSelect={true}
                 onOpenFolder={() => void window.electron?.invoke('app:openDownloadFolder')}
                 onSendToPhone={(diskPath) => startSendToPhone([diskPath])}
+                onSendManyToPhone={(diskPaths) => startSendToPhone(diskPaths)}
+                onDeleteResult={({ total, deletedCount, failed }) => {
+                  if (failed.length > 0) {
+                    const names = failed.map((f) => f.name).join(', ');
+                    showError(`Moved ${deletedCount} of ${total} files to Trash. Failed: ${names}`);
+                  }
+                }}
               />
             </div>
           )}

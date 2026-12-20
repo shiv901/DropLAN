@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { ReceivedFile } from '@droplan/types';
-import { filterAndSortFiles, isMediaThumbnailSupported } from './FileList';
+import {
+  applyRowSelection,
+  deleteFilesBatch,
+  filterAndSortFiles,
+  isMediaThumbnailSupported,
+  toggleSelectAllVisible,
+} from './FileList';
 
 const SAMPLE_FILES: ReceivedFile[] = [
   {
@@ -66,5 +72,57 @@ describe('filterAndSortFiles', () => {
     expect(isMediaThumbnailSupported('clip.mov')).toBe(true);
     expect(isMediaThumbnailSupported('report.pdf')).toBe(false);
     expect(isMediaThumbnailSupported('noext')).toBe(false);
+  });
+});
+
+describe('multi-select and batch delete helpers', () => {
+  const ORDER = ['1', '2', '3', '4'];
+
+  it('supports plain click, Cmd-toggle, Shift range select, and Select All', () => {
+    const s1 = applyRowSelection({
+      orderedIds: ORDER,
+      selectedIds: new Set(),
+      anchorId: null,
+      clickedId: '1',
+    });
+    expect([...s1.selectedIds]).toEqual(['1']);
+    expect(s1.anchorId).toBe('1');
+
+    const s2 = applyRowSelection({
+      orderedIds: ORDER,
+      selectedIds: s1.selectedIds,
+      anchorId: s1.anchorId,
+      clickedId: '3',
+      shiftKey: true,
+    });
+    expect([...s2.selectedIds]).toEqual(['1', '2', '3']);
+
+    const s3 = applyRowSelection({
+      orderedIds: ORDER,
+      selectedIds: s2.selectedIds,
+      anchorId: s2.anchorId,
+      clickedId: '2',
+      metaKey: true,
+    });
+    expect([...s3.selectedIds]).toEqual(['1', '3']);
+
+    const all = toggleSelectAllVisible(ORDER, s3.selectedIds);
+    expect([...all]).toEqual(['1', '3', '2', '4']);
+    const none = toggleSelectAllVisible(ORDER, all);
+    expect([...none]).toEqual([]);
+  });
+
+  it('continues batch delete past failures and returns partial counts', async () => {
+    const res = await deleteFilesBatch(
+      [
+        { id: '1', name: 'a.txt' },
+        { id: '2', name: 'locked.txt' },
+        { id: '3', name: 'c.txt' },
+      ],
+      async (t) => (t.id === '2' ? { ok: false, error: 'Permission denied' } : { ok: true })
+    );
+    expect(res.total).toBe(3);
+    expect(res.deletedIds).toEqual(['1', '3']);
+    expect(res.failed).toEqual([{ id: '2', name: 'locked.txt', error: 'Permission denied' }]);
   });
 });

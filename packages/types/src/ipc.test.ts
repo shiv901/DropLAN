@@ -63,8 +63,9 @@ describe('IPC Types', () => {
       'app:showFileContextMenu',
       'app:getFileThumbnail',
       'app:validateDropPaths',
+      'app:trashFile',
     ];
-    expect(channels).toHaveLength(10);
+    expect(channels).toHaveLength(11);
   });
 
   it('should have correct IPC send channels', () => {

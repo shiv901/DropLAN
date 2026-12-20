@@ -67,12 +67,14 @@ export function createFilesRouter(): Router {
       return;
     }
 
-    // Delete from disk if it still exists
-    if (existsSync(file.diskPath)) {
+    // Skip unlinkSync when Electron main process already moved the file to macOS Trash
+    if (req.query['registryOnly'] !== '1' && existsSync(file.diskPath)) {
       try {
         unlinkSync(file.diskPath);
       } catch (err) {
         logger.warn(`Could not delete file from disk: ${file.diskPath}`, err);
+        res.status(500).json({ error: 'Could not delete file from disk' });
+        return;
       }
     }
 

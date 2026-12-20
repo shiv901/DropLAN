@@ -22,6 +22,7 @@ const EXPECTED_INVOKE_CHANNELS = [
   'app:showFileContextMenu',
   'app:getFileThumbnail',
   'app:validateDropPaths',
+  'app:trashFile',
 ] as const;
 
 const EXPECTED_SEND_CHANNELS = [

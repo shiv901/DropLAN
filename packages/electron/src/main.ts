@@ -22,7 +22,7 @@ import {
 import { basename, extname, join } from 'path';
 import { get as httpGet } from 'http';
 import { networkInterfaces, hostname, homedir } from 'os';
-import { readFileSync, writeFileSync, mkdirSync, realpathSync, statSync } from 'fs';
+import { readFileSync, writeFileSync, mkdirSync, realpathSync, statSync, existsSync } from 'fs';
 import QRCode from 'qrcode';
 import type { ServerStatusMessage, ServerInfo, AppSettings } from '@droplan/types';
 
@@ -308,9 +308,13 @@ function setupIpcHandlers(): void {
 
   ipcMain.handle(
     'app:showFileContextMenu',
-    (_event, args: { name: string; diskPath: string; canSendToPhone: boolean }) => {
+    (
+      _event,
+      args: { name: string; diskPath: string; canSendToPhone: boolean; selectedCount?: number }
+    ) => {
       if (!mainWindow || !args?.diskPath) return null;
       const win = mainWindow;
+      const count = args.selectedCount ?? 1;
       return new Promise<'send' | 'delete' | null>((resolve) => {
         let settled = false;
         const settle = (val: 'send' | 'delete' | null) => {
@@ -319,39 +323,73 @@ function setupIpcHandlers(): void {
           resolve(val);
         };
 
-        const menu = Menu.buildFromTemplate([
-          {
-            label: 'Open',
-            click: () => {
-              void shell.openPath(args.diskPath);
-              settle(null);
-            },
-          },
-          {
-            label: 'Reveal in Finder',
-            click: () => {
-              shell.showItemInFolder(args.diskPath);
-              settle(null);
-            },
-          },
-          { type: 'separator' },
-          {
-            label: 'Send to Phone',
-            enabled: args.canSendToPhone,
-            click: () => settle('send'),
-          },
-          { type: 'separator' },
-          {
-            label: 'Delete',
-            click: () => settle('delete'),
-          },
-        ]);
+        const template: Electron.MenuItemConstructorOptions[] =
+          count > 1
+            ? [
+                {
+                  label: `Send ${count} Files to Phone`,
+                  enabled: args.canSendToPhone,
+                  click: () => settle('send'),
+                },
+                { type: 'separator' },
+                {
+                  label: `Move ${count} Files to Trash`,
+                  click: () => settle('delete'),
+                },
+              ]
+            : [
+                {
+                  label: 'Open',
+                  click: () => {
+                    void shell.openPath(args.diskPath);
+                    settle(null);
+                  },
+                },
+                {
+                  label: 'Reveal in Finder',
+                  click: () => {
+                    shell.showItemInFolder(args.diskPath);
+                    settle(null);
+                  },
+                },
+                { type: 'separator' },
+                {
+                  label: 'Send to Phone',
+                  enabled: args.canSendToPhone,
+                  click: () => settle('send'),
+                },
+                { type: 'separator' },
+                {
+                  label: 'Move to Trash',
+                  click: () => settle('delete'),
+                },
+              ];
+
+        const menu = Menu.buildFromTemplate(template);
 
         menu.popup({
           window: win,
           callback: () => setTimeout(() => settle(null), 50),
         });
       });
+    }
+  );
+
+  ipcMain.handle(
+    'app:trashFile',
+    async (_event, filePath: string): Promise<{ ok: boolean; error?: string }> => {
+      if (typeof filePath !== 'string' || !filePath || filePath === '/' || filePath === homedir()) {
+        return { ok: false, error: 'Invalid file path' };
+      }
+      if (!existsSync(filePath)) {
+        return { ok: true };
+      }
+      try {
+        await shell.trashItem(filePath);
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : 'Failed to move to Trash' };
+      }
     }
   );
 

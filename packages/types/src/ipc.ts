@@ -48,12 +48,19 @@ export interface IpcInvokeChannels {
   'app:writeClipboard': string;
   /** Returns whether "Open at Login" is currently enabled */
   'app:getLoginItemEnabled': void;
-  /** Open a native right-click context menu for a received file row */
-  'app:showFileContextMenu': { name: string; diskPath: string; canSendToPhone: boolean };
+  /** Open a native right-click context menu for a single file or multi-file selection */
+  'app:showFileContextMenu': {
+    name: string;
+    diskPath: string;
+    canSendToPhone: boolean;
+    selectedCount?: number;
+  };
   /** Generate or fetch a small cached thumbnail data URL for image/video files */
   'app:getFileThumbnail': string;
   /** Validate dropped filesystem paths, separating regular files from directories/invalid items */
   'app:validateDropPaths': string[];
+  /** Move a received file to macOS Trash (recoverable) instead of permanent unlink */
+  'app:trashFile': string;
 }
 
 /**

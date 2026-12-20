@@ -2615,3 +2615,83 @@ button, input, select, textarea {
   background: rgba(124, 109, 250, 0.24);
   transform: scale(1.04);
 }
+
+.file-list-toolbar-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.file-select-all {
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
+}
+
+.file-checkbox {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.file-item--selected {
+  border-color: rgba(124, 109, 250, 0.55);
+  background: rgba(124, 109, 250, 0.12);
+}
+
+.file-batch-bar {
+  margin-top: 10px;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  border: 1px solid rgba(124, 109, 250, 0.4);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.file-batch-count {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.file-batch-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.file-batch-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 11px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface2);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.file-batch-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.file-batch-btn--primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.file-batch-btn--danger {
+  color: var(--error);
+  border-color: rgba(248, 113, 113, 0.4);
+}

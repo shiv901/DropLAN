@@ -29,6 +29,7 @@ const ALLOWED_INVOKE_CHANNELS: Set<keyof IpcInvokeChannels> = new Set([
   'app:showFileContextMenu',
   'app:getFileThumbnail',
   'app:validateDropPaths',
+  'app:trashFile',
 ]);
 
 /**
