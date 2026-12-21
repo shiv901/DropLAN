@@ -7,25 +7,34 @@
 
 import { Router, type Request, type Response } from 'express';
 import { unlinkSync, existsSync } from 'fs';
+import type { Server as SocketIOServer } from 'socket.io';
 import { listFiles, getFile, removeFile } from '../store/fileStore.js';
 import { streamFileWithRange } from '../utils/streamFile.js';
 import { isLocalhost } from '../middleware/requireAuth.js';
+import { AUTH_PHONES_ROOM, RENDERER_ROOM, emitToRooms } from '../utils/socketRooms.js';
 import { logger } from '../logger.js';
 
-export function createFilesRouter(): Router {
+export function createFilesRouter(io?: SocketIOServer): Router {
   const router = Router();
 
   /**
    * GET /api/files
-   * Returns the list of all received files
+   * Returns all received files; device attribution & diskPath are stripped for remote phones.
    */
-  router.get('/files', (_req: Request, res: Response) => {
+  router.get('/files', (req: Request, res: Response) => {
+    const local = isLocalhost(req.ip);
     const files = listFiles().map((f) => ({
       id: f.id,
       name: f.name,
       size: f.size,
       receivedAt: f.receivedAt,
-      diskPath: f.diskPath, // used by Electron app to reveal in Finder
+      ...(local
+        ? {
+            diskPath: f.diskPath,
+            ...(f.deviceId ? { deviceId: f.deviceId } : {}),
+            ...(f.deviceName ? { deviceName: f.deviceName } : {}),
+          }
+        : {}),
     }));
     res.json({ files });
   });
@@ -79,6 +88,9 @@ export function createFilesRouter(): Router {
     }
 
     removeFile(file.id);
+    if (io) {
+      emitToRooms(io, [RENDERER_ROOM, AUTH_PHONES_ROOM], 'file:removed', { id: file.id });
+    }
     logger.info(`File removed: ${file.name}`);
     res.json({ success: true });
   });

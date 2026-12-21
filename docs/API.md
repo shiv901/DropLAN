@@ -81,13 +81,15 @@ List all received files.
       "name": "photo.jpg",
       "size": 1048576,
       "receivedAt": "2026-06-27T10:00:00.000Z",
-      "diskPath": "/Users/user/Downloads/DropLAN/photo.jpg"
+      "diskPath": "/Users/user/Downloads/DropLAN/photo.jpg",
+      "deviceId": "dev-uuid",
+      "deviceName": "iPhone (Safari)"
     }
   ]
 }
 ```
 
-> `diskPath` is only useful in the Electron context (for Reveal in Finder).
+> `diskPath`, `deviceId`, and `deviceName` are returned **only to localhost callers** (`isLocalhost(req.ip)`) and stripped from remote phone responses. Disk-seeded files (startup or `fs.watch`) omit `deviceId`/`deviceName`.
 
 ### `GET /api/files/:id/download`
 
@@ -257,21 +259,21 @@ Read or switch active phone browser interface (`'v1'` → `index.html`, `'v2'` �
 
 ### Server → Client
 
-| Event                | Payload                                                                 | Description                                                    |
-| -------------------- | ----------------------------------------------------------------------- | -------------------------------------------------------------- |
-| `file:received`      | `{ id, name, size, receivedAt }`                                        | New file uploaded by phone                                     |
-| `file:removed`       | `{ id }`                                                                | File deleted from disk                                         |
-| `files:reset`        | `{ files[] }`                                                           | Download folder changed — full file list reset                 |
-| `server:connections` | `{ count, devices[] }`                                                  | Phone connection count changed                                 |
-| `upload:progress`    | `{ uploadId, filename, pct, received, total }`                          | Upload progress update                                         |
-| `upload:error`       | `{ message, code }`                                                     | Upload failed server-side (disk full, permission denied, etc.) |
-| `file:push`          | `{ token, name, size, createdAt, expiresAt, downloadUrl }`              | Mac pushed a file to this phone (or `'all'`)                   |
-| `push:progress`      | `{ token, name, pct, sent, total, deviceId, deviceName }`               | Mac → phone download streaming progress (1s throttled)         |
-| `push:status`        | `{ token, status, deviceId, deviceName }`                               | Push state update (`'downloaded'` or `'waiting'` on abort)     |
-| `push:cancelled`     | `{ token }`                                                             | Mac cancelled an active push offer                             |
-| `message:received`   | `{ id, text, sender, deviceId, deviceName, targetDeviceId, createdAt }` | New text/clipboard message routed to target + renderer         |
-| `messages:cleared`   | `{}`                                                                    | Message history cleared from localhost                         |
-| `server:stopping`    | `{}`                                                                    | Server about to shut down                                      |
+| Event                | Payload                                                                                             | Description                                                           |
+| -------------------- | --------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `file:received`      | `{ id, name, size, receivedAt }` (+ `deviceId`, `deviceName`, `diskPath` to `'renderer'` room only) | New file uploaded by phone (attribution stripped for `'phones-auth'`) |
+| `file:removed`       | `{ id }`                                                                                            | File deleted from disk                                                |
+| `files:reset`        | `{ files[] }`                                                                                       | Download folder changed — full file list reset                        |
+| `server:connections` | `{ count, devices[] }`                                                                              | Phone connection count changed                                        |
+| `upload:progress`    | `{ uploadId, filename, pct, received, total }`                                                      | Upload progress update                                                |
+| `upload:error`       | `{ message, code }`                                                                                 | Upload failed server-side (disk full, permission denied, etc.)        |
+| `file:push`          | `{ token, name, size, createdAt, expiresAt, downloadUrl }`                                          | Mac pushed a file to this phone (or `'all'`)                          |
+| `push:progress`      | `{ token, name, pct, sent, total, deviceId, deviceName }`                                           | Mac → phone download streaming progress (1s throttled)                |
+| `push:status`        | `{ token, status, deviceId, deviceName }`                                                           | Push state update (`'downloaded'` or `'waiting'` on abort)            |
+| `push:cancelled`     | `{ token }`                                                                                         | Mac cancelled an active push offer                                    |
+| `message:received`   | `{ id, text, sender, deviceId, deviceName, targetDeviceId, createdAt }`                             | New text/clipboard message routed to target + renderer                |
+| `messages:cleared`   | `{}`                                                                                                | Message history cleared from localhost                                |
+| `server:stopping`    | `{}`                                                                                                | Server about to shut down                                             |
 
 ### Auth
 

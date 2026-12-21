@@ -89,6 +89,36 @@ export interface SendMessagePayload {
   targetDeviceId?: string;
 }
 
+export type ActivityItemStatus = 'sending' | 'done' | 'failed' | 'waiting' | 'cancelled';
+
+export interface ActivityProgress {
+  pct: number;
+  speedBps?: number;
+  etaSec?: number;
+  sentBytes?: number;
+  totalBytes?: number;
+}
+
+export interface ActivityItem {
+  id: string;
+  kind: 'file' | 'text';
+  direction: 'received' | 'sent';
+  name?: string;
+  text?: string;
+  size?: number;
+  deviceId?: string;
+  deviceName?: string;
+  timestamp: string;
+  status: ActivityItemStatus;
+  progress?: ActivityProgress;
+  /** Source record reference (file id, message id, push token, upload id) */
+  sourceId: string;
+  sourceType: 'file' | 'message' | 'push' | 'upload';
+  diskPath?: string;
+  downloadedBy?: string;
+  fileRecord?: import('./ipc').ReceivedFile;
+}
+
 /**
  * Generic IPC message wrapper
  */

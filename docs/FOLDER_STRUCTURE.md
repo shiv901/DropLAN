@@ -37,17 +37,29 @@ droplan/
 │   │   ├── src/
 │   │   │   ├── App.tsx            ← V1/V2 shell switcher + shared modals
 │   │   │   ├── hooks/
-│   │   │   │   └── useDropLanController.ts ← shared state, Socket.IO & transfer logic
+│   │   │   │   ├── useDropLanController.ts ← shared state, Socket.IO & transfer logic
+│   │   │   │   └── useActivityFeed.ts      ← normalized V2 feed selector, sort & filters
+│   │   │   ├── utils/
+│   │   │   │   ├── fileActions.ts          ← shared Trash delete, reveal & Finder actions
+│   │   │   │   ├── targetResolver.ts       ← shared device target resolution (0/1/many)
+│   │   │   │   ├── time.ts                 ← relative timestamps, ETA & day separators
+│   │   │   │   └── url.ts                  ← safe http/https URL detection for text rows
 │   │   │   ├── components/
 │   │   │   │   ├── v1/V1DesktopApp.tsx ← preserved V1 classic desktop shell
-│   │   │   │   ├── v2/V2DesktopApp.tsx ← clean V2 desktop shell
+│   │   │   │   ├── v2/
+│   │   │   │   │   ├── V2DesktopApp.tsx    ← clean V2 desktop shell (unified feed + composer)
+│   │   │   │   │   ├── CollapsibleQrCard.tsx ← compact Connect card w/ 30s auto-hiding QR drawer
+│   │   │   │   │   ├── FeedFilters.tsx     ← All/Files/Text filter, search & overflow menu
+│   │   │   │   │   ├── ActivityFeed.tsx    ← chronological log, pagination & file multi-select
+│   │   │   │   │   ├── ActivityItemRow.tsx ← left/right file, text, push & upload cards
+│   │   │   │   │   └── Composer.tsx        ← bottom text/clipboard/attach & drop bar
 │   │   │   │   ├── DropLANLogo.tsx ← SVG brand mark
 │   │   │   │   ├── DropOverlay.tsx ← full-window V2 Finder drag-and-drop overlay
 │   │   │   │   ├── FileTypeIcon.tsx ← Lucide file-category badge icons
 │   │   │   │   ├── QRPanel.tsx    ← QR image, PIN digit display, device count badge
-│   │   │   │   ├── FileList.tsx   ← file list with sort/filter, thumbnails, multi-select & batch Trash
+│   │   │   │   ├── FileList.tsx   ← V1 file list with sort/filter, thumbnails, multi-select & batch Trash
 │   │   │   │   ├── SendToPhoneModal.tsx ← device picker modal for Mac → phone push
-│   │   │   │   ├── MessagesPanel.tsx    ← bidirectional text & clipboard panel
+│   │   │   │   ├── MessagesPanel.tsx    ← V1 bidirectional text & clipboard panel
 │   │   │   │   ├── StatusBar.tsx  ← top bar (server status, stop button)
 │   │   │   │   ├── ToastContainer.tsx   ← stackable focus-aware toast notifications
 │   │   │   │   └── UploadQueueSummary.tsx ← compact multi-upload summary bar
@@ -64,14 +76,15 @@ droplan/
 │   │   ├── src/
 │   │   │   ├── main.ts            ← lifecycle, IPC handlers, fetchSessionCode, QR gen
 │   │   │   ├── preload.ts         ← contextBridge: exposes window.electron to renderer
-│   │   │   ├── security.ts        ← webRequest/permission guards
+│   │   │   ├── security.ts        ← webRequest/permission guards & IPC channel allowlists
+│   │   │   ├── externalUrl.ts     ← URL scheme validation & http confirmation dialog
 │   │   │   └── audit.ts           ← security audit helpers
 │   │   └── package.json
 │   │
 │   └── types/
 │       └── src/
 │           ├── ipc.ts             ← IpcInvokeChannels, IpcSendChannels, ServerInfo, ReceivedFile
-│           └── types.ts           ← shared data types
+│           └── index.ts           ← SharedMessage, ActivityItem, upload/push/device types
 │
 ├── dist/                          ← compiled output (gitignored)
 │   ├── server/

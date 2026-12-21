@@ -21,12 +21,48 @@ import {
 } from 'fs';
 import { open as fsOpen } from 'fs/promises';
 import { randomUUID } from 'crypto';
-import { registerFile, markUploading, unmarkUploading } from '../store/fileStore.js';
+import {
+  registerFile,
+  markUploading,
+  unmarkUploading,
+  type StoredFile,
+} from '../store/fileStore.js';
+import { getDevice, inferDeviceName } from '../store/deviceStore.js';
 import { AUTH_PHONES_ROOM, RENDERER_ROOM, emitToRooms } from '../utils/socketRooms.js';
 import { isLocalhost } from '../middleware/requireAuth.js';
 import { resolveCookieDeviceId } from '../session.js';
 import { logger } from '../logger.js';
 import type { Server as SocketIOServer } from 'socket.io';
+
+function resolveUploadAttribution(req: Request): { deviceId?: string; deviceName?: string } {
+  const deviceId = resolveCookieDeviceId(req.headers.cookie);
+  if (!deviceId) return {};
+  const known = getDevice(deviceId);
+  const uaHeader = req.headers['user-agent'];
+  const ua = Array.isArray(uaHeader) ? uaHeader[0] : uaHeader;
+  return {
+    deviceId,
+    deviceName: known?.name ?? inferDeviceName(ua),
+  };
+}
+
+function emitFileReceived(io: SocketIOServer, stored: StoredFile): void {
+  emitToRooms(io, RENDERER_ROOM, 'file:received', {
+    id: stored.id,
+    name: stored.name,
+    size: stored.size,
+    receivedAt: stored.receivedAt,
+    diskPath: stored.diskPath,
+    ...(stored.deviceId ? { deviceId: stored.deviceId } : {}),
+    ...(stored.deviceName ? { deviceName: stored.deviceName } : {}),
+  });
+  emitToRooms(io, AUTH_PHONES_ROOM, 'file:received', {
+    id: stored.id,
+    name: stored.name,
+    size: stored.size,
+    receivedAt: stored.receivedAt,
+  });
+}
 
 /** Where received files land on disk — configurable via env, defaults to ~/Downloads/DropLAN */
 export let UPLOAD_DIR = process.env['DOWNLOAD_FOLDER'] ?? join(homedir(), 'Downloads', 'DropLAN');
@@ -306,22 +342,19 @@ export function createUploadRouter(io: SocketIOServer): Router {
 
       requestInFlight.delete(req);
 
+      const attribution = resolveUploadAttribution(req);
       const received = uploadedFiles.map((f) => {
         unmarkUploading(f.path);
         const stored = registerFile({
           name: f.originalname,
           size: f.size,
           diskPath: f.path,
+          ...attribution,
         });
 
         logger.info(`File received: ${stored.name} (${stored.size} bytes) → ${f.path}`);
 
-        emitToRooms(io, [RENDERER_ROOM, AUTH_PHONES_ROOM], 'file:received', {
-          id: stored.id,
-          name: stored.name,
-          size: stored.size,
-          receivedAt: stored.receivedAt,
-        });
+        emitFileReceived(io, stored);
 
         return {
           id: stored.id,
@@ -589,10 +622,12 @@ export function createUploadRouter(io: SocketIOServer): Router {
 
       chunkSessions.delete(uploadId);
 
+      const attribution = resolveUploadAttribution(req);
       const stored = registerFile({
         name: finalName,
         size: session.totalSize,
         diskPath: destPath,
+        ...attribution,
       });
 
       logger.info(`Chunked file received: ${stored.name} (${stored.size} bytes) → ${destPath}`);
@@ -605,12 +640,7 @@ export function createUploadRouter(io: SocketIOServer): Router {
         total: stored.size,
       });
 
-      emitToRooms(io, [RENDERER_ROOM, AUTH_PHONES_ROOM], 'file:received', {
-        id: stored.id,
-        name: stored.name,
-        size: stored.size,
-        receivedAt: stored.receivedAt,
-      });
+      emitFileReceived(io, stored);
 
       res.json({
         uploaded: [

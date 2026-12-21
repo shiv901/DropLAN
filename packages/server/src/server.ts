@@ -145,7 +145,7 @@ export function createApp(io: SocketIOServer, httpServer: HttpServer): Express {
   });
 
   app.use('/api', createUploadRouter(io));
-  app.use('/api', createFilesRouter());
+  app.use('/api', createFilesRouter(io));
   app.use('/api', createInfoRouter());
   app.use('/api', createPushRouter(io));
   app.use('/api', createMessagesRouter(io));

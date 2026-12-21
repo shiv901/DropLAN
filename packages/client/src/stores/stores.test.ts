@@ -85,5 +85,18 @@ describe('Zustand Stores', () => {
       store.clearToasts();
       expect(useUIStore.getState().toasts).toHaveLength(0);
     });
+
+    it('defaults toastPosition to top-right and ignores invalid values', () => {
+      expect(useUIStore.getState().toastPosition).toBe('top-right');
+
+      useUIStore.getState().setToastPosition('bottom-left');
+      expect(useUIStore.getState().toastPosition).toBe('bottom-left');
+
+      // @ts-expect-error runtime guard against malformed persisted value
+      useUIStore.getState().setToastPosition('center-invalid');
+      expect(useUIStore.getState().toastPosition).toBe('bottom-left');
+
+      useUIStore.getState().setToastPosition('top-right');
+    });
   });
 });

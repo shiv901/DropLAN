@@ -24,6 +24,7 @@ const EXPECTED_INVOKE_CHANNELS = [
   'app:validateDropPaths',
   'app:trashFile',
   'app:showItemInFolder',
+  'app:openExternal',
 ] as const;
 
 const EXPECTED_SEND_CHANNELS = [

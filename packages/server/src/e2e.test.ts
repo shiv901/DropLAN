@@ -372,4 +372,297 @@ describe('End-to-End Real Server, Socket.IO & Edge-Case Flows', () => {
     phoneATab1.disconnect();
     phoneB.disconnect();
   });
+
+  it('verifies Phase 2 upload attribution, room privacy, duplicate rename, disk-seed reset & Trash registryOnly delete', async () => {
+    const authA = await fetch(`${baseUrl}/api/auth`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: pin }),
+    });
+    const authB = await fetch(`${baseUrl}/api/auth`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: pin }),
+    });
+    const cookieA = parseCookies(authA);
+    const cookieB = parseCookies(authB);
+
+    const renderer = await connectClient(baseUrl, { type: 'renderer' });
+    const phoneA = await connectClient(baseUrl, { type: 'phone', cookie: cookieA, ua: 'iPhone' });
+    const phoneB = await connectClient(baseUrl, { type: 'phone', cookie: cookieB, ua: 'Android' });
+    await new Promise((r) => setTimeout(r, 80));
+
+    const devices = (
+      (await (await fetch(`${baseUrl}/api/devices`)).json()) as {
+        devices: Array<{ id: string; name: string }>;
+      }
+    ).devices;
+    const devA = devices.find((d) => cookieA.includes(d.id));
+    const devB = devices.find((d) => cookieB.includes(d.id));
+    expect(devA).toBeDefined();
+    expect(devB).toBeDefined();
+
+    // Wait for file:received on both renderer (attributed) & phoneB (stripped)
+    const rendererGot = new Promise<Record<string, unknown>>((resolve) => {
+      renderer.once('file:received', resolve);
+    });
+    const phoneBGot = new Promise<Record<string, unknown>>((resolve) => {
+      phoneB.once('file:received', resolve);
+    });
+
+    const fd1 = new FormData();
+    fd1.append('files', new Blob(['alpha-1'], { type: 'text/plain' }), 'dup.txt');
+    expect(
+      (
+        await fetch(`${baseUrl}/api/upload`, {
+          method: 'POST',
+          headers: { Cookie: cookieA },
+          body: fd1,
+        })
+      ).status
+    ).toBe(200);
+
+    const rPayload = await rendererGot;
+    const pPayload = await phoneBGot;
+    expect(rPayload['deviceId']).toBe(devA?.id);
+    expect(rPayload['deviceName']).toBe('iPhone');
+    expect(typeof rPayload['diskPath']).toBe('string');
+    expect(pPayload['deviceId']).toBeUndefined();
+    expect(pPayload['deviceName']).toBeUndefined();
+    expect(pPayload['diskPath']).toBeUndefined();
+
+    // Chunked duplicate filename upload from Phone B auto-renames and attributes to Phone B
+    const rendererChunkGot = new Promise<Record<string, unknown>>((resolve) => {
+      renderer.once('file:received', resolve);
+    });
+    const phoneAGot = new Promise<Record<string, unknown>>((resolve) => {
+      phoneA.once('file:received', resolve);
+    });
+    const chunkBuf = Buffer.from('beta-2');
+    const dupId = 'e2e_dup_chunk';
+    expect(
+      (
+        await fetch(`${baseUrl}/api/upload/chunk`, {
+          method: 'POST',
+          headers: {
+            Cookie: cookieB,
+            'Content-Type': 'application/octet-stream',
+            'X-Upload-Id': dupId,
+            'X-File-Name': 'dup.txt',
+            'X-File-Size': String(chunkBuf.length),
+            'X-Chunk-Offset': '0',
+          },
+          body: chunkBuf,
+        })
+      ).status
+    ).toBe(200);
+    expect(
+      (
+        await fetch(`${baseUrl}/api/upload/complete`, {
+          method: 'POST',
+          headers: { Cookie: cookieB, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ uploadId: dupId }),
+        })
+      ).status
+    ).toBe(200);
+
+    const rChunk = await rendererChunkGot;
+    const pAChunk = await phoneAGot;
+    expect(rChunk['deviceId']).toBe(devB?.id);
+    expect(rChunk['deviceName']).toBe('Android');
+    expect(rChunk['name']).not.toBe('dup.txt');
+    expect(pAChunk['deviceId']).toBeUndefined();
+
+    // Trash registryOnly=1 preserves disk file; standard DELETE removes disk file; unknown ID -> 404
+    const filesJson = (await (await fetch(`${baseUrl}/api/files`)).json()) as {
+      files: Array<{ id: string; name: string; diskPath?: string }>;
+    };
+    const firstDup = filesJson.files.find((f) => f.id === rPayload['id']);
+    const secondDup = filesJson.files.find((f) => f.id === rChunk['id']);
+    expect(firstDup?.diskPath).toBeTruthy();
+    expect(secondDup?.diskPath).toBeTruthy();
+
+    const removedEv = new Promise<{ id: string }>((resolve) => {
+      renderer.once('file:removed', resolve);
+    });
+    expect(
+      (await fetch(`${baseUrl}/api/files/${firstDup?.id}?registryOnly=1`, { method: 'DELETE' }))
+        .status
+    ).toBe(200);
+    expect((await removedEv).id).toBe(firstDup?.id);
+    expect(firstDup?.diskPath && existsSync(firstDup.diskPath)).toBe(true);
+
+    expect(
+      (await fetch(`${baseUrl}/api/files/${secondDup?.id}`, { method: 'DELETE' })).status
+    ).toBe(200);
+    expect(secondDup?.diskPath && existsSync(secondDup.diskPath)).toBe(false);
+    expect((await fetch(`${baseUrl}/api/files/does-not-exist`, { method: 'DELETE' })).status).toBe(
+      404
+    );
+
+    // Folder change with pre-existing disk seed emits files:reset with no attribution
+    const altDir = mkdtempSync(join(tmpdir(), 'droplan-e2e-alt-'));
+    writeFileSync(join(altDir, 'seeded.txt'), 'from-disk');
+    const resetPromise = new Promise<{ files: Array<{ name: string; deviceId?: string }> }>(
+      (resolve) => {
+        renderer.once('files:reset', resolve);
+      }
+    );
+    expect(
+      (
+        await fetch(`${baseUrl}/api/admin/set-download-folder`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ folder: altDir }),
+        })
+      ).status
+    ).toBe(200);
+    const resetBody = await resetPromise;
+    const seeded = resetBody.files.find((f) => f.name === 'seeded.txt');
+    expect(seeded).toBeDefined();
+    expect(seeded?.deviceId).toBeUndefined();
+
+    // Restore original download directory
+    await fetch(`${baseUrl}/api/admin/set-download-folder`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ folder: dlDir }),
+    });
+    rmSync(altDir, { recursive: true, force: true });
+
+    renderer.disconnect();
+    phoneA.disconnect();
+    phoneB.disconnect();
+    await new Promise((r) => setTimeout(r, 60));
+  });
+
+  it('verifies device-targeted push isolation, folder drop rejection, and messages 400/404/409 edge cases', async () => {
+    const authA = await fetch(`${baseUrl}/api/auth`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: pin }),
+    });
+    const authB = await fetch(`${baseUrl}/api/auth`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: pin }),
+    });
+    const cookieA = parseCookies(authA);
+    const cookieB = parseCookies(authB);
+
+    const renderer = await connectClient(baseUrl, { type: 'renderer' });
+    const phoneA = await connectClient(baseUrl, { type: 'phone', cookie: cookieA, ua: 'iPhone' });
+    const phoneB = await connectClient(baseUrl, { type: 'phone', cookie: cookieB, ua: 'Android' });
+    await new Promise((r) => setTimeout(r, 80));
+
+    const devices = (
+      (await (await fetch(`${baseUrl}/api/devices`)).json()) as {
+        devices: Array<{ id: string; name: string }>;
+      }
+    ).devices;
+    const devA = devices.find((d) => cookieA.includes(d.id));
+    expect(devA).toBeDefined();
+
+    // Folder push rejected with 400; malformed push token rejected with 404
+    const dirPush = await fetch(`${baseUrl}/api/push`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filePaths: [srcDir], targetDeviceId: devA?.id }),
+    });
+    expect(dirPush.status).toBe(400);
+    expect((await fetch(`${baseUrl}/api/push/not-a-valid-token`)).status).toBe(404);
+
+    // Device-targeted push only notifies Phone A, lists on /api/pushes, emits progress/status to renderer only
+    const targetedFile = join(srcDir, 'only-a.txt');
+    writeFileSync(targetedFile, 'secret-for-a');
+    let phoneBGotPush = false;
+    let phoneBGotStatus = false;
+    phoneB.on('file:push', () => {
+      phoneBGotPush = true;
+    });
+    phoneB.on('push:status', () => {
+      phoneBGotStatus = true;
+    });
+    const phoneAGotPush = new Promise<{ token: string }>((resolve) => {
+      phoneA.once('file:push', resolve);
+    });
+    const rendererDoneStatus = new Promise<{ token: string; status: string }>((resolve) => {
+      renderer.on('push:status', (p: { token: string; status: string }) => {
+        if (p.status === 'downloaded') resolve(p);
+      });
+    });
+
+    const pushRes = await fetch(`${baseUrl}/api/push`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filePaths: [targetedFile], targetDeviceId: devA?.id }),
+    });
+    expect(pushRes.status).toBe(200);
+    const { token } = await phoneAGotPush;
+
+    const listPushes = (await (await fetch(`${baseUrl}/api/pushes`)).json()) as {
+      pushes: Array<{ token: string }>;
+    };
+    expect(listPushes.pushes.some((p) => p.token === token)).toBe(true);
+
+    // Range probe (206) followed by full download (200) on Phone A
+    const rangeA = await fetch(`${baseUrl}/api/push/${token}`, {
+      headers: { Cookie: cookieA, Range: 'bytes=0-5' },
+    });
+    expect(rangeA.status).toBe(206);
+    expect(await rangeA.text()).toBe('secret');
+
+    // Phone A downloads; renderer gets downloaded status; Phone B gets neither push nor status
+    const dlA = await fetch(`${baseUrl}/api/push/${token}`, { headers: { Cookie: cookieA } });
+    expect(dlA.status).toBe(200);
+    expect(await dlA.text()).toBe('secret-for-a');
+    expect((await rendererDoneStatus).token).toBe(token);
+    expect(phoneBGotPush).toBe(false);
+    expect(phoneBGotStatus).toBe(false);
+
+    // Messages edge cases: empty 400, missing device 404, clear history, 0 connected phones -> 409
+    expect(
+      (
+        await fetch(`${baseUrl}/api/messages`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: '   ', targetDeviceId: 'all' }),
+        })
+      ).status
+    ).toBe(400);
+
+    expect(
+      (
+        await fetch(`${baseUrl}/api/messages`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: 'hi', targetDeviceId: 'offline-device-id' }),
+        })
+      ).status
+    ).toBe(404);
+
+    const clearedEv = new Promise<void>((resolve) => {
+      renderer.once('messages:cleared', () => resolve());
+    });
+    expect((await fetch(`${baseUrl}/api/messages`, { method: 'DELETE' })).status).toBe(200);
+    await clearedEv;
+    const emptyMsgs = (await (await fetch(`${baseUrl}/api/messages`)).json()) as {
+      messages: unknown[];
+    };
+    expect(emptyMsgs.messages).toHaveLength(0);
+
+    // Disconnect all phones -> 0 connected devices -> POST /api/messages returns 409
+    phoneA.disconnect();
+    phoneB.disconnect();
+    await new Promise((r) => setTimeout(r, 80));
+
+    const noPhonesMsg = await fetch(`${baseUrl}/api/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'nobody home', targetDeviceId: 'all' }),
+    });
+    expect(noPhonesMsg.status).toBe(409);
+
+    renderer.disconnect();
+  });
 });

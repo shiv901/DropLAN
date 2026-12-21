@@ -7,6 +7,7 @@ import { SendToPhoneModal } from './components/SendToPhoneModal';
 import { SettingsDrawer } from './components/SettingsDrawer';
 import { V1DesktopApp } from './components/v1/V1DesktopApp';
 import { V2DesktopApp } from './components/v2/V2DesktopApp';
+import { useUIStore } from './stores/uiStore';
 import {
   formatSpeed,
   updateSpeedTracker,
@@ -50,6 +51,9 @@ export default function App(): JSX.Element {
           controller.setDownloadFolder(s.downloadFolder);
           if (s.uiVersion === 'v1' || s.uiVersion === 'v2') {
             controller.setUiVersion(s.uiVersion);
+          }
+          if (s.toastPosition) {
+            useUIStore.getState().setToastPosition(s.toastPosition);
           }
         }}
       />

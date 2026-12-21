@@ -1,29 +1,29 @@
-import { useEffect, useState, type DragEvent } from 'react';
+import { useEffect, useMemo, useState, type DragEvent } from 'react';
 import {
   AlertTriangle,
-  ArrowDownToLine,
-  Check,
   CircleAlert,
-  Copy,
   FolderOpen,
   Laptop,
-  MessageSquare,
-  Send,
   Settings,
   Smartphone,
   Square,
   Tablet,
   X,
 } from 'lucide-react';
-import { FileList } from '../FileList';
 import { StatusBar } from '../StatusBar';
-import { MessagesPanel } from '../MessagesPanel';
 import { DropLANLogo } from '../DropLANLogo';
-import { UploadQueueSummary } from '../UploadQueueSummary';
 import { DropOverlay, isExternalFileDrag, resolveDropTarget } from '../DropOverlay';
 import { ToastContainer } from '../ToastContainer';
 import { useUIStore } from '../../stores/uiStore';
-import { formatSpeed, shortenPath, type DropLanController } from '../../hooks/useDropLanController';
+import { applyRowSelection, toggleSelectAllVisible } from '../FileList';
+import { useActivityFeed, type ActivityKindFilter } from '../../hooks/useActivityFeed';
+import type { DropLanController } from '../../hooks/useDropLanController';
+import { formatMiddleTruncatedPath, openDownloadFolderSafe } from '../../utils/fileActions';
+import type { ReceivedFile } from '@droplan/types';
+import { CollapsibleQrCard } from './CollapsibleQrCard';
+import { FeedFilters } from './FeedFilters';
+import { ActivityFeed } from './ActivityFeed';
+import { Composer } from './Composer';
 
 interface Props {
   controller: DropLanController;
@@ -39,24 +39,28 @@ function renderDeviceIcon(name: string): JSX.Element {
 export function V2DesktopApp({ controller }: Props): JSX.Element {
   const [urlCopied, setUrlCopied] = useState(false);
   const [dropActive, setDropActive] = useState(false);
+  const [kindFilter, setKindFilter] = useState<ActivityKindFilter>('all');
+  const [deviceFilter, setDeviceFilter] = useState<string>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [anchorId, setAnchorId] = useState<string | null>(null);
+  const [singleTrashTarget, setSingleTrashTarget] = useState<ReceivedFile | null>(null);
+  const [seenDevices, setSeenDevices] = useState<Array<{ id: string; name: string }>>([]);
 
   const {
     serverInfo,
     status,
-    socket,
     devices,
     connectedDevices,
+    files,
     activeUploads,
-    activePushes,
-    activeTab,
-    selectTab,
+    pushHistory,
     messages,
-    unreadMessages,
     setSettingsOpen,
     downloadFolder,
     errorToast,
     clearError,
-    showError,
     isStopped,
     stopSharing,
     pushFilesToTarget,
@@ -67,7 +71,123 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
     sendClipboardMessage,
     copyMessageText,
     clearAllMessages,
+    deleteFiles,
   } = controller;
+
+  useEffect(() => {
+    if (devices.length === 0) return;
+    setSeenDevices((prev) => {
+      const next = [...prev];
+      const map = new Map(next.map((d, idx) => [d.id, idx]));
+      let changed = false;
+      for (const dev of devices) {
+        const idx = map.get(dev.id);
+        if (idx === undefined) {
+          next.push({ id: dev.id, name: dev.name });
+          changed = true;
+        } else if (next[idx]?.name !== dev.name) {
+          next[idx] = { id: dev.id, name: dev.name };
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [devices]);
+
+  const filters = useMemo(
+    () => ({ kindFilter, deviceFilter, searchQuery }),
+    [kindFilter, deviceFilter, searchQuery]
+  );
+
+  const { items, filteredItems, feedDevices } = useActivityFeed({
+    files,
+    messages,
+    pushes: pushHistory,
+    uploads: activeUploads,
+    devices,
+    seenDevices,
+    filters,
+  });
+
+  // Prune deleted IDs while keeping selection intact across filters
+  useEffect(() => {
+    setSelectedIds((prev) => {
+      if (prev.size === 0) return prev;
+      const present = new Set(files.map((f) => f.id));
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (present.has(id)) next.add(id);
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
+  }, [files]);
+
+  const visibleFileIds = useMemo(
+    () => filteredItems.filter((i) => i.sourceType === 'file').map((i) => i.sourceId),
+    [filteredItems]
+  );
+  const allVisibleSelected =
+    visibleFileIds.length > 0 && visibleFileIds.every((id) => selectedIds.has(id));
+
+  const reportDeleteSummary = (res: {
+    total: number;
+    deletedCount: number;
+    failed: Array<{ name: string }>;
+  }) => {
+    if (res.failed.length > 0) {
+      const names = res.failed.map((f) => f.name).join(', ');
+      useUIStore.getState().addToast({
+        variant: 'error',
+        message: `Moved ${res.deletedCount} of ${res.total} files to Trash. Failed: ${names}`,
+        durationMs: 6500,
+      });
+    } else if (res.deletedCount > 0) {
+      useUIStore.getState().addToast({
+        variant: 'success',
+        message:
+          res.total === 1 ? 'Moved 1 file to Trash' : `Moved ${res.deletedCount} files to Trash`,
+      });
+    }
+  };
+
+  const handleOpenExternalUrl = async (url: string) => {
+    const res = (await window.electron?.invoke('app:openExternal', url)) as
+      | { ok?: boolean; cancelled?: boolean; error?: string }
+      | undefined;
+    if (res && !res.ok && !res.cancelled) {
+      useUIStore
+        .getState()
+        .addToast({ variant: 'error', message: res.error ?? "Can't open this link type" });
+    }
+  };
+
+  const handleFileContextMenu = async (file: ReceivedFile, selectedPaths: string[]) => {
+    if (!window.electron || !file.diskPath) return;
+    const isBatch = selectionMode && selectedIds.has(file.id) && selectedIds.size > 1;
+    const action = await window.electron.invoke('app:showFileContextMenu', {
+      name: file.name,
+      diskPath: file.diskPath,
+      canSendToPhone: connectedDevices > 0,
+      selectedCount: isBatch ? selectedIds.size : 1,
+    });
+    if (action === 'send') {
+      if (isBatch && selectedPaths.length > 0) startSendToPhone(selectedPaths);
+      else startSendToPhone([file.diskPath]);
+    } else if (action === 'delete') {
+      if (isBatch) {
+        const targets = files.filter((f) => selectedIds.has(f.id));
+        const res = await deleteFiles(targets);
+        setSelectedIds(new Set());
+        setAnchorId(null);
+        setSelectionMode(false);
+        reportDeleteSummary(res);
+      } else {
+        setSingleTrashTarget(file);
+      }
+    }
+  };
 
   useEffect(() => {
     const resetDrop = () => setDropActive(false);
@@ -177,8 +297,6 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
     }
   };
 
-  const hasTransfers = activePushes.length > 0 || activeUploads.length > 0;
-
   return (
     <div
       className="app app--v2"
@@ -244,86 +362,61 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
       <div className="v2-layout">
         {/* Left: Primary Connection Sidebar */}
         <aside className="v2-sidebar">
-          <div className="v2-connect-card">
-            <div className="v2-connect-top">
-              <span className="v2-section-kicker">Connect</span>
-              <span className={`v2-count-pill ${connectedDevices > 0 ? 'v2-count-pill--on' : ''}`}>
-                <span className="v2-count-dot" />
-                {connectedDevices} online
-              </span>
-            </div>
+          <CollapsibleQrCard
+            serverInfo={serverInfo}
+            devices={devices}
+            connectedDevices={connectedDevices}
+            urlCopied={urlCopied}
+            onCopyUrl={() => void handleCopyUrl()}
+          />
 
-            <div className="v2-qr-frame">
-              {serverInfo?.qrDataUrl ? (
-                <img src={serverInfo.qrDataUrl} alt="Connect QR Code" className="v2-qr-img" />
-              ) : (
-                <div className="qr-placeholder">
-                  <div className="qr-spinner" />
-                </div>
-              )}
-            </div>
-
-            {serverInfo?.sessionCode && (
-              <div className="v2-pin-row" aria-label={`PIN ${serverInfo.sessionCode}`}>
-                <span className="v2-meta-label">PIN</span>
-                <div className="v2-pin-digits">
-                  {serverInfo.sessionCode.split('').map((digit, i) => (
-                    <span key={i} className="v2-pin-digit">
-                      {digit}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {serverInfo?.lanUrl && (
-              <div className="v2-url-row">
-                <span className="v2-url-text" title={serverInfo.lanUrl}>
-                  {serverInfo.lanUrl}
-                </span>
-                <button
-                  type="button"
-                  className="v2-icon-btn"
-                  onClick={() => void handleCopyUrl()}
-                  aria-label="Copy network URL"
-                  title="Copy URL"
-                >
-                  {urlCopied ? (
-                    <Check size={14} strokeWidth={2.2} />
-                  ) : (
-                    <Copy size={14} strokeWidth={1.9} />
-                  )}
-                </button>
-              </div>
-            )}
-          </div>
-
-          {/* Connected Devices & Status */}
+          {/* Connected & Session-Seen Devices (click toggles feed filter) */}
           <div className="v2-devices-block">
             <div className="v2-block-head">
               <span className="v2-section-kicker">Devices</span>
             </div>
-            {devices.length === 0 ? (
+            {feedDevices.length === 0 ? (
               <div className="v2-empty-devices">
                 <p className="v2-empty-title">No phones connected</p>
                 <p className="v2-muted-note">Scan the QR code or enter the PIN above</p>
               </div>
             ) : (
-              <ul className="v2-device-list">
-                {devices.map((d) => (
-                  <li key={d.id} className="v2-device-row">
-                    <span className="v2-device-icon">{renderDeviceIcon(d.name)}</span>
-                    <span className="v2-device-name">{d.name}</span>
-                    <span className="v2-device-status" title="Connected">
-                      <span className="v2-status-dot" />
-                    </span>
-                  </li>
-                ))}
+              <ul className="v2-device-list" aria-label="Filter feed by device">
+                {feedDevices.map((d) => {
+                  const selected = deviceFilter === d.id;
+                  return (
+                    <li key={d.id}>
+                      <button
+                        type="button"
+                        className={`v2-device-row ${selected ? 'v2-device-row--active' : ''} ${d.online ? '' : 'v2-device-row--offline'}`}
+                        aria-pressed={selected}
+                        onClick={() => setDeviceFilter((prev) => (prev === d.id ? 'all' : d.id))}
+                        title={
+                          d.online
+                            ? `Filter activity for ${d.name}`
+                            : `${d.name} (offline) — click to filter`
+                        }
+                      >
+                        <span className="v2-device-icon">{renderDeviceIcon(d.name)}</span>
+                        <span className="v2-device-name">{d.name}</span>
+                        {!d.online && <span className="v2-device-offline-tag">Offline</span>}
+                        <span
+                          className="v2-device-status"
+                          title={d.online ? 'Connected' : 'Offline'}
+                        >
+                          <span
+                            className={`v2-status-dot ${d.online ? '' : 'v2-status-dot--off'}`}
+                          />
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </div>
 
-          {/* Compact Host & Save Path */}
+          {/* Compact Host & Clickable Folder Row */}
           <div className="v2-sidebar-foot">
             {serverInfo && (
               <div className="v2-foot-row">
@@ -331,17 +424,31 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
                 <span className="v2-foot-val">{serverInfo.hostname}</span>
               </div>
             )}
-            <div className="v2-foot-row">
-              <span className="v2-meta-label">Folder</span>
-              <button
-                type="button"
-                className="v2-foot-link"
-                onClick={() => void window.electron?.invoke('app:openDownloadFolder')}
-                title={downloadFolder ?? serverInfo?.downloadFolder ?? '~/Downloads/DropLAN'}
-              >
-                {shortenPath(downloadFolder ?? serverInfo?.downloadFolder ?? '~/Downloads/DropLAN')}
-              </button>
-            </div>
+            <button
+              type="button"
+              className="v2-folder-btn"
+              onClick={() => {
+                void (async () => {
+                  const res = await openDownloadFolderSafe();
+                  if (!res.ok) {
+                    useUIStore.getState().addToast({
+                      variant: 'error',
+                      message: res.error ?? 'Could not open download folder',
+                    });
+                  }
+                })();
+              }}
+              aria-label="Open download folder in Finder"
+              title={downloadFolder ?? serverInfo?.downloadFolder ?? '~/Downloads/DropLAN'}
+            >
+              <FolderOpen size={14} strokeWidth={2} className="v2-folder-icon" aria-hidden="true" />
+              <span className="v2-folder-label">Folder</span>
+              <span className="v2-folder-path">
+                {formatMiddleTruncatedPath(
+                  downloadFolder ?? serverInfo?.downloadFolder ?? '~/Downloads/DropLAN'
+                )}
+              </span>
+            </button>
           </div>
         </aside>
 
@@ -364,154 +471,92 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
             </div>
           )}
 
-          {/* Top Nav + Primary Action */}
-          <div className="v2-workspace-bar">
-            <div className="v2-nav" role="tablist" aria-label="Workspace">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === 'files'}
-                className={`v2-nav-btn ${activeTab === 'files' ? 'v2-nav-btn--active' : ''}`}
-                onClick={() => selectTab('files')}
-              >
-                <FolderOpen size={15} strokeWidth={2} />
-                Files
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === 'messages'}
-                className={`v2-nav-btn ${activeTab === 'messages' ? 'v2-nav-btn--active' : ''}`}
-                onClick={() => selectTab('messages')}
-              >
-                <MessageSquare size={15} strokeWidth={2} />
-                Messages
-                {unreadMessages > 0 && <span className="tab-badge">{unreadMessages}</span>}
-              </button>
-            </div>
+          {/* Unified Chronological Activity Workspace */}
+          <FeedFilters
+            filters={filters}
+            hasMessages={messages.length > 0}
+            hasFiles={files.length > 0}
+            selectionMode={selectionMode}
+            onChangeKind={setKindFilter}
+            onChangeSearch={setSearchQuery}
+            onToggleSelectionMode={() => {
+              setSelectionMode((prev) => {
+                if (prev) {
+                  setSelectedIds(new Set());
+                  setAnchorId(null);
+                }
+                return !prev;
+              });
+            }}
+            onClearMessages={clearAllMessages}
+          />
 
-            {activeTab === 'files' && status === 'connected' && (
-              <div className="v2-bar-actions">
-                <button
-                  type="button"
-                  id="send-to-phone-btn"
-                  className="send-btn"
-                  disabled={connectedDevices === 0}
-                  onClick={() => void handlePickAndSend()}
-                  title={connectedDevices > 0 ? 'Send files to device' : 'Connect a device first'}
-                >
-                  <Send size={13} strokeWidth={2} />
-                  Send Files
-                </button>
-              </div>
-            )}
-          </div>
+          <ActivityFeed
+            items={filteredItems}
+            totalUnfilteredCount={items.length}
+            connectedDevicesCount={connectedDevices}
+            canSendToPhone={connectedDevices > 0}
+            selectionMode={selectionMode}
+            selectedIds={selectedIds}
+            allVisibleSelected={allVisibleSelected}
+            onToggleSelectAll={() =>
+              setSelectedIds((prev) => toggleSelectAllVisible(visibleFileIds, prev))
+            }
+            onSelectFile={(fileId, opts) => {
+              const next = applyRowSelection({
+                orderedIds: visibleFileIds,
+                selectedIds,
+                anchorId,
+                clickedId: fileId,
+                shiftKey: opts.shiftKey,
+                metaKey: opts.metaKey,
+                fromCheckbox: opts.fromCheckbox,
+              });
+              setSelectedIds(next.selectedIds);
+              setAnchorId(next.anchorId);
+            }}
+            onOpenContextMenu={(file, paths) => void handleFileContextMenu(file, paths)}
+            onSendFilePaths={(paths) => startSendToPhone(paths)}
+            onDeleteSelected={async () => {
+              const targets = files.filter((f) => selectedIds.has(f.id));
+              const res = await deleteFiles(targets);
+              setSelectedIds(new Set());
+              setAnchorId(null);
+              setSelectionMode(false);
+              reportDeleteSummary(res);
+            }}
+            singleTrashTarget={singleTrashTarget}
+            onConfirmSingleTrash={async (file) => {
+              setSingleTrashTarget(null);
+              const res = await deleteFiles([file]);
+              reportDeleteSummary(res);
+            }}
+            onCancelSingleTrash={() => setSingleTrashTarget(null)}
+            onClearSelection={() => {
+              setSelectedIds(new Set());
+              setAnchorId(null);
+            }}
+            onClearFilters={() => {
+              setKindFilter('all');
+              setDeviceFilter('all');
+              setSearchQuery('');
+            }}
+            onCopyText={(t) => void copyMessageText(t)}
+            onOpenUrl={(u) => void handleOpenExternalUrl(u)}
+            onCancelPush={(token) => {
+              const target = pushHistory.find((p) => p.token === token);
+              if (target) void cancelOrDismissPush(target);
+            }}
+          />
 
-          {activeTab === 'messages' ? (
-            <div className="v2-messages-wrap">
-              <MessagesPanel
-                messages={messages}
-                devices={devices}
-                disabled={isStopped}
-                onSend={sendTextMessage}
-                onSendClipboard={sendClipboardMessage}
-                onCopy={copyMessageText}
-                onClear={clearAllMessages}
-                onError={showError}
-              />
-            </div>
-          ) : (
-            <div className="v2-files-wrap">
-              {hasTransfers && (
-                <div className="v2-transfers">
-                  {activePushes.map((p) => {
-                    const targetName =
-                      p.targetDeviceId === 'all'
-                        ? 'all'
-                        : (devices.find((d) => d.id === p.targetDeviceId)?.name ?? 'device');
-                    const isSending = p.status === 'sending';
-                    const speed = formatSpeed(p.speedBps);
-                    return (
-                      <div
-                        key={p.token}
-                        className={`v2-transfer-row ${p.status === 'downloaded' ? 'v2-transfer-row--done' : ''}`}
-                      >
-                        <span className="v2-transfer-dir">
-                          {p.status === 'downloaded' ? (
-                            <Check size={14} strokeWidth={2.2} />
-                          ) : (
-                            <ArrowDownToLine size={14} strokeWidth={2} />
-                          )}
-                        </span>
-                        <div className="v2-transfer-body">
-                          <div className="v2-transfer-line">
-                            <span className="v2-transfer-name" title={p.name}>
-                              {p.name}
-                            </span>
-                            <span className="v2-transfer-meta">
-                              {isSending
-                                ? `${p.pct ?? 0}%${speed ? ` · ${speed}` : ''}`
-                                : p.status === 'downloaded'
-                                  ? `${p.downloadedBy ?? targetName}`
-                                  : `Ready (${targetName})`}
-                            </span>
-                          </div>
-                          {isSending && (
-                            <div className="v2-progress-track">
-                              <div
-                                className="v2-progress-fill"
-                                style={{ width: `${p.pct ?? 0}%` }}
-                              />
-                            </div>
-                          )}
-                        </div>
-                        <button
-                          type="button"
-                          className="v2-dismiss-btn"
-                          onClick={() => void cancelOrDismissPush(p)}
-                          aria-label={p.status === 'downloaded' ? 'Dismiss' : 'Cancel'}
-                          title={p.status === 'downloaded' ? 'Dismiss' : 'Cancel'}
-                        >
-                          <X size={12} strokeWidth={2} />
-                        </button>
-                      </div>
-                    );
-                  })}
-
-                  <UploadQueueSummary uploads={activeUploads} variant="v2" />
-                </div>
-              )}
-
-              <FileList
-                serverPort={serverInfo?.port ?? 3000}
-                socket={socket}
-                disabled={isStopped}
-                canSendToPhone={connectedDevices > 0}
-                enableMultiSelect={true}
-                onOpenFolder={() => void window.electron?.invoke('app:openDownloadFolder')}
-                onSendToPhone={(diskPath) => startSendToPhone([diskPath])}
-                onSendManyToPhone={(diskPaths) => startSendToPhone(diskPaths)}
-                onDeleteResult={({ total, deletedCount, failed }) => {
-                  if (failed.length > 0) {
-                    const names = failed.map((f) => f.name).join(', ');
-                    useUIStore.getState().addToast({
-                      variant: 'error',
-                      message: `Moved ${deletedCount} of ${total} files to Trash. Failed: ${names}`,
-                      durationMs: 6500,
-                    });
-                  } else if (deletedCount > 0) {
-                    useUIStore.getState().addToast({
-                      variant: 'success',
-                      message:
-                        total === 1
-                          ? 'Moved 1 file to Trash'
-                          : `Moved ${deletedCount} files to Trash`,
-                    });
-                  }
-                }}
-              />
-            </div>
-          )}
+          <Composer
+            devices={devices}
+            disabled={isStopped}
+            onSendText={sendTextMessage}
+            onSendClipboard={sendClipboardMessage}
+            onPickAndSendFiles={handlePickAndSend}
+            onDropFiles={(e, targetId) => void handleDroppedFiles(e, targetId)}
+          />
         </main>
       </div>
       <ToastContainer />

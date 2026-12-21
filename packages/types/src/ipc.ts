@@ -63,6 +63,8 @@ export interface IpcInvokeChannels {
   'app:trashFile': string;
   /** Highlight a file in macOS Finder */
   'app:showItemInFolder': string;
+  /** Safely open an http/https external URL after main-process scheme & prompt validation */
+  'app:openExternal': string;
 }
 
 /**
@@ -131,6 +133,10 @@ export interface ReceivedFile {
   receivedAt: string; // ISO 8601
   /** Absolute disk path — only present in Electron context, used for Reveal in Finder */
   diskPath?: string;
+  /** Originating phone device ID — only included on localhost renderer responses/events */
+  deviceId?: string;
+  /** Originating phone device name — only included on localhost renderer responses/events */
+  deviceName?: string;
 }
 
 /**

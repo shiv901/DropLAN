@@ -179,8 +179,12 @@ export function changeWatchDir(newDir: string, io: SocketIOServer): void {
   // Start fresh watcher and store reference
   activeWatcher = watchUploadDir(newDir, io);
 
-  // Notify authorized clients of the reset file list
-  emitToRooms(io, [RENDERER_ROOM, AUTH_PHONES_ROOM], 'files:reset', { files: listFiles() });
+  // Notify renderer with full metadata and authenticated phones without local paths/attribution
+  const allFiles = listFiles();
+  emitToRooms(io, RENDERER_ROOM, 'files:reset', { files: allFiles });
+  emitToRooms(io, AUTH_PHONES_ROOM, 'files:reset', {
+    files: allFiles.map(({ id, name, size, receivedAt }) => ({ id, name, size, receivedAt })),
+  });
 }
 
 /* ------------------------------------------------------------------ */
@@ -192,11 +196,23 @@ export function changeWatchDir(newDir: string, io: SocketIOServer): void {
  * If the diskPath is already registered (e.g. the watcher picked it up mid-write),
  * update the entry with the final size/name instead of creating a duplicate.
  */
-export function registerFile(params: { name: string; size: number; diskPath: string }): StoredFile {
+export function registerFile(params: {
+  name: string;
+  size: number;
+  diskPath: string;
+  deviceId?: string;
+  deviceName?: string;
+}): StoredFile {
   // Upsert: same path = same file; update rather than duplicate
   const existing = findByDiskPath(params.diskPath);
   if (existing) {
-    const updated: StoredFile = { ...existing, name: params.name, size: params.size };
+    const updated: StoredFile = {
+      ...existing,
+      name: params.name,
+      size: params.size,
+      deviceId: params.deviceId ?? existing.deviceId,
+      deviceName: params.deviceName ?? existing.deviceName,
+    };
     files.set(existing.id, updated);
     return updated;
   }
@@ -207,6 +223,8 @@ export function registerFile(params: { name: string; size: number; diskPath: str
     size: params.size,
     diskPath: params.diskPath,
     receivedAt: new Date().toISOString(),
+    ...(params.deviceId ? { deviceId: params.deviceId } : {}),
+    ...(params.deviceName ? { deviceName: params.deviceName } : {}),
   };
   files.set(file.id, file);
   return file;

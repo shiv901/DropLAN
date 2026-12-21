@@ -1,5 +1,6 @@
 import { AlertCircle, AlertTriangle, CheckCircle2, Info, X } from 'lucide-react';
-import { useUIStore, type ToastVariant } from '../stores/uiStore';
+import type { ToastPosition } from '@droplan/types';
+import { useUIStore, type ToastItem, type ToastVariant } from '../stores/uiStore';
 
 function renderToastIcon(variant: ToastVariant): JSX.Element {
   if (variant === 'success') return <CheckCircle2 size={15} strokeWidth={2.2} />;
@@ -8,15 +9,23 @@ function renderToastIcon(variant: ToastVariant): JSX.Element {
   return <Info size={15} strokeWidth={2.2} />;
 }
 
-/** Accessible stackable toast region driven by useUIStore. */
-export function ToastContainer(): JSX.Element | null {
-  const toasts = useUIStore((s) => s.toasts);
-  const dismissToast = useUIStore((s) => s.dismissToast);
+interface ToastRegionProps {
+  toasts: ToastItem[];
+  position: ToastPosition;
+  onDismiss: (id: string) => void;
+}
 
+/** Presentational stackable toast region anchored by corner position. */
+export function ToastRegion({ toasts, position, onDismiss }: ToastRegionProps): JSX.Element | null {
   if (toasts.length === 0) return null;
 
   return (
-    <div className="v2-toast-region" role="region" aria-live="polite" aria-label="Notifications">
+    <div
+      className={`v2-toast-region v2-toast-region--${position}`}
+      role="region"
+      aria-live="polite"
+      aria-label="Notifications"
+    >
       {toasts.map((t) => (
         <div key={t.id} className={`v2-toast v2-toast--${t.variant}`}>
           <span className="v2-toast-icon" aria-hidden="true">
@@ -29,7 +38,7 @@ export function ToastContainer(): JSX.Element | null {
               className="v2-toast-action"
               onClick={() => {
                 t.action?.onClick();
-                dismissToast(t.id);
+                onDismiss(t.id);
               }}
             >
               {t.action.label}
@@ -38,7 +47,7 @@ export function ToastContainer(): JSX.Element | null {
           <button
             type="button"
             className="v2-toast-dismiss"
-            onClick={() => dismissToast(t.id)}
+            onClick={() => onDismiss(t.id)}
             aria-label="Dismiss notification"
             title="Dismiss"
           >
@@ -48,4 +57,12 @@ export function ToastContainer(): JSX.Element | null {
       ))}
     </div>
   );
+}
+
+/** Accessible stackable toast region driven by useUIStore. */
+export function ToastContainer(): JSX.Element | null {
+  const toasts = useUIStore((s) => s.toasts);
+  const toastPosition = useUIStore((s) => s.toastPosition);
+  const dismissToast = useUIStore((s) => s.dismissToast);
+  return <ToastRegion toasts={toasts} position={toastPosition} onDismiss={dismissToast} />;
 }

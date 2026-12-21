@@ -166,3 +166,31 @@
 **Decision**: Expose `getPathForFile(file)` from `preload.ts` checking Electron 32+'s `webUtils.getPathForFile` first and falling back to Electron 27's `File.path`, paired with main-process `app:validateDropPaths` (`realpathSync` + `statSync().isFile()`).
 
 **Why**: Electron 27 does not include `webUtils.getPathForFile`, whereas Electron 32+ removes `File.path`. Wrapping both behind one preload helper keeps `nodeIntegration: false` intact today and makes upgrading Electron a drop-in change.
+
+---
+
+## Unified V2 Activity Feed & Session-Only History
+
+**Decision**: Replace V2's `Files` / `Messages` tabs with a single chronological `<ActivityFeed />` + bottom `<Composer />` (`V2DesktopApp.tsx`), anchoring outgoing push records at `createdAt` across `waiting → sending → done` transitions, capping rendered rows at the latest 200 with a `"Load earlier"` button, and keeping text/push history session-only (no SQLite or `settings.json` activity log).
+
+**Why**:
+
+- **Minimal context switching**: Sending and receiving files or text to/from phones happens in one directional conversation flow without tab toggling, while V1 preserves tabs unchanged as fallback.
+- **Stable list order**: Anchoring pushes at `createdAt` prevents a progress card from jumping position when the phone starts downloading or completes.
+- **Lightweight footprint**: Received files already persist on disk; avoiding a persistent message/push log avoids database bloat and stale local PII across LAN sessions.
+
+---
+
+## Localhost-Only File Attribution (`deviceId` / `deviceName` Stripped for Phones)
+
+**Decision**: Capture `deviceId` and `deviceName` from the uploader's session during `POST /api/upload` and `POST /api/upload/complete`, return them only on loopback `GET /api/files` and emit them exclusively to the `'renderer'` Socket.IO room. Remote phone API responses and `'phones-auth'` emits omit `deviceId`, `deviceName`, and `diskPath`. Disk-seeded files (`startup` / `fs.watch`) leave attribution unset.
+
+**Why**: Prevent authenticated peer phones on the same LAN session from learning other phones' device IDs, device labels, or Mac filesystem paths, while still letting the Mac operator filter the feed by sending device.
+
+---
+
+## Main-Process URL Validation (`app:openExternal`)
+
+**Decision**: Route all clicked links in V2 text rows through allowlisted IPC `app:openExternal` (`externalUrl.ts`) parsed strictly via `new URL()` in the Electron main process: `https:` opens directly via `shell.openExternal`, `http:` shows a native modal warning (`"Open unencrypted link?"`) with an in-memory `"Don't ask again this session"` checkbox, and all other schemes (`file:`, `javascript:`, `data:`, custom protocols) are rejected with `"Can't open this link type"`.
+
+**Why**: Message text originates from untrusted LAN clients; enforcing URL validation and explicit unencrypted-HTTP confirmation in the main process prevents renderer spoofing or arbitrary local/script scheme execution.

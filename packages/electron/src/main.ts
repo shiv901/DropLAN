@@ -25,6 +25,7 @@ import { networkInterfaces, hostname, homedir } from 'os';
 import { readFileSync, writeFileSync, mkdirSync, realpathSync, statSync, existsSync } from 'fs';
 import QRCode from 'qrcode';
 import type { ServerStatusMessage, ServerInfo, AppSettings } from '@droplan/types';
+import { openSafeExternalUrl } from './externalUrl';
 
 let mainWindow: BrowserWindow | null = null;
 let powerSaveId: number | null = null;
@@ -56,6 +57,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   launchAtLogin: false,
   pinLength: 4,
   uiVersion: 'v2',
+  toastPosition: 'top-right',
 };
 
 function settingsPath(): string {
@@ -455,9 +457,40 @@ function setupIpcHandlers(): void {
   );
 
   // Open the DropLAN downloads folder in Finder
-  ipcMain.handle('app:openDownloadFolder', () => {
+  ipcMain.handle('app:openDownloadFolder', async (): Promise<{ ok: boolean; error?: string }> => {
     const settings = loadSettings();
-    void shell.openPath(settings.downloadFolder);
+    if (!existsSync(settings.downloadFolder)) {
+      return { ok: false, error: 'Download folder no longer exists' };
+    }
+    const errMsg = await shell.openPath(settings.downloadFolder);
+    if (errMsg) {
+      return { ok: false, error: errMsg };
+    }
+    return { ok: true };
+  });
+
+  ipcMain.handle('app:openExternal', async (_event, rawUrl: string) => {
+    return openSafeExternalUrl(rawUrl, {
+      openExternal: (url) => shell.openExternal(url),
+      confirmUnencrypted: async (url) => {
+        if (!mainWindow) return { confirmed: false, dontAskAgain: false };
+        const result = await dialog.showMessageBox(mainWindow, {
+          type: 'warning',
+          title: 'Open unencrypted link?',
+          message: 'Open unencrypted link?',
+          detail: url,
+          buttons: ['Open', 'Cancel'],
+          defaultId: 0,
+          cancelId: 1,
+          checkboxLabel: "Don't ask again this session",
+          checkboxChecked: false,
+        });
+        return {
+          confirmed: result.response === 0,
+          dontAskAgain: result.checkboxChecked,
+        };
+      },
+    });
   });
 
   // Show a native macOS notification (called by renderer on file:received)

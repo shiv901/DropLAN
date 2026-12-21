@@ -15,7 +15,7 @@ interface DeviceEntry extends ConnectedDevice {
 
 const devices = new Map<string, DeviceEntry>();
 
-function inferDeviceName(ua: string | undefined): string {
+export function inferDeviceName(ua: string | undefined): string {
   if (!ua) return 'Device';
   if (/iPhone/i.test(ua)) return 'iPhone';
   if (/iPad/i.test(ua)) return 'iPad';

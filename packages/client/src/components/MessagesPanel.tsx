@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState } from 'react';
 import { Check, Clipboard, Copy, MessageSquare, Send, Smartphone, Trash2 } from 'lucide-react';
 import type { ConnectedDevice, SharedMessage } from '@droplan/types';
+import { resolveTargetDeviceId } from '../utils/targetResolver';
 
 export const MAX_MESSAGE_BYTES = 64 * 1024;
 
@@ -17,15 +18,6 @@ export interface MessagesPanelProps {
 
 function getUtf8ByteLength(text: string): number {
   return new TextEncoder().encode(text).length;
-}
-
-function resolveTargetId(devices: ConnectedDevice[], selectedTargetId: string): string {
-  if (devices.length === 0) return '';
-  if (devices.length === 1 && devices[0]) return devices[0].id;
-  if (selectedTargetId === 'all' || devices.some((d) => d.id === selectedTargetId)) {
-    return selectedTargetId;
-  }
-  return 'all';
 }
 
 function formatMessageTime(iso: string): string {
@@ -70,7 +62,7 @@ export function MessagesPanel({
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const effectiveTargetId = useMemo(
-    () => resolveTargetId(devices, selectedTargetId),
+    () => resolveTargetDeviceId(devices, selectedTargetId),
     [devices, selectedTargetId]
   );
 

@@ -4,6 +4,38 @@ All notable changes in chronological order. Most recent first.
 
 ---
 
+## [0.14.0] — 2026-12-21 — Unified Activity Feed (V2 Mac Window) (`main`)
+
+### Added
+
+- **Upload Device Attribution & Phone Privacy (`upload.ts`, `files.ts`, `fileStore.ts`, `deviceStore.ts`, `packages/types`)**:
+  - `POST /api/upload` (both multer and chunked `/complete`) captures `deviceId` and `deviceName` from the authenticated session (`resolveCookieDeviceId` + `deviceStore` / `inferDeviceName`) onto `ReceivedFile`.
+  - `GET /api/files` and Socket.IO `file:received` return `deviceId`, `deviceName`, and `diskPath` strictly to localhost/renderer callers (`'renderer'` room); remote phone responses and `'phones-auth'` / `files:reset` strip those fields.
+  - Disk-seeded and `fs.watch`-discovered files remain unattributed (`"Mac folder"` in the UI).
+- **Unified Activity Feed Data Layer (`useActivityFeed.ts`, `useDropLanController.ts`, `packages/types`)**:
+  - Normalized `ActivityItem` merging received/active-upload files, messages, and outgoing pushes (`pushHistory` kept at `createdAt` across `waiting → sending → done | cancelled | failed`), deduplicated and chronologically sorted.
+  - Unified Dock badge `unreadCount` combining received files and messages, cleared on window focus without duplicating native OS notifications when focused.
+- **V2 Chronological Activity Feed UI (`ActivityFeed.tsx`, `ActivityItemRow.tsx`, `FeedFilters.tsx`, `Composer.tsx`)**:
+  - Replaced V2 `Files` / `Messages` workspace tabs with one chronological feed featuring left/right directional bubbles, day separators (`TODAY` / `YESTERDAY` / formatted date), live push progress cards with Cancel (`DELETE /api/push/:token`), type segmented control, device chips (connected + historical offline dimmed), search filter, `"N new"` smart scroll pill, 200-item render cap with **Load earlier**, file-only multi-select + Trash delete bar, and overflow **Clear text history** (`DELETE /api/messages`).
+  - Bottom `Composer` with persistent `To:` target chip (auto-selecting single connected phone), `Enter` / `Cmd+Enter` send, 64 KB UTF-8 counter, Attach (`app:selectFiles`), Clipboard (`app:readClipboard`), drag-and-drop onto composer, and friendly `"No phones connected"` / offline (`409` / `404`) toasts.
+- **Safe External Link Opening (`externalUrl.ts`, `security.ts`, `main.ts`, `packages/client/src/utils/url.ts`)**:
+  - Allowlisted `'app:openExternal'` IPC validating URLs in the main process: `https:` opens directly, `http:` prompts via native `dialog.showMessageBox` with a session-only `"Don't ask again this session"` checkbox, and non-HTTP(S) / malformed URLs are rejected (`"Can't open this link type"`).
+- **Configurable Toast Position (`SettingsDrawer.tsx`, `ToastContainer.tsx`, `uiStore.ts`, `settings.ts`)**:
+  - Added `toastPosition` (`'top-right' | 'top-left' | 'bottom-right' | 'bottom-left'`) persisted in `settings.json`, defaulting to `'top-right'` (below the titlebar) and selectable live under Settings → Appearance.
+- **Expanded E2E Normal & Edge-Case Coverage (`e2e.test.ts`, `stores.test.ts`, `V2DesktopApp.test.tsx`)**:
+  - Verified upload attribution + `'renderer'`/`'phones-auth'` room isolation, duplicate filename auto-renaming, `registryOnly=1` Trash delete vs full DELETE + `404`, folder-change `files:reset`, folder push `400` rejection, targeted push `403` device isolation, and message `400`/`404`/`409` + clear flows.
+- **V2 Sidebar Addendum (`CollapsibleQrCard.tsx`, `V2DesktopApp.tsx`, `FeedFilters.tsx`, `uiStore.ts`, `fileActions.ts`, `main.ts`)**:
+  - Collapsible QR panel defaulting to a compact white QR icon tile next to PIN & URL when devices are connected, expanding on click/Enter/Space with caption, `Hide` control, Escape dismiss, and 30s auto-hide timer (or auto-expanded without a timer when 0 devices are connected; collapses on new connect, never collapses/expands on partial disconnect).
+  - Moved device filtering exclusively to interactive sidebar device toggle buttons (`aria-pressed`), preserving dimmed offline session devices with grey dot + `"Offline"` label while keeping the composer `To:` target independent; removed device chips from `FeedFilters`.
+  - Replaced plain sidebar `Folder` footer text with a full-row `FolderOpen` icon button middle-truncating long paths (full path in `title`), invoking `app:openDownloadFolder`, and showing an error toast if the folder no longer exists or Finder fails.
+
+### Changed
+
+- **V2 Desktop Shell (`V2DesktopApp.tsx`)**: Removed `activeTab` switching in favor of `<ActivityFeed />` + `<Composer />`; preserved `V1DesktopApp.tsx`, `FileList.tsx`, `MessagesPanel.tsx`, and phone browser UI (`v2.html`, `index.html`) untouched.
+- **Shared Client Helpers (`utils/fileActions.ts`, `utils/targetResolver.ts`, `utils/time.ts`)**: Extracted reusable Trash/reveal/Finder actions, push/message target resolution, and compact relative/ETA/day formatters.
+
+---
+
 ## [0.13.0] — 2026-12-21 — V2 Mac Interaction Polish (`main`)
 
 ### Added

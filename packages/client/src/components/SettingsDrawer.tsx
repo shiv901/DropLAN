@@ -9,7 +9,7 @@
 
 import { useEffect, useState, useCallback } from 'react';
 import { Bell, Check, X } from 'lucide-react';
-import type { AppSettings, UiVersion } from '@droplan/types';
+import type { AppSettings, ToastPosition, UiVersion } from '@droplan/types';
 
 interface Props {
   open: boolean;
@@ -239,6 +239,48 @@ export function SettingsDrawer({ open, onClose, onSettingsChange }: Props): JSX.
                           value={opt.id}
                           checked={active}
                           onChange={() => void save({ uiVersion: opt.id })}
+                          disabled={saving}
+                        />
+                        <span>
+                          <strong>{opt.title}</strong>
+                          <small>{opt.desc}</small>
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="settings-row settings-row--column">
+                <div className="settings-row-label">
+                  <span className="settings-label-text">Toast Position</span>
+                  <span className="settings-label-hint">Where notifications appear on desktop</span>
+                </div>
+                <div className="settings-ui-options" role="radiogroup" aria-label="Toast Position">
+                  {(
+                    [
+                      { id: 'top-left', title: 'Top Left', desc: 'Top left corner' },
+                      { id: 'top-right', title: 'Top Right', desc: 'Default' },
+                      { id: 'bottom-left', title: 'Bottom Left', desc: 'Bottom left corner' },
+                      { id: 'bottom-right', title: 'Bottom Right', desc: 'Bottom right corner' },
+                    ] as const satisfies ReadonlyArray<{
+                      id: ToastPosition;
+                      title: string;
+                      desc: string;
+                    }>
+                  ).map((opt) => {
+                    const active = (settings.toastPosition ?? 'top-right') === opt.id;
+                    return (
+                      <label
+                        key={opt.id}
+                        className={`settings-pin-option ${active ? 'settings-pin-option--active' : ''}`}
+                      >
+                        <input
+                          type="radio"
+                          name="toastPosition"
+                          value={opt.id}
+                          checked={active}
+                          onChange={() => void save({ toastPosition: opt.id })}
                           disabled={saving}
                         />
                         <span>

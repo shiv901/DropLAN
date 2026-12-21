@@ -10,6 +10,8 @@ import type { Server as SocketIOServer } from 'socket.io';
 import { createUploadRouter, setUploadDir, cleanupTempDir } from './upload.js';
 import { createFilesRouter } from './files.js';
 import { isUploading } from '../store/fileStore.js';
+import { createSession } from '../session.js';
+import { registerDevice, removeDeviceBySocket } from '../store/deviceStore.js';
 
 function createMockIo(): { io: SocketIOServer; events: Array<{ event: string; data: unknown }> } {
   const events: Array<{ event: string; data: unknown }> = [];
@@ -434,5 +436,109 @@ describe('Upload Routes', () => {
       remoteIp: '192.168.1.99',
     });
     expect(remoteFileDelete.status).toBe(403);
+  });
+
+  it('attributes multer and chunked uploads to device for renderer room only, stripping phone room', async () => {
+    const roomEvents: Array<{
+      rooms: string | string[];
+      event: string;
+      data: Record<string, unknown>;
+    }> = [];
+    const roomIo = {
+      to(rooms: string | string[]) {
+        return {
+          emit(event: string, data: Record<string, unknown>) {
+            roomEvents.push({ rooms, event, data });
+          },
+        };
+      },
+    } as unknown as SocketIOServer;
+
+    const roomApp = express();
+    roomApp.use(express.json());
+    roomApp.use('/api', createUploadRouter(roomIo));
+    roomApp.use('/api', createFilesRouter());
+
+    const token = createSession('dev-pixel-9');
+    registerDevice('sock-p9', 'Mozilla/5.0 (Linux; Android 15; Pixel 9)', 'dev-pixel-9');
+
+    try {
+      // 1) Multer upload attribution
+      const { boundary, body } = buildMultipart('snap.jpg', Buffer.from('jpeg-data'));
+      const mRes = await dispatch(roomApp, {
+        method: 'POST',
+        url: '/api/upload',
+        remoteIp: '192.168.1.60',
+        headers: {
+          cookie: `droplan_sess=${token}; droplan_device=dev-pixel-9`,
+          'Content-Type': `multipart/form-data; boundary=${boundary}`,
+        },
+        body,
+      });
+      expect(mRes.status).toBe(200);
+
+      const rendererMulter = roomEvents.find(
+        (e) => e.event === 'file:received' && e.rooms === 'renderer'
+      );
+      const phoneMulter = roomEvents.find(
+        (e) => e.event === 'file:received' && e.rooms === 'phones-auth'
+      );
+      expect(rendererMulter?.data).toMatchObject({
+        name: 'snap.jpg',
+        deviceId: 'dev-pixel-9',
+        deviceName: 'Android',
+      });
+      expect(phoneMulter?.data['deviceId']).toBeUndefined();
+      expect(phoneMulter?.data['deviceName']).toBeUndefined();
+      expect(phoneMulter?.data['diskPath']).toBeUndefined();
+
+      roomEvents.length = 0;
+
+      // 2) Chunked upload completion attribution
+      const chunkPayload = Buffer.from('chunk-bytes-123');
+      const chunkRes = await dispatch(roomApp, {
+        method: 'POST',
+        url: '/api/upload/chunk',
+        remoteIp: '192.168.1.60',
+        headers: {
+          cookie: `droplan_sess=${token}`,
+          'x-upload-id': 'up_attr_chunk_1',
+          'x-file-name': 'clip.mp4',
+          'x-file-size': String(chunkPayload.length),
+          'x-chunk-offset': '0',
+        },
+        body: chunkPayload,
+      });
+      expect(chunkRes.status).toBe(200);
+
+      const completeRes = await dispatch(roomApp, {
+        method: 'POST',
+        url: '/api/upload/complete',
+        remoteIp: '192.168.1.60',
+        headers: {
+          cookie: `droplan_sess=${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ uploadId: 'up_attr_chunk_1' }),
+      });
+      expect(completeRes.status).toBe(200);
+
+      const rendererChunk = roomEvents.find(
+        (e) => e.event === 'file:received' && e.rooms === 'renderer'
+      );
+      const phoneChunk = roomEvents.find(
+        (e) => e.event === 'file:received' && e.rooms === 'phones-auth'
+      );
+      expect(rendererChunk?.data).toMatchObject({
+        name: 'clip.mp4',
+        deviceId: 'dev-pixel-9',
+        deviceName: 'Android',
+      });
+      expect(phoneChunk?.data['deviceId']).toBeUndefined();
+      expect(phoneChunk?.data['deviceName']).toBeUndefined();
+      expect(phoneChunk?.data['diskPath']).toBeUndefined();
+    } finally {
+      removeDeviceBySocket('sock-p9');
+    }
   });
 });

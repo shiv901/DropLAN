@@ -6,22 +6,24 @@ DropLAN uses a hybrid approach: React local state for UI concerns, Zustand store
 
 ## Electron Renderer (`packages/client`)
 
-### `useDropLanController.ts` & `App.tsx` — shared desktop controller
+### `useDropLanController.ts`, `useActivityFeed.ts` & `App.tsx` — shared desktop controller
 
-`App.tsx` mounts `useDropLanController()` once and renders either `V2DesktopApp` (default) or `V1DesktopApp`, keeping Socket.IO, active transfers, and messages alive across V2↔V1 switches. `uiVersion` (`'v1' | 'v2'`, default `'v2'`) is persisted via `app:saveSettings` (`settings.json`) + `localStorage` cache (`droplan_ui_version`). `UploadQueueSummary` collapses multiple concurrent uploads into an expandable summary bar.
+`App.tsx` mounts `useDropLanController()` once and renders either `V2DesktopApp` (default, unified chronological `<ActivityFeed />` + `<Composer />`) or `V1DesktopApp` (classic `Files` / `Messages` tabs), keeping Socket.IO, file registry, outgoing push history, and messages alive across V2↔V1 switches. `uiVersion` (`'v1' | 'v2'`, default `'v2'`) is persisted via `app:saveSettings` (`settings.json`) + `localStorage` cache (`droplan_ui_version`). `useActivityFeed` merges received/uploading `files`, `messages`, and `pushHistory` (`waiting | sending | downloaded | cancelled | failed`) into normalized chronological `ActivityItem[]` records.
 
-| State              | Type                                                         | Purpose                                                    |
-| ------------------ | ------------------------------------------------------------ | ---------------------------------------------------------- |
-| `uiVersion`        | `'v1' \| 'v2'`                                               | Active Mac & mobile interface version                      |
-| `serverInfo`       | `ServerInfo \| null`                                         | Port, LAN URL, QR data URL, session code                   |
-| `status`           | `'connecting' \| 'connected' \| 'disconnected' \| 'stopped'` | UI connection state                                        |
-| `socket`           | `Socket \| null`                                             | Active Socket.IO connection                                |
-| `connectedDevices` | `number`                                                     | Phone count from `server:connections` event                |
-| `unreadCount`      | `number`                                                     | Increments on `file:received`, resets on `window focus`    |
-| `activeTab`        | `'files' \| 'messages'`                                      | Active Mac workspace tab                                   |
-| `messages`         | `SharedMessage[]`                                            | Shared Mac ↔ phone text history (synced via HTTP + Socket) |
-| `unreadMessages`   | `number`                                                     | Unread phone messages when tab unfocused / inactive        |
-| `activeUploads`    | `UploadProgress[]`                                           | In-progress uploads shown in status area                   |
+| State              | Type                                                         | Purpose                                                               |
+| ------------------ | ------------------------------------------------------------ | --------------------------------------------------------------------- |
+| `uiVersion`        | `'v1' \| 'v2'`                                               | Active Mac & mobile interface version                                 |
+| `serverInfo`       | `ServerInfo \| null`                                         | Port, LAN URL, QR data URL, session code                              |
+| `status`           | `'connecting' \| 'connected' \| 'disconnected' \| 'stopped'` | UI connection state                                                   |
+| `socket`           | `Socket \| null`                                             | Active Socket.IO connection                                           |
+| `files`            | `ReceivedFile[]`                                             | Live received file list synced via HTTP + Socket.IO                   |
+| `pushHistory`      | `PushHistoryRecord[]`                                        | Session-only Mac → phone pushes (`createdAt` anchored)                |
+| `connectedDevices` | `number`                                                     | Phone count from `server:connections` event                           |
+| `unreadCount`      | `number`                                                     | Unified Dock badge count (files + messages), resets on focus          |
+| `activeTab`        | `'files' \| 'messages'`                                      | Active V1 Mac workspace tab (unused in V2 feed)                       |
+| `messages`         | `SharedMessage[]`                                            | Shared Mac ↔ phone text history (synced via HTTP + Socket)            |
+| `unreadMessages`   | `number`                                                     | Unread phone messages in V1 when Messages tab is inactive             |
+| `activeUploads`    | `UploadProgress[]`                                           | In-progress uploads merged into `ActivityFeed` / `UploadQueueSummary` |
 
 ### Startup Sequence
 
@@ -37,7 +39,8 @@ DropLAN uses a hybrid approach: React local state for UI concerns, Zustand store
 
 - `appStore.ts` — app-level state (server running status, settings)
 - `transferStore.ts` — upload transfer state
-- `uiStore.ts` — modal/drawer visibility + stackable toast queue (`toasts`, `addToast`, `dismissToast`, `clearToasts`, max 4)
+- `uiStore.ts` — modal/drawer visibility, stackable toast queue (`toasts`, `toastPosition` defaulting to `'top-right'` & persisted via `settings.json`, `setToastPosition`, `addToast`, `dismissToast`, `clearToasts`, max 4), and collapsible V2 QR panel state (`qrExpanded`, `qrSecondsLeft`, `qrInitialized`, 30s auto-hide countdown on manual expand when phones are connected, timer-free auto-expand at 0 devices, collapse on new connection, cleared on collapse/unmount)
+- `V2DesktopApp.tsx` local UI filter state — `deviceFilter` (`'all' | deviceId`, toggled via sidebar device buttons independently of Composer's `To:` target) and `seenDevices` (session-only list keeping previously connected devices dimmed/filterable when offline)
 
 ---
 
@@ -115,6 +118,7 @@ Set<string>; // 32-byte hex session tokens
 'app:trashFile'          → { ok: boolean; error?: string } (moves file to macOS Trash)
 'app:readClipboard'      → string   (native macOS clipboard text read via Electron)
 'app:writeClipboard'     → void     (native macOS clipboard text write via Electron)
+'app:openExternal'       → { opened: boolean; reason?: string } (validates http/https URL; https opens directly, http prompts once per session)
 ```
 
 ### Send channels (main → renderer)
