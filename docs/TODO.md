@@ -100,6 +100,7 @@ Fix before the next stable release. (Detailed evidence and behaviour notes are i
 - [ ] **[P3] Selective folder sharing** — toggle whether `~/Downloads/DropLAN` contents are browsable/downloadable by connected phones (currently all authenticated phones can list & download all files).
 - [ ] **[P3] Configurable PIN length (3–8 digits)** — extend beyond `4 | 6` once `pinLength` wiring is complete.
 - [ ] **[P3] In-app "Start Sharing" recovery after Stop Sharing** — allow restarting the server from Electron UI without quitting/reopening the app.
+- [ ] **[P3] Folder compression & sharing** — auto-zip dropped folders (using a streaming compression library like `archiver` or `yazl`) before creating a Send-to-Phone offer; currently shows a hint to compress to `.zip`.
 
 ### Infrastructure & Parked Bugs
 

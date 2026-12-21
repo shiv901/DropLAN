@@ -155,9 +155,9 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
     if (rejectedNames.length > 0) {
       const label =
         rejectedNames.length === 1
-          ? `"${rejectedNames[0]}" is a folder or unsupported file and was skipped`
-          : `${rejectedNames.length} folders or unsupported items were skipped`;
-      useUIStore.getState().addToast({ variant: 'warning', message: label });
+          ? `Folders are not supported ("${rejectedNames[0]}") — compress to .zip and share`
+          : `Folders are not supported (${rejectedNames.length} skipped) — compress to .zip and share`;
+      useUIStore.getState().addToast({ variant: 'warning', message: label, durationMs: 6000 });
     }
     if (validPaths.length === 0) return;
 
