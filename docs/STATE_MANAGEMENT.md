@@ -95,6 +95,20 @@ Set<string>; // 32-byte hex session tokens
 
 ---
 
+## Phone Browser Client (`packages/server/src/browser-ui/v2.html`)
+
+All V2 phone state lives in memory for the lifetime of the browser tab (closing the tab clears timeline items and upload state; no `localStorage`/`IndexedDB` history). Only the lightweight alerts toggle persists under `localStorage['droplan_prefs']` (`{ alerts: boolean }`).
+
+- **Tabs & Offers Badge**: `activeTab` (`'transfers' | 'macfiles'`), `macFilesBadge` shows `getWaitingOffersCount(incomingMap)` — the count of live, **unsaved** Mac files (never group count) while on `Transfers`, and `document.title` prefixes `(N) DropLAN` with that live unsaved file count when Alerts are enabled.
+- **In-Memory Timeline Stores & Grouping**:
+  - `incomingMap` (push offers from `file:push` + `GET /api/push/pending`, tracking `_started` / `_cancelled` / `_expired` across the 15-min TTL; `groupPushOffers()` groups offers sharing a `2s` `createdAt` window `PUSH_GROUP_WINDOW_MS = 2000` into `'pushGroup'` buckets keyed by `'pgrp:' + firstToken`, leaving isolated single offers ungrouped as `'push'`).
+  - `groupExpandedMap` (`Map<string, boolean>`): session-only expand/collapse override per push/upload group ID (`<= 3` files default expanded, `>= 4` default collapsed); survives timeline re-renders and reconnect `GET /api/push/pending` syncs.
+  - Both **Transfers** (`RECENT TRANSFERS`) and **Mac files** (`Waiting for you (N)`) render the same shared collapsible group component (`createCollapsibleGroupCard`) over `incomingMap` + `groupExpandedMap`, without any separate `"N files waiting"` banner.
+  - `textsMap` (`GET /api/messages` + `message:received` / `messages:cleared`), `uploadEntries` (in-flight/delivered/failed `To Mac` cards, reusing the same collapsible group component for `> 3`-file selections w/ `Cancel all`, `Retry failed`, and per-file `Cancel` / `Retry`), and `onMacFiles` (`GET /api/files` w/ search filter), capped at 100 timeline cards via `mergeTimelineItems()`.
+- **Connection State Machine**: `classifyConnectionState()` derives `'online' | 'unreachable' | 'stopped' | 'session_expired'` from Socket.IO events, `server:stopping`, `GET /api/health` backoff probes (`1s/2s/4s/8s/10s` + `online`/`visibilitychange`), and `401` checks (`Enter PIN` → `/`). Non-blocking inline banners never hide the bottom tab bar.
+
+---
+
 ## IPC Contract (`packages/types/src/ipc.ts`)
 
 ### Invoke channels (renderer → main) & Preload Helpers

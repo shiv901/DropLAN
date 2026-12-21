@@ -4,6 +4,40 @@ All notable changes in chronological order. Most recent first.
 
 ---
 
+## [0.15.1] — 2026-12-21 — Phone V2 Collapsible Push & Upload Groups + Playwright E2E (`main`)
+
+### Fixed & Changed
+
+- **Collapsible Mac Push Group Cards (`packages/server/src/browser-ui/v2.html`)**:
+  - Removed the separate `"N files waiting from Mac · Save all"` banner from **Transfers** so individual files are always accessible alongside **Save all** inside one shared collapsible group card rendered in both **Transfers** and **Mac files → Waiting for you**.
+  - Added deterministic `2s` client grouping (`PUSH_GROUP_WINDOW_MS = 2000`) applied uniformly across live `file:push` events and `GET /api/push/pending` (single offers remain ungrouped with no **Save all**; 2–3 files default expanded; 4+ files default collapsed with `"name1, name2 +N more"` preview; user expand/collapse choices persist per group in `groupExpandedMap` across re-renders and reconnects).
+  - Updated group header & row behavior: chevron + stacked-files icon button (`aria-expanded`, `aria-controls`, reduced-motion transitions), live file count + total size + earliest remaining expiry, secondary **Save all** → **Save remaining (k)** → **Save all again** (without toggling expand/collapse), per-row primary **Save** → **Download started** + **Save again**, single iOS Safari hint inside expanded groups, independent per-row **Cancelled by Mac** / **Expired** handling (`All cancelled` / `Expired` header states), and waiting badge / `(N)` title prefix counting live unsaved files.
+- **Unified Upload Group Cards (`To Mac` `> 3` files)**:
+  - Upgraded upload batches (`> 3` files) to reuse `createCollapsibleGroupCard` with `"N files · overall %"`, secondary **Cancel all** & **Retry failed**, and expandable per-file rows containing icon, filename, size/status, and per-file **Cancel** / **Retry** buttons.
+- **Tests (`server.test.ts`, `e2e/push-groups.spec.ts`, `playwright.config.ts`, `vitest.config.ts`)**:
+  - Added VM unit tests in `server.test.ts` covering `groupPushOffers` (single, batch, 5s split, out-of-order pending), `isGroupDefaultExpanded`, `resolveGroupExpanded`, `getGroupSaveAllLabel`, and `getPushGroupHeaderState` + regression check removing `transfers-waiting-wrap`.
+  - Added Playwright mobile Chromium (`Pixel 5`) + mobile WebKit (`iPhone 13`) E2E suite (`e2e/push-groups.spec.ts`, `npm run test:e2e`) covering all 8 push-group, cancel, clock expiry, reconnect, tab-sync, and upload-group flows against a real ephemeral server (`@playwright/test` devDependency only; excluded from packaged app).
+
+---
+
+## [0.15.0] — 2026-12-21 — Phone Web Client V2 Redesign (`main`)
+
+### Added
+
+- **Redesigned Phone Web UI (`packages/server/src/browser-ui/v2.html`)**:
+  - Two-tab bottom shell (**Transfers** and **Mac files** w/ waiting-offer badge & `(N) DropLAN` tab title prefix when Alerts on), strict transfer-tool vocabulary (`From Mac` / `To Mac` cards, `PRODUCT_PRINCIPLES.md`), `100dvh` + `env(safe-area-inset-*)` clearing keyboards, `>= 44x44px` targets, Mac V2 palette/spacing/radius tokens, Montserrat & JetBrains Mono (`font-display: swap`), and `prefers-reduced-motion` support.
+  - **Transfers Tab**: Top 3-button action row (**Photos**, **Files**, **Paste** w/ `window.isSecureContext && navigator.clipboard?.readText` + paste guidance), conditional `"N files waiting from Mac"` banner w/ **Save all**, `"RECENT TRANSFERS"` full-width colored left-edge transfer cards (`100`-item cap, in-place status updates without jumping, `> 3`-file expandable `"N files"` group cards), `"Keep this screen on until done"` + secure-context `navigator.wakeLock`, fixed 1-to-4 line text input (`"Send text or a link to your Mac"`, 64 KB counter), and body drag-and-drop w/ `"Drop to send to Mac"` + snackbar `"Sending N files to Mac · View"` + `"Folders can't be sent"`.
+  - **Mac files Tab**: Shared **Waiting for you (N)** offers (`Save` → `"Download started"` + `"Save again"`, synchronous-first **Save all**, iOS Safari hint, `"expires in N min"`, `Expired`, `Cancelled by Mac`) and **On your Mac** (`/api/files`, `Refresh`, filename search box, tap download).
+  - **Alerts Sheet & Connection State Machine**: Bottom sheet w/ `droplan_prefs` JSON toggle describing chime, title badge, and Android vibration; non-blocking inline banners for `Online`, `Can't reach the Mac` (`1s–10s` `/api/health` backoff + `online`/`visibilitychange` + paused-upload count), `Mac stopped sharing`, and `Session expired` (`401` → **Enter PIN**).
+- **Restyled PIN Page (`packages/server/src/browser-ui/auth.html`)**:
+  - Matches V2 dark theme and tokens, dynamic 4/6-digit boxes (`GET /api/auth/config`, `inputmode="numeric"`, `one-time-code`), auto-submit & paste, reduced-motion-safe error shake, and live `429` `Retry-After` lockout countdown disabling inputs until expiry.
+- **Product Principles, Fonts & Tests (`docs/PRODUCT_PRINCIPLES.md`, `packages/server/package.json`, `server.test.ts`)**:
+  - Added `docs/PRODUCT_PRINCIPLES.md` (and `docs/README.md` link) codifying transfer-tool focus, allowed vocabulary, and "will not build" list.
+  - Copied `jetbrains-mono-latin-400-normal.woff2` and `500` into `dist/server/browser-ui/fonts/`.
+  - Executed `v2.html` inline script in `vm` inside `server.test.ts` validating `classifyConnectionState`, `parseStrictHttpUrl`, `formatExpiresIn`, `getWaitingOffersCount`, `mergeTimelineItems`, `hasFilesDrag`, and new V2/`auth.html` hooks while confirming V1 `index.html` untouched.
+
+---
+
 ## [0.14.0] — 2026-12-21 — Unified Activity Feed (V2 Mac Window) (`main`)
 
 ### Added

@@ -6,6 +6,7 @@ import { mkdtempSync, rmSync, readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { tmpdir } from 'os';
 import { fileURLToPath } from 'url';
+import { runInNewContext } from 'vm';
 import type { Express } from 'express';
 import type { Server as SocketIOServer } from 'socket.io';
 
@@ -114,7 +115,7 @@ describe('Server Auth, QR Auto-Login & Browser UI', () => {
       headers: { Cookie: cookiePair },
     });
     expect(r2.status).toBe(200);
-    expect(r2.body).toContain('id="drop-zone"');
+    expect(r2.body).toContain('id="v2-bottom-nav"');
   });
 
   it('rejects fallback 0000 PIN in QR URL and serves auth page', async () => {
@@ -490,19 +491,323 @@ describe('Server Auth, QR Auto-Login & Browser UI', () => {
 
     const v2Html = readFileSync(join(__dirname, 'browser-ui', 'v2.html'), 'utf8');
     expect(v2Html).toContain('v2-bottom-nav');
-    expect(v2Html).toContain('panel-send');
-    expect(v2Html).toContain('panel-messages');
-    expect(v2Html).toContain('panel-files');
-    expect(v2Html).toContain('msg-clipboard-btn');
+    expect(v2Html).toContain('panel-transfers');
+    expect(v2Html).toContain('panel-macfiles');
+    expect(v2Html).toContain('tab-transfers');
+    expect(v2Html).toContain('tab-macfiles');
+    expect(v2Html).toContain('photos-input');
+    expect(v2Html).toContain('files-input');
+    expect(v2Html).toContain('paste-action-btn');
+    expect(v2Html).toContain('onmac-search');
+    expect(v2Html).toContain('RECENT TRANSFERS');
+    expect(v2Html).toContain('Drop to send to Mac');
+    expect(v2Html).toContain("Folders can't be sent");
+    expect(v2Html).toContain('alerts-sheet');
+    expect(v2Html).toContain('conn-banner-wrap');
+    expect(v2Html).toContain('/api/health');
     expect(v2Html).toContain('/api/upload/chunk');
+    expect(v2Html).toContain('/api/push/pending');
     expect(v2Html).toContain('/api/messages');
+    expect(v2Html).toContain('file:push');
+    expect(v2Html).toContain('push:cancelled');
+    expect(v2Html).toContain('message:received');
+    expect(v2Html).toContain('messages:cleared');
+    expect(v2Html).toContain('server:stopping');
+    expect(v2Html).toContain('Keep this screen on until done');
+    expect(v2Html).toContain('PUSH_GROUP_WINDOW_MS');
+    expect(v2Html).toContain('Save all');
+    expect(v2Html).toContain('Save remaining');
+    expect(v2Html).toContain('Save all again');
+    expect(v2Html).toContain('Save again');
+    expect(v2Html).toContain('Download started');
+    expect(v2Html).toContain('Cancelled by Mac');
+    expect(v2Html).toContain('Cancel all');
+    expect(v2Html).toContain('Retry failed');
+    expect(v2Html).toContain('group-header-btn');
+    expect(v2Html).toContain('group-file-list');
+    expect(v2Html).toContain("Can't reach the Mac");
+    expect(v2Html).toContain('Mac stopped sharing');
+    expect(v2Html).toContain('Session expired');
+    expect(v2Html).toContain('acquireWakeLock');
     expect(v2Html).toContain('env(safe-area-inset-bottom)');
-    expect(v2Html).toContain('keyboard-open');
-    expect(v2Html).toContain('isTextField');
+    expect(v2Html).toContain('/fonts/jetbrains-mono-latin-400-normal.woff2');
+    expect(v2Html).not.toContain('fonts.googleapis.com');
+    // Regression guard: removed the standalone "N files waiting" banner that crowded out individual cards
+    expect(v2Html).not.toContain('transfers-waiting-wrap');
+    expect(v2Html).not.toContain('files waiting from Mac');
+
+    // Execute v2.html inline script as a whole in VM and verify exposed pure helpers
+    const v2Script = v2Html.match(/<script>([\s\S]*)<\/script>/)?.[1] ?? '';
+    const mkDummyEl = () => ({
+      style: {},
+      className: '',
+      textContent: '',
+      innerHTML: '',
+      value: '',
+      dataset: {},
+      classList: { toggle() {}, add() {}, remove() {}, contains: () => false },
+      setAttribute() {},
+      addEventListener() {},
+      appendChild() {},
+      removeChild() {},
+      querySelectorAll: () => [],
+    });
+    const vmWindow: Record<string, unknown> = {
+      addEventListener() {},
+      location: { href: '/' },
+      isSecureContext: false,
+      innerHeight: 800,
+      innerWidth: 390,
+      matchMedia: () => ({ matches: false }),
+      getSelection: () => null,
+    };
+    runInNewContext(v2Script, {
+      window: vmWindow,
+      navigator: { userAgent: 'TestAgent', platform: '', maxTouchPoints: 0 },
+      localStorage: { getItem: () => null, setItem() {} },
+      document: {
+        title: 'DropLAN',
+        hidden: false,
+        visibilityState: 'visible',
+        body: mkDummyEl(),
+        head: mkDummyEl(),
+        activeElement: null,
+        getElementById: () => null,
+        querySelectorAll: () => [],
+        addEventListener() {},
+        createElement: mkDummyEl,
+      },
+      fetch: async () => ({ ok: false, status: 500, json: async () => ({}) }),
+      URL,
+      TextEncoder,
+      setTimeout,
+      clearTimeout,
+      setInterval,
+      clearInterval,
+      requestAnimationFrame: () => 0,
+    });
+    const helpers = vmWindow['__droplanPhoneHelpers'] as {
+      PUSH_GROUP_WINDOW_MS: number;
+      classifyConnectionState: (ctx: Record<string, unknown>) => string;
+      parseStrictHttpUrl: (raw: string) => string | null;
+      formatExpiresIn: (expiresAt: string, nowMs?: number) => string;
+      isPushExpired: (push: Record<string, unknown>, nowMs?: number) => boolean;
+      isPushLive: (push: Record<string, unknown>, nowMs?: number) => boolean;
+      isGroupDefaultExpanded: (count: number) => boolean;
+      resolveGroupExpanded: (
+        groupId: string,
+        count: number,
+        expandedMap?: Map<string, boolean>
+      ) => boolean;
+      groupPushOffers: (
+        offers: Array<Record<string, unknown>>,
+        windowMs?: number
+      ) => Array<{
+        key: string;
+        id: string;
+        kind: string;
+        ts: number;
+        isGroup: boolean;
+        items: Array<Record<string, unknown>>;
+      }>;
+      getGroupSaveAllLabel: (
+        items: Array<Record<string, unknown>>,
+        nowMs?: number
+      ) => string | null;
+      getPushGroupHeaderState: (
+        items: Array<Record<string, unknown>>,
+        nowMs?: number
+      ) => {
+        liveCount: number;
+        totalCount: number;
+        cancelledCount: number;
+        totalLiveBytes: number;
+        earliestExpiresAt: string | null;
+        allCancelled: boolean;
+        allExpired: boolean;
+        saveAllLabel: string | null;
+      };
+      getWaitingOffersCount: (
+        offersMap: Map<string, Record<string, unknown>>,
+        nowMs?: number
+      ) => number;
+      mergeTimelineItems: (
+        params: Record<string, unknown>
+      ) => Array<{ key: string; kind: string; ts: number; items?: Array<Record<string, unknown>> }>;
+      hasFilesDrag: (dt: { types?: string[] } | null) => boolean;
+    };
+    expect(helpers.PUSH_GROUP_WINDOW_MS).toBe(2000);
+    expect(helpers.classifyConnectionState({ authExpired: true })).toBe('session_expired');
+    expect(helpers.classifyConnectionState({ serverStopped: true })).toBe('stopped');
+    expect(helpers.classifyConnectionState({ socketConnected: true })).toBe('online');
+    expect(helpers.classifyConnectionState({ socketConnected: false, healthOk: false })).toBe(
+      'unreachable'
+    );
+    expect(helpers.parseStrictHttpUrl('https://example.com/a?x=1')).toBe(
+      'https://example.com/a?x=1'
+    );
+    expect(helpers.parseStrictHttpUrl('http://192.168.1.5:3000')).toBe('http://192.168.1.5:3000/');
+    expect(helpers.parseStrictHttpUrl('javascript:alert(1)')).toBeNull();
+    expect(helpers.parseStrictHttpUrl('file:///etc/passwd')).toBeNull();
+
+    const nowMs = Date.parse('2026-01-01T10:00:00.000Z');
+    expect(helpers.formatExpiresIn('2026-01-01T10:05:00.000Z', nowMs)).toBe('expires in 5 min');
+    expect(helpers.formatExpiresIn('2026-01-01T09:59:00.000Z', nowMs)).toBe('Expired');
+
+    // Default expanded vs collapsed rule at 3 vs 4 files + session toggle persistence
+    expect(helpers.isGroupDefaultExpanded(2)).toBe(true);
+    expect(helpers.isGroupDefaultExpanded(3)).toBe(true);
+    expect(helpers.isGroupDefaultExpanded(4)).toBe(false);
+    const toggleMap = new Map<string, boolean>();
+    expect(helpers.resolveGroupExpanded('pgrp:a', 5, toggleMap)).toBe(false);
+    toggleMap.set('pgrp:a', true);
+    expect(helpers.resolveGroupExpanded('pgrp:a', 5, toggleMap)).toBe(true);
+    expect(helpers.resolveGroupExpanded('pgrp:b', 3, toggleMap)).toBe(true);
+    toggleMap.set('pgrp:b', false);
+    expect(helpers.resolveGroupExpanded('pgrp:b', 3, toggleMap)).toBe(false);
+
+    // Grouping by 2s time window: 1 file stays single; 3 within 2s become pushGroup; out-of-order 5s apart separate
+    const groupedSingle = helpers.groupPushOffers([
+      { token: 's1', name: 'one.txt', size: 10, createdAt: '2026-01-01T10:00:00.000Z' },
+    ]);
+    expect(groupedSingle).toHaveLength(1);
+    expect(groupedSingle[0]?.kind).toBe('push');
+    expect(groupedSingle[0]?.isGroup).toBe(false);
+
+    const groupedOutOfOrder = helpers.groupPushOffers([
+      { token: 'b2', name: 'later1.txt', size: 30, createdAt: '2026-01-01T10:00:05.500Z' },
+      { token: 'a3', name: 'batch3.txt', size: 12, createdAt: '2026-01-01T10:00:00.400Z' },
+      { token: 'a1', name: 'batch1.txt', size: 10, createdAt: '2026-01-01T10:00:00.000Z' },
+      { token: 'b1', name: 'later2.txt', size: 20, createdAt: '2026-01-01T10:00:05.000Z' },
+      { token: 'a2', name: 'batch2.txt', size: 11, createdAt: '2026-01-01T10:00:00.200Z' },
+    ]);
+    expect(groupedOutOfOrder).toHaveLength(2);
+    expect(groupedOutOfOrder[0]?.kind).toBe('pushGroup');
+    expect(groupedOutOfOrder[0]?.id).toBe('pgrp:b1');
+    expect(groupedOutOfOrder[0]?.items.map((x) => x['token'])).toEqual(['b1', 'b2']);
+    expect(groupedOutOfOrder[1]?.kind).toBe('pushGroup');
+    expect(groupedOutOfOrder[1]?.id).toBe('pgrp:a1');
+    expect(groupedOutOfOrder[1]?.items.map((x) => x['token'])).toEqual(['a1', 'a2', 'a3']);
+
+    // Save all label state machine + aggregate header state with cancelled/expired members
+    const pushBatch = [
+      {
+        token: 'g1',
+        size: 100,
+        expiresAt: '2026-01-01T10:15:00.000Z',
+        _started: false,
+        _cancelled: false,
+      },
+      {
+        token: 'g2',
+        size: 200,
+        expiresAt: '2026-01-01T10:10:00.000Z',
+        _started: false,
+        _cancelled: false,
+      },
+      {
+        token: 'g3',
+        size: 300,
+        expiresAt: '2026-01-01T10:12:00.000Z',
+        _started: false,
+        _cancelled: false,
+      },
+    ];
+    expect(helpers.getGroupSaveAllLabel(pushBatch, nowMs)).toBe('Save all');
+    pushBatch[0]!._started = true;
+    expect(helpers.getGroupSaveAllLabel(pushBatch, nowMs)).toBe('Save remaining (2)');
+    pushBatch[1]!._cancelled = true;
+    expect(helpers.getGroupSaveAllLabel(pushBatch, nowMs)).toBe('Save remaining (1)');
+    const partialHdr = helpers.getPushGroupHeaderState(pushBatch, nowMs);
+    expect(partialHdr).toMatchObject({
+      liveCount: 2,
+      totalCount: 3,
+      cancelledCount: 1,
+      totalLiveBytes: 400,
+      earliestExpiresAt: '2026-01-01T10:12:00.000Z',
+      allCancelled: false,
+      allExpired: false,
+      saveAllLabel: 'Save remaining (1)',
+    });
+    pushBatch[2]!._started = true;
+    expect(helpers.getGroupSaveAllLabel(pushBatch, nowMs)).toBe('Save all again');
+    const allExpiredHdr = helpers.getPushGroupHeaderState(
+      pushBatch,
+      Date.parse('2026-01-01T10:20:00.000Z')
+    );
+    expect(allExpiredHdr).toMatchObject({
+      liveCount: 0,
+      allExpired: true,
+      allCancelled: false,
+      saveAllLabel: null,
+    });
+    const allCancelledHdr = helpers.getPushGroupHeaderState(
+      pushBatch.map((x) => ({ ...x, _cancelled: true })),
+      nowMs
+    );
+    expect(allCancelledHdr).toMatchObject({
+      liveCount: 0,
+      allCancelled: true,
+      allExpired: false,
+      saveAllLabel: null,
+    });
+
+    const offers = new Map<string, Record<string, unknown>>([
+      [
+        'o1',
+        { token: 'o1', expiresAt: '2026-01-01T10:15:00.000Z', _started: false, _cancelled: false },
+      ],
+      [
+        'o2',
+        { token: 'o2', expiresAt: '2026-01-01T10:15:00.000Z', _started: true, _cancelled: false },
+      ],
+      [
+        'o3',
+        { token: 'o3', expiresAt: '2026-01-01T09:50:00.000Z', _started: false, _cancelled: false },
+      ],
+      [
+        'o4',
+        { token: 'o4', expiresAt: '2026-01-01T10:15:00.000Z', _started: false, _cancelled: true },
+      ],
+    ]);
+    expect(helpers.getWaitingOffersCount(offers, nowMs)).toBe(1);
+
+    const timeline = helpers.mergeTimelineItems({
+      pushes: [
+        { token: 'p1', createdAt: '2026-01-01T10:01:00.000Z' },
+        { token: 'p1', createdAt: '2026-01-01T10:01:00.000Z' },
+      ],
+      texts: [{ id: 't1', createdAt: '2026-01-01T10:02:00.000Z' }],
+      uploadEntries: [
+        {
+          id: 'u1',
+          isGroup: false,
+          cancelled: false,
+          createdAtMs: Date.parse('2026-01-01T10:03:00.000Z'),
+        },
+        {
+          id: 'u2',
+          isGroup: true,
+          cancelled: true,
+          createdAtMs: Date.parse('2026-01-01T10:04:00.000Z'),
+        },
+      ],
+      maxItems: 100,
+    });
+    expect(timeline.map((i) => i.key)).toEqual(['up:u1', 'text:t1', 'push:p1']);
+    expect(helpers.hasFilesDrag({ types: ['Files', 'text/plain'] })).toBe(true);
+    expect(helpers.hasFilesDrag({ types: ['text/plain'] })).toBe(false);
 
     const authHtml = readFileSync(join(__dirname, 'browser-ui', 'auth.html'), 'utf8');
     expect(authHtml).toContain('/fonts/montserrat-latin-400-normal.woff2');
+    expect(authHtml).toContain('/fonts/jetbrains-mono-latin-400-normal.woff2');
     expect(authHtml).toContain('/api/auth/config');
+    expect(authHtml).toContain('Retry-After');
+    expect(authHtml).toContain('prefers-reduced-motion');
+    expect(authHtml).toContain('one-time-code');
+    expect(authHtml).toContain(
+      'Find the PIN in the DropLAN window on your Mac, or scan its QR code.'
+    );
     expect(authHtml).not.toContain('fonts.googleapis.com');
   });
 });

@@ -69,7 +69,8 @@ The Electron window will open automatically. Scan the QR code and start dropping
 | -------------------- | ------------------------------------------------- |
 | `npm run dev`        | **Start everything** — server + client + Electron |
 | `npm run build`      | Production build of all packages                  |
-| `npm test`           | Run all 51 unit tests                             |
+| `npm test`           | Run Vitest unit & integration tests               |
+| `npm run test:e2e`   | Run Playwright mobile E2E tests (`e2e/`)          |
 | `npm run type-check` | TypeScript validation (zero errors)               |
 | `npm run lint`       | ESLint across all packages                        |
 | `npm run lint:fix`   | Auto-fix lint errors                              |
@@ -111,7 +112,7 @@ DropLAN/
 │   │       ├── server.ts   HTTP server + Socket.IO setup
 │   │       ├── routes/     upload, files, info, health routes
 │   │       ├── store/      In-memory file store
-│   │       └── browser-ui/ Mobile upload page (index.html)
+│   │       └── browser-ui/ Phone web UIs (v2.html default, index.html V1 fallback, auth.html)
 │   ├── client/           React dashboard (inside Electron)
 │   │   └── src/
 │   │       ├── App.tsx       Status + layout

@@ -179,6 +179,6 @@ Fix before the next stable release. (Detailed evidence and behaviour notes are i
 
 ## 8. Recommended Implementation Order
 
-1. **Completed**: P1 security/reliability hardening (`0.9.0`), **Bidirectional Text & Clipboard Sharing (`0.10.0`)**, **DropLAN V2 UI (`0.11.0`, default on `main`)**, **P2 Polish (`0.12.0`)**, **V2 Mac Interaction Polish (`0.13.0`)**, and **Unified V2 Activity Feed (`0.14.0`)**.
+1. **Completed**: P1 security/reliability hardening (`0.9.0`), **Bidirectional Text & Clipboard Sharing (`0.10.0`)**, **DropLAN V2 UI (`0.11.0`, default on `main`)**, **P2 Polish (`0.12.0`)**, **V2 Mac Interaction Polish (`0.13.0`)**, **Unified V2 Activity Feed (`0.14.0`)**, **Phone Web Client V2 Redesign (`0.15.0`)**, and **Phone V2 Collapsible Push/Upload Groups & Playwright E2E (`0.15.1`)**.
 2. **Upcoming Major Feature**: **Native Kotlin Android APK** + persistent paired-device auth on server.
 3. **Optional Future (`P3`)**: Selective folder sharing, request-to-connect mode, remember devices & nicknames, in-app Start Sharing after Stop, configurable PIN length (3–8), Windows/Linux, auto-update, local TLS / HTTPS evaluation.

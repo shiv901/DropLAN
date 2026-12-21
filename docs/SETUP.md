@@ -44,8 +44,17 @@ npm run type-check   # runs tsc --noEmit across all packages
 ## Tests
 
 ```bash
-npm test             # runs vitest in all packages
+npm test             # runs vitest unit & integration tests across packages
 ```
+
+### Browser E2E Tests (Playwright)
+
+```bash
+npx playwright install chromium webkit   # one-time browser download for mobile emulation
+npm run test:e2e                         # builds server assets and runs Playwright tests in e2e/
+```
+
+`@playwright/test` is installed strictly as a root `devDependency` and excluded from packaged `.app`/`.dmg` bundles (`electron-builder.yml`).
 
 ## Build & Package
 

@@ -1,458 +1,471 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>DropLAN — Connect</title>
-  <style>
-    @font-face { font-family: 'Montserrat'; font-weight: 400; font-display: swap; src: url('/fonts/montserrat-latin-400-normal.woff2') format('woff2'); }
-    @font-face { font-family: 'Montserrat'; font-weight: 500; font-display: swap; src: url('/fonts/montserrat-latin-500-normal.woff2') format('woff2'); }
-    @font-face { font-family: 'Montserrat'; font-weight: 600; font-display: swap; src: url('/fonts/montserrat-latin-600-normal.woff2') format('woff2'); }
-    @font-face { font-family: 'Montserrat'; font-weight: 700; font-display: swap; src: url('/fonts/montserrat-latin-700-normal.woff2') format('woff2'); }
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>DropLAN — Enter PIN</title>
+    <style>
+      @font-face { font-family: 'Montserrat'; font-weight: 400; font-display: swap; src: url('/fonts/montserrat-latin-400-normal.woff2') format('woff2'); }
+      @font-face { font-family: 'Montserrat'; font-weight: 500; font-display: swap; src: url('/fonts/montserrat-latin-500-normal.woff2') format('woff2'); }
+      @font-face { font-family: 'Montserrat'; font-weight: 600; font-display: swap; src: url('/fonts/montserrat-latin-600-normal.woff2') format('woff2'); }
+      @font-face { font-family: 'Montserrat'; font-weight: 700; font-display: swap; src: url('/fonts/montserrat-latin-700-normal.woff2') format('woff2'); }
+      @font-face { font-family: 'JetBrains Mono'; font-weight: 400; font-display: swap; src: url('/fonts/jetbrains-mono-latin-400-normal.woff2') format('woff2'); }
+      @font-face { font-family: 'JetBrains Mono'; font-weight: 500; font-display: swap; src: url('/fonts/jetbrains-mono-latin-500-normal.woff2') format('woff2'); }
 
-    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-
-    :root {
-      --bg:        #0b0b18;
-      --surface:   #13131f;
-      --surface2:  #1c1c2e;
-      --border:    #2a2a42;
-      --accent:    #7c6dfa;
-      --accent-glow: rgba(124, 109, 250, 0.35);
-      --text:      #e8e8f0;
-      --text-muted:#7878a0;
-      --error:     #f87171;
-      --success:   #4ade80;
-    }
-
-    html, body {
-      height: 100%;
-      background: var(--bg);
-      font-family: 'Montserrat', system-ui, sans-serif;
-      color: var(--text);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      overflow: hidden;
-    }
-
-    /* Background ambient glow */
-    body::before {
-      content: '';
-      position: fixed;
-      inset: 0;
-      background:
-        radial-gradient(ellipse 60% 40% at 50% 0%, rgba(124, 109, 250, 0.12) 0%, transparent 70%),
-        radial-gradient(ellipse 40% 30% at 80% 100%, rgba(99, 179, 237, 0.06) 0%, transparent 60%);
-      pointer-events: none;
-    }
-
-    .card {
-      position: relative;
-      z-index: 1;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 24px;
-      padding: 44px 36px 40px;
-      width: min(360px, calc(100vw - 32px));
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 0;
-      box-shadow: 0 32px 80px rgba(0,0,0,0.5), 0 0 0 1px rgba(124,109,250,0.08);
-    }
-
-    .logo-wrap {
-      width: 64px;
-      height: 64px;
-      background: linear-gradient(135deg, var(--accent) 0%, #63b3ed 100%);
-      border-radius: 18px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 30px;
-      margin-bottom: 20px;
-      box-shadow: 0 8px 32px var(--accent-glow);
-    }
-
-    h1 {
-      font-size: 22px;
-      font-weight: 700;
-      letter-spacing: -0.3px;
-      margin-bottom: 6px;
-    }
-
-    .subtitle {
-      font-size: 13.5px;
-      color: var(--text-muted);
-      text-align: center;
-      line-height: 1.5;
-      margin-bottom: 36px;
-    }
-
-    /* PIN inputs */
-    .pin-row {
-      display: flex;
-      gap: 10px;
-      margin-bottom: 16px;
-      justify-content: center;
-      width: 100%;
-    }
-
-    .pin-box {
-      width: 58px;
-      height: 66px;
-      background: var(--surface2);
-      border: 2px solid var(--border);
-      border-radius: 14px;
-      color: var(--text);
-      font-size: 26px;
-      font-weight: 600;
-      text-align: center;
-      caret-color: var(--accent);
-      outline: none;
-      transition: border-color 0.15s, box-shadow 0.15s;
-      -webkit-tap-highlight-color: transparent;
-      cursor: default;
-    }
-
-    .pin-row--6 {
-      gap: 7px;
-    }
-
-    .pin-row--6 .pin-box {
-      width: 44px;
-      height: 54px;
-      font-size: 22px;
-      border-radius: 11px;
-    }
-
-    .pin-box:focus {
-      border-color: var(--accent);
-      box-shadow: 0 0 0 3px var(--accent-glow);
-    }
-
-    .pin-box.filled {
-      border-color: rgba(124, 109, 250, 0.5);
-    }
-
-    /* Shake animation for wrong PIN */
-    @keyframes shake {
-      0%, 100% { transform: translateX(0); }
-      15%       { transform: translateX(-8px); }
-      30%       { transform: translateX(8px); }
-      45%       { transform: translateX(-6px); }
-      60%       { transform: translateX(6px); }
-      75%       { transform: translateX(-3px); }
-      90%       { transform: translateX(3px); }
-    }
-
-    .pin-row.shake { animation: shake 0.45s ease; }
-
-    .pin-box.error { border-color: var(--error) !important; box-shadow: 0 0 0 3px rgba(248,113,113,0.2) !important; }
-
-    /* Status messages */
-    .status-msg {
-      min-height: 20px;
-      font-size: 12.5px;
-      font-weight: 500;
-      text-align: center;
-      color: var(--error);
-      margin-bottom: 28px;
-      transition: opacity 0.2s;
-    }
-
-    .status-msg:empty { opacity: 0; }
-
-    /* Submit button */
-    .submit-btn {
-      width: 100%;
-      padding: 14px;
-      background: var(--accent);
-      color: #fff;
-      border: none;
-      border-radius: 12px;
-      font-family: inherit;
-      font-size: 15px;
-      font-weight: 600;
-      cursor: pointer;
-      transition: background 0.15s, opacity 0.15s, transform 0.1s;
-      margin-bottom: 20px;
-    }
-
-    .submit-btn:hover  { background: #8f82fc; }
-    .submit-btn:active { transform: scale(0.97); }
-    .submit-btn:disabled { opacity: 0.45; cursor: not-allowed; transform: none; }
-
-    .hint {
-      font-size: 12px;
-      color: var(--text-muted);
-      text-align: center;
-      line-height: 1.5;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      gap: 6px;
-    }
-
-    .hint svg {
-      flex-shrink: 0;
-      color: var(--accent);
-    }
-
-    /* Success overlay */
-    .success-overlay {
-      position: fixed;
-      inset: 0;
-      background: var(--bg);
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      gap: 16px;
-      opacity: 0;
-      pointer-events: none;
-      transition: opacity 0.4s;
-      z-index: 100;
-    }
-
-    .success-overlay.visible { opacity: 1; pointer-events: all; }
-
-    .success-icon {
-      width: 72px;
-      height: 72px;
-      background: linear-gradient(135deg, var(--success) 0%, #22c55e 100%);
-      border-radius: 50%;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 36px;
-    }
-
-    .success-overlay p { font-size: 16px; font-weight: 600; color: var(--success); }
-
-    /* Loading spinner */
-    @keyframes spin { to { transform: rotate(360deg); } }
-    .spinner {
-      width: 20px; height: 20px;
-      border: 2.5px solid rgba(255,255,255,0.3);
-      border-top-color: #fff;
-      border-radius: 50%;
-      animation: spin 0.7s linear infinite;
-      display: inline-block;
-      vertical-align: middle;
-    }
-  </style>
-</head>
-<body>
-  <div class="card">
-    <div class="logo-wrap" aria-hidden="true">
-      <svg width="34" height="34" viewBox="0 0 100 100" fill="none">
-        <path d="M18 42 Q50 10 82 42" stroke="#fff" stroke-width="9" stroke-linecap="round"/>
-        <path d="M28 54 Q50 32 72 54" stroke="#fff" stroke-width="9" stroke-linecap="round"/>
-        <path d="M38 66 Q50 54 62 66" stroke="#fff" stroke-width="9" stroke-linecap="round"/>
-        <path d="M50 72 C44 80 38 86 38 90 C38 96 44 100 50 100 C56 100 62 96 62 90 C62 86 56 80 50 72Z" fill="#fff"/>
-      </svg>
-    </div>
-    <h1>DropLAN</h1>
-    <p class="subtitle">Enter the code shown on your Mac<br>to connect securely</p>
-
-    <div class="pin-row" id="pinRow">
-      <input class="pin-box" id="p0" type="tel" inputmode="numeric" pattern="[0-9]*" maxlength="1" autocomplete="one-time-code" aria-label="PIN digit 1">
-      <input class="pin-box" id="p1" type="tel" inputmode="numeric" pattern="[0-9]*" maxlength="1" autocomplete="off"             aria-label="PIN digit 2">
-      <input class="pin-box" id="p2" type="tel" inputmode="numeric" pattern="[0-9]*" maxlength="1" autocomplete="off"             aria-label="PIN digit 3">
-      <input class="pin-box" id="p3" type="tel" inputmode="numeric" pattern="[0-9]*" maxlength="1" autocomplete="off"             aria-label="PIN digit 4">
-    </div>
-
-    <p class="status-msg" id="statusMsg" role="alert"></p>
-
-    <button class="submit-btn" id="submitBtn" disabled>Connect</button>
-
-    <p class="hint">
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <rect width="5" height="5" x="3" y="3" rx="1"/><rect width="5" height="5" x="16" y="3" rx="1"/><rect width="5" height="5" x="3" y="16" rx="1"/>
-        <path d="M21 16h-3a2 2 0 0 0-2 2v3"/><path d="M21 21v.01"/><path d="M12 7v3a2 2 0 0 1-2 2H7"/><path d="M3 12h.01"/><path d="M12 3h.01"/><path d="M12 16v.01"/><path d="M16 12h1"/><path d="M21 12v.01"/><path d="M12 21v-1"/>
-      </svg>
-      <span>Scan the QR code on your Mac to connect without typing</span>
-    </p>
-  </div>
-
-  <div class="success-overlay" id="successOverlay">
-    <div class="success-icon" aria-hidden="true">
-      <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M20 6 9 17l-5-5"/>
-      </svg>
-    </div>
-    <p>Connected!</p>
-  </div>
-
-  <script>
-    (function () {
-      const pinRow  = document.getElementById('pinRow');
-      const statusMsg = document.getElementById('statusMsg');
-      const submitBtn = document.getElementById('submitBtn');
-      const successOverlay = document.getElementById('successOverlay');
-
-      let boxes = Array.from(document.querySelectorAll('.pin-box'));
-      let pinLength = 4;
-      let submitting = false;
-
-      function getPin() {
-        return boxes.map(b => b.value).join('');
+      *, *::before, *::after {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+        -webkit-tap-highlight-color: transparent;
       }
 
-      function updateSubmitState() {
-        const pin = getPin();
-        submitBtn.disabled = pin.length < pinLength || submitting;
+      :root {
+        --bg: #0f0f13;
+        --surface: #181822;
+        --surface2: #222236;
+        --border: rgba(255, 255, 255, 0.1);
+        --accent: #7c6dfa;
+        --accent-hover: #9d91fb;
+        --success: #34d399;
+        --error: #f87171;
+        --text: #f0f0f7;
+        --text-muted: #9a9ab8;
+        --font-sans: 'Montserrat', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        --font-mono: 'JetBrains Mono', ui-monospace, Menlo, monospace;
+        --radius-lg: 14px;
+        --radius-sm: 10px;
       }
 
-      function setError(msg) {
-        statusMsg.textContent = msg;
-        boxes.forEach(b => b.classList.add('error'));
-        pinRow.classList.remove('shake');
-        void pinRow.offsetWidth;
-        pinRow.classList.add('shake');
-        setTimeout(() => {
-          boxes.forEach(b => b.classList.remove('error'));
-        }, 500);
+      html, body {
+        min-height: 100dvh;
+        background: var(--bg);
+        color: var(--text);
+        font-family: var(--font-sans);
+        font-size: 14px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: calc(16px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom));
       }
 
-      function clearError() {
-        statusMsg.textContent = '';
-        boxes.forEach(b => b.classList.remove('error'));
+      .card {
+        width: min(376px, 100%);
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 18px;
+        padding: 32px 24px 28px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        text-align: center;
+        box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
       }
 
-      function clearAll() {
-        boxes.forEach(b => { b.value = ''; b.classList.remove('filled', 'error'); });
-        if (boxes[0]) boxes[0].focus();
-        updateSubmitState();
+      .logo-wrap {
+        width: 56px;
+        height: 56px;
+        border-radius: 14px;
+        background: linear-gradient(135deg, var(--accent), #a78bfa);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        margin-bottom: 16px;
       }
 
-      async function submit() {
-        const pin = getPin();
-        if (pin.length < pinLength || submitting) return;
+      h1 {
+        font-size: 20px;
+        font-weight: 700;
+        margin-bottom: 6px;
+      }
 
-        submitting = true;
-        submitBtn.innerHTML = '<span class="spinner"></span>';
-        submitBtn.disabled = true;
-        clearError();
+      .subtitle {
+        font-size: 14px;
+        color: var(--text-muted);
+        line-height: 1.45;
+        margin-bottom: 24px;
+      }
 
-        try {
-          const res = await fetch('/api/auth', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ code: pin }),
-          });
+      .pin-row {
+        display: flex;
+        gap: 10px;
+        justify-content: center;
+        width: 100%;
+        margin-bottom: 14px;
+      }
 
-          if (res.ok) {
-            successOverlay.classList.add('visible');
-            setTimeout(() => { window.location.href = '/'; }, 700);
-          } else {
-            const data = await res.json().catch(() => ({}));
-            const msg = res.status === 429 && data.error
-              ? data.error
-              : 'Incorrect code — try again';
-            setError(msg);
-            submitBtn.textContent = 'Connect';
-            submitting = false;
-            clearAll();
-          }
-        } catch {
-          setError('Connection error — try again');
-          submitBtn.textContent = 'Connect';
-          submitting = false;
+      .pin-row--6 { gap: 7px; }
+
+      .pin-box {
+        width: 56px;
+        height: 62px;
+        border-radius: var(--radius-sm);
+        border: 1.5px solid var(--border);
+        background: var(--surface2);
+        color: var(--text);
+        font-family: var(--font-mono);
+        font-size: 24px;
+        font-weight: 500;
+        text-align: center;
+        caret-color: var(--accent);
+        outline: none;
+        transition: border-color 0.15s, box-shadow 0.15s;
+      }
+
+      .pin-row--6 .pin-box {
+        width: 44px;
+        height: 52px;
+        font-size: 20px;
+      }
+
+      .pin-box:focus {
+        border-color: var(--accent);
+        box-shadow: 0 0 0 3px rgba(124, 109, 250, 0.25);
+      }
+
+      .pin-box.filled { border-color: rgba(124, 109, 250, 0.55); }
+      .pin-box.error { border-color: var(--error); box-shadow: 0 0 0 3px rgba(248, 113, 113, 0.2); }
+      .pin-box:disabled { opacity: 0.45; cursor: not-allowed; }
+
+      @keyframes shake {
+        0%, 100% { transform: translateX(0); }
+        20% { transform: translateX(-7px); }
+        40% { transform: translateX(7px); }
+        60% { transform: translateX(-5px); }
+        80% { transform: translateX(5px); }
+      }
+
+      .pin-row.shake { animation: shake 0.36s ease; }
+
+      .status-msg {
+        min-height: 20px;
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--error);
+        margin-bottom: 18px;
+      }
+
+      .submit-btn {
+        width: 100%;
+        min-height: 46px;
+        border: none;
+        border-radius: var(--radius-sm);
+        background: var(--accent);
+        color: #ffffff;
+        font-family: inherit;
+        font-size: 15px;
+        font-weight: 600;
+        cursor: pointer;
+        margin-bottom: 16px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .submit-btn:hover:not(:disabled) { background: var(--accent-hover); }
+      .submit-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+      .helper-text {
+        font-size: 13px;
+        color: var(--text-muted);
+        line-height: 1.45;
+      }
+
+      .spinner {
+        width: 18px;
+        height: 18px;
+        border: 2.5px solid rgba(255, 255, 255, 0.3);
+        border-top-color: #ffffff;
+        border-radius: 50%;
+        animation: spin 0.7s linear infinite;
+      }
+
+      @keyframes spin { to { transform: rotate(360deg); } }
+
+      .success-overlay {
+        position: fixed;
+        inset: 0;
+        background: var(--bg);
+        display: none;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 12px;
+        z-index: 50;
+      }
+
+      .success-overlay.visible { display: flex; }
+
+      .success-badge {
+        width: 64px;
+        height: 64px;
+        border-radius: 50%;
+        background: rgba(52, 211, 153, 0.16);
+        color: var(--success);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .success-overlay p {
+        font-size: 16px;
+        font-weight: 700;
+        color: var(--success);
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after {
+          animation-duration: 0.01ms !important;
+          animation-iteration-count: 1 !important;
+          transition-duration: 0.01ms !important;
         }
-        updateSubmitState();
+        .pin-row.shake { animation: none !important; }
       }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <div class="logo-wrap" aria-hidden="true">
+        <svg width="28" height="28" viewBox="0 0 100 100" fill="none">
+          <path d="M18 42 Q50 10 82 42" stroke="#fff" stroke-width="9" stroke-linecap="round"/>
+          <path d="M28 54 Q50 32 72 54" stroke="#fff" stroke-width="9" stroke-linecap="round"/>
+          <path d="M38 66 Q50 54 62 66" stroke="#fff" stroke-width="9" stroke-linecap="round"/>
+          <path d="M50 72 C44 80 38 86 38 90 C38 96 44 100 50 100 C56 100 62 96 62 90 C62 86 56 80 50 72Z" fill="#fff"/>
+        </svg>
+      </div>
 
-      function wireBoxes() {
-        boxes.forEach((box, i) => {
-          box.addEventListener('focus', () => box.select());
+      <h1>DropLAN</h1>
+      <p class="subtitle">Enter the PIN to connect to your Mac</p>
 
-          box.addEventListener('input', () => {
-            box.value = box.value.replace(/\D/g, '').slice(-1);
-            clearError();
+      <div class="pin-row" id="pinRow" role="group" aria-label="Connection PIN">
+        <input class="pin-box" id="p0" type="tel" inputmode="numeric" pattern="[0-9]*" maxlength="1" autocomplete="one-time-code" aria-label="PIN digit 1" />
+        <input class="pin-box" id="p1" type="tel" inputmode="numeric" pattern="[0-9]*" maxlength="1" autocomplete="off" aria-label="PIN digit 2" />
+        <input class="pin-box" id="p2" type="tel" inputmode="numeric" pattern="[0-9]*" maxlength="1" autocomplete="off" aria-label="PIN digit 3" />
+        <input class="pin-box" id="p3" type="tel" inputmode="numeric" pattern="[0-9]*" maxlength="1" autocomplete="off" aria-label="PIN digit 4" />
+      </div>
 
-            if (box.value) {
-              box.classList.add('filled');
-              if (i < boxes.length - 1) {
-                boxes[i + 1].focus();
+      <p class="status-msg" id="statusMsg" role="alert" aria-live="polite"></p>
+
+      <button type="button" class="submit-btn" id="submitBtn" disabled>Connect</button>
+
+      <p class="helper-text">Find the PIN in the DropLAN window on your Mac, or scan its QR code.</p>
+    </main>
+
+    <div class="success-overlay" id="successOverlay" aria-hidden="true">
+      <div class="success-badge" aria-hidden="true">
+        <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M20 6 9 17l-5-5"/>
+        </svg>
+      </div>
+      <p>Connected</p>
+    </div>
+
+    <script>
+      'use strict';
+      (function () {
+        const pinRow = document.getElementById('pinRow');
+        const statusMsg = document.getElementById('statusMsg');
+        const submitBtn = document.getElementById('submitBtn');
+        const successOverlay = document.getElementById('successOverlay');
+
+        let boxes = Array.from(document.querySelectorAll('.pin-box'));
+        let pinLength = 4;
+        let submitting = false;
+        let lockoutUntil = 0;
+        let lockoutTimer = null;
+
+        function getPin() {
+          return boxes.map((b) => b.value).join('');
+        }
+
+        function isLockedOut() {
+          return lockoutUntil > Date.now();
+        }
+
+        function syncControlState() {
+          const locked = isLockedOut();
+          const pin = getPin();
+          boxes.forEach((b) => { b.disabled = locked || submitting; });
+          submitBtn.disabled = locked || submitting || pin.length < pinLength;
+        }
+
+        function setError(msg, triggerShake) {
+          statusMsg.textContent = msg;
+          boxes.forEach((b) => b.classList.add('error'));
+          if (triggerShake && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+            pinRow.classList.remove('shake');
+            void pinRow.offsetWidth;
+            pinRow.classList.add('shake');
+          }
+          setTimeout(() => {
+            boxes.forEach((b) => b.classList.remove('error'));
+          }, 450);
+        }
+
+        function clearError() {
+          if (!isLockedOut()) statusMsg.textContent = '';
+          boxes.forEach((b) => b.classList.remove('error'));
+        }
+
+        function clearBoxes(focusFirst) {
+          boxes.forEach((b) => {
+            b.value = '';
+            b.classList.remove('filled', 'error');
+          });
+          if (focusFirst && boxes[0] && !boxes[0].disabled) boxes[0].focus();
+          syncControlState();
+        }
+
+        function startLockoutCountdown(seconds) {
+          const secs = Math.max(1, Number(seconds) || 30);
+          lockoutUntil = Date.now() + secs * 1000;
+          if (lockoutTimer) clearInterval(lockoutTimer);
+          const renderTick = () => {
+            const left = Math.max(0, Math.ceil((lockoutUntil - Date.now()) / 1000));
+            if (left <= 0) {
+              clearInterval(lockoutTimer);
+              lockoutTimer = null;
+              lockoutUntil = 0;
+              statusMsg.textContent = '';
+              syncControlState();
+              if (boxes[0]) boxes[0].focus();
+              return;
+            }
+            statusMsg.textContent = `Too many attempts. Try again in ${left}s`;
+            syncControlState();
+          };
+          renderTick();
+          lockoutTimer = setInterval(renderTick, 1000);
+        }
+
+        async function submit() {
+          const pin = getPin();
+          if (pin.length < pinLength || submitting || isLockedOut()) return;
+
+          submitting = true;
+          submitBtn.innerHTML = '<span class="spinner" aria-label="Connecting"></span>';
+          clearError();
+          syncControlState();
+
+          try {
+            const res = await fetch('/api/auth', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ code: pin }),
+            });
+
+            if (res.ok) {
+              successOverlay.classList.add('visible');
+              successOverlay.setAttribute('aria-hidden', 'false');
+              setTimeout(() => { window.location.href = '/'; }, 500);
+              return;
+            }
+
+            const data = await res.json().catch(() => ({}));
+            submitting = false;
+            submitBtn.textContent = 'Connect';
+
+            if (res.status === 429) {
+              const hdrRetry = Number.parseInt(res.headers.get('Retry-After') || '', 10);
+              const waitSec = Number.isFinite(hdrRetry) && hdrRetry > 0
+                ? hdrRetry
+                : (Number(data.retryAfter) || 30);
+              clearBoxes(false);
+              startLockoutCountdown(waitSec);
+              return;
+            }
+
+            setError(data.error || 'Incorrect code — try again', true);
+            clearBoxes(true);
+          } catch {
+            submitting = false;
+            submitBtn.textContent = 'Connect';
+            setError('Connection error — try again', false);
+            syncControlState();
+          }
+        }
+
+        function wireBoxes() {
+          boxes.forEach((box, i) => {
+            box.addEventListener('focus', () => box.select());
+
+            box.addEventListener('input', () => {
+              box.value = box.value.replace(/\D/g, '').slice(-1);
+              clearError();
+              if (box.value) {
+                box.classList.add('filled');
+                if (i < boxes.length - 1) boxes[i + 1].focus();
+              } else {
+                box.classList.remove('filled');
               }
-            } else {
-              box.classList.remove('filled');
-            }
-
-            updateSubmitState();
-
-            if (i === boxes.length - 1 && getPin().length === pinLength) {
-              submit();
-            }
-          });
-
-          box.addEventListener('keydown', (e) => {
-            if (e.key === 'Backspace' && !box.value && i > 0) {
-              boxes[i - 1].value = '';
-              boxes[i - 1].classList.remove('filled');
-              boxes[i - 1].focus();
-              updateSubmitState();
-            }
-            if (e.key === 'Enter') submit();
-          });
-
-          box.addEventListener('paste', (e) => {
-            e.preventDefault();
-            const text = (e.clipboardData || window.clipboardData).getData('text');
-            const digits = text.replace(/\D/g, '').slice(0, pinLength);
-            digits.split('').forEach((d, idx) => {
-              if (boxes[idx]) {
-                boxes[idx].value = d;
-                boxes[idx].classList.add('filled');
+              syncControlState();
+              if (i === boxes.length - 1 && getPin().length === pinLength) {
+                void submit();
               }
             });
-            const next = Math.min(digits.length, boxes.length - 1);
-            if (boxes[next]) boxes[next].focus();
-            updateSubmitState();
-            if (digits.length === pinLength) submit();
+
+            box.addEventListener('keydown', (e) => {
+              if (e.key === 'Backspace' && !box.value && i > 0) {
+                boxes[i - 1].value = '';
+                boxes[i - 1].classList.remove('filled');
+                boxes[i - 1].focus();
+                syncControlState();
+              }
+              if (e.key === 'Enter') void submit();
+            });
+
+            box.addEventListener('paste', (e) => {
+              e.preventDefault();
+              const raw = (e.clipboardData || window.clipboardData).getData('text') || '';
+              const digits = raw.replace(/\D/g, '').slice(0, pinLength);
+              digits.split('').forEach((d, idx) => {
+                if (boxes[idx]) {
+                  boxes[idx].value = d;
+                  boxes[idx].classList.add('filled');
+                }
+              });
+              const next = Math.min(digits.length, boxes.length - 1);
+              if (boxes[next]) boxes[next].focus();
+              syncControlState();
+              if (digits.length === pinLength) void submit();
+            });
           });
-        });
-      }
-
-      function renderBoxes(len) {
-        pinLength = len === 6 ? 6 : 4;
-        pinRow.classList.toggle('pin-row--6', pinLength === 6);
-        pinRow.innerHTML = '';
-        for (let i = 0; i < pinLength; i++) {
-          const inp = document.createElement('input');
-          inp.className = 'pin-box';
-          inp.id = 'p' + i;
-          inp.type = 'tel';
-          inp.inputMode = 'numeric';
-          inp.pattern = '[0-9]*';
-          inp.maxLength = 1;
-          inp.autocomplete = i === 0 ? 'one-time-code' : 'off';
-          inp.setAttribute('aria-label', 'PIN digit ' + (i + 1));
-          pinRow.appendChild(inp);
         }
-        boxes = Array.from(pinRow.querySelectorAll('.pin-box'));
-        wireBoxes();
-        updateSubmitState();
-        setTimeout(() => { if (boxes[0]) boxes[0].focus(); }, 100);
-      }
 
-      submitBtn.addEventListener('click', submit);
-      wireBoxes();
-
-      fetch('/api/auth/config')
-        .then(r => (r.ok ? r.json() : null))
-        .then(cfg => {
-          if (cfg && cfg.pinLength === 6) {
-            renderBoxes(6);
+        function renderBoxes(len) {
+          pinLength = len === 6 ? 6 : 4;
+          pinRow.classList.toggle('pin-row--6', pinLength === 6);
+          pinRow.innerHTML = '';
+          for (let i = 0; i < pinLength; i++) {
+            const inp = document.createElement('input');
+            inp.className = 'pin-box';
+            inp.id = 'p' + i;
+            inp.type = 'tel';
+            inp.inputMode = 'numeric';
+            inp.pattern = '[0-9]*';
+            inp.maxLength = 1;
+            inp.autocomplete = i === 0 ? 'one-time-code' : 'off';
+            inp.setAttribute('aria-label', 'PIN digit ' + (i + 1));
+            pinRow.appendChild(inp);
           }
-        })
-        .catch(() => {});
+          boxes = Array.from(pinRow.querySelectorAll('.pin-box'));
+          wireBoxes();
+          syncControlState();
+          setTimeout(() => { if (boxes[0] && !boxes[0].disabled) boxes[0].focus(); }, 80);
+        }
 
-      setTimeout(() => { if (boxes[0]) boxes[0].focus(); }, 100);
-    })();
-  </script>
-</body>
+        submitBtn.addEventListener('click', () => { void submit(); });
+        wireBoxes();
+        syncControlState();
+
+        fetch('/api/auth/config')
+          .then((r) => (r.ok ? r.json() : null))
+          .then((cfg) => {
+            if (cfg && cfg.pinLength === 6) renderBoxes(6);
+          })
+          .catch(() => {});
+
+        setTimeout(() => { if (boxes[0] && !boxes[0].disabled) boxes[0].focus(); }, 80);
+      })();
+    </script>
+  </body>
 </html>

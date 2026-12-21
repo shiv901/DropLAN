@@ -194,3 +194,33 @@
 **Decision**: Route all clicked links in V2 text rows through allowlisted IPC `app:openExternal` (`externalUrl.ts`) parsed strictly via `new URL()` in the Electron main process: `https:` opens directly via `shell.openExternal`, `http:` shows a native modal warning (`"Open unencrypted link?"`) with an in-memory `"Don't ask again this session"` checkbox, and all other schemes (`file:`, `javascript:`, `data:`, custom protocols) are rejected with `"Can't open this link type"`.
 
 **Why**: Message text originates from untrusted LAN clients; enforcing URL validation and explicit unencrypted-HTTP confirmation in the main process prevents renderer spoofing or arbitrary local/script scheme execution.
+
+---
+
+## Phone V2 Redesign: Transfer-Tool Direction (`Transfers` + `Mac files`), Product Principles & In-Place Fallback
+
+**Decision**: Anchor `v2.html` around a file-transfer pipe (`PRODUCT_PRINCIPLES.md`: **Transfers** default tab w/ action tiles + fixed footer text input + full-width left-accent `From Mac` / `To Mac` timeline cards + **Mac files** tab w/ synced **Waiting for you (N)** offers + searchable **On your Mac** list), while preserving `index.html` untouched as the V1 fallback selectable via `/api/admin/set-ui-version`. Bundle `jetbrains-mono-latin-{400,500}-normal.woff2` in `packages/server` for offline monospace rendering, and keep timeline/upload history session-only in memory (only alerts toggle persisted in `droplan_prefs` `localStorage`).
+
+**Why**:
+
+- **File-first hierarchy without chat metaphors**: Keeping `Photos` / `Files` / `Paste` prominent at top, rendering chronological `From Mac` / `To Mac` transfer cards, and grouping pending offers alongside `On your Mac` makes file movement unmistakable and bans chat language (`chat`, `message`, `conversation`, `reply`, `bubble`) from the UI.
+- **Zero-risk fallback**: Freezing `index.html` lets any mobile browser issue fall back immediately from Desktop Settings without restarting the server.
+
+---
+
+## Phone Connection State Machine (`/api/health` + `401` Classification) & Wake-Lock Hint
+
+**Decision**: Classify phone connection status via Socket.IO state paired with lightweight `GET /api/health` probes and `401` detection (`online`, `unreachable` `"Can't reach the Mac"` w/ `1s–10s` backoff, `stopped` `"Mac stopped sharing"`, `session_expired` `"Session expired"`), rendered as non-blocking banners below the header. Always display `"Keep this screen on until done"` during active uploads and request `navigator.wakeLock` strictly when `window.isSecureContext` holds.
+
+**Why**: Distinguishes Wi-Fi drop (recoverable auto-resume) from Mac restart (PIN reset → `Enter PIN`) without masking the tab bar or relying on HTTPS-only APIs (Screen Wake Lock, async clipboard read, push notifications) over plain LAN HTTP.
+
+---
+
+## Phone Push Offer Grouping (`2s` Client Window), Banner Removal & Secondary `Save all`
+
+**Decision**: Group `From Mac` push offers strictly on the client in `v2.html` by clustering `createdAt` timestamps within `PUSH_GROUP_WINDOW_MS = 2000` (identically across live `file:push` socket events and `GET /api/push/pending`), rather than introducing a server-side batch ID or route change. Remove the standalone `"N files waiting from Mac · Save all"` banner and render the collapsible group card (shared with `Waiting for you` in `Mac files` and reused for `> 3`-file `To Mac` upload batches) with per-file **Save** primary actions and **Save all** / **Save remaining (k)** / **Save all again** as a secondary outlined header shortcut.
+
+**Why**:
+
+- **Per-file visibility first**: A standalone banner only offered `"Save all"`, hiding individual filenames and per-file controls; a single collapsible group card (`<= 3` expanded, `>= 4` collapsed with preview, toggle preserved in `groupExpandedMap` for the tab session) gives immediate per-file **Save** access while keeping large batches scannable.
+- **Zero protocol churn**: `POST /api/push` already emits sequential offers for one user selection within milliseconds, making a `2s` deterministic client window (`(createdAtMs, token)` sort) reliable without modifying server schemas or breaking V1 (`index.html`).

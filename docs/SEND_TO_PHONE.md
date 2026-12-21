@@ -27,11 +27,11 @@ Mac (Electron UI)
   │     ├─ Creates PushOffer in pushStore (24-byte hex token, 15m TTL)
   │     └─ Emits Socket.IO `file:push` → target phone socket(s)
   │
-Phone Browser (index.html)
+Phone Browser (v2.html default / index.html V1 fallback)
   │
   ├─ 4. Receives `file:push` (or fetches GET /api/push/pending on reconnect)
-  ├─ 5. Renders "Incoming from Mac" card with [Download] + [Dismiss]
-  ├─ 6. User taps Download → GET /api/push/:token (Range-enabled stream)
+  ├─ 5. V2 groups multi-file pushes within a 2s `createdAt` window into one collapsible group card (`<=3` expanded, `>=4` collapsed) shared across **Transfers** and **Mac files → Waiting for you** (single offers stay ungrouped; per-row **Save** primary + optional secondary **Save all** / **Save remaining (k)** / **Save all again**)
+  ├─ 6. User taps Save (or Save all) → GET /api/push/:token (Range-enabled stream)
   └─ 7. Server emits `push:progress` (1s throttled) + `push:status` → Mac UI progress bar & speed
 ```
 
@@ -64,9 +64,8 @@ Phone Browser (index.html)
    - Create `routes/push.ts`: `POST /api/push`, `GET /api/push/pending`, `GET /api/push/:token`, `DELETE /api/push/:token`, `GET /api/pushes`.
    - Wire `routes/push.ts` into `server.ts` and add `getDevice(id)` helper in `deviceStore.ts`.
    - Add Vitest unit & integration tests (`push.test.ts`).
-4. **Phone Browser UI (`packages/server/src/browser-ui/index.html`)**
-   - Add "Incoming from Mac" section (`#incoming-list`).
-   - Handle `file:push`, `push:cancelled`, and reconnect `GET /api/push/pending` sync.
+4. **Phone Browser UI (`packages/server/src/browser-ui/v2.html` default & `index.html` V1 fallback)**
+   - `v2.html`: groups batches arriving within `PUSH_GROUP_WINDOW_MS` (`2000ms`) into one collapsible **From Mac** card with per-row **Save** / **Save again**, live **Expired** / **Cancelled by Mac** states, optional header **Save all** (`Save remaining (k)` / `Save all again`, first synchronous + 250ms stagger), and session-persistent expand/collapse toggles across **Transfers** and **Mac files** (`Waiting for you`). `index.html` (V1) stays untouched as fallback.
 5. **Desktop Client (`packages/client`)**
    - Track `devices: ConnectedDevice[]` in `App.tsx` (initial `GET /api/devices` + `server:connections`).
    - Add `"Send to Phone"` action button + `SendToPhoneModal.tsx` (device picker when `devices.length > 1`, active push status cards with cancel).
@@ -86,5 +85,5 @@ Phone Browser (index.html)
 - **`packages/server/src/server.test.ts`**:
   - Full Express middleware auth checks on `/api/push/*` (`401` unauthenticated, `403` remote admin, `200` remote `/api/push/pending`)
   - `browser-ui/index.html` inline script syntax + Send-to-Phone hooks
-- **`packages/client/src/components/SendToPhoneModal.test.tsx`**:
-  - Closed state, single vs multi-file summary, multi-device broadcast option vs single-device omission, disabled sending state
+- **`e2e/push-groups.spec.ts`** (Playwright, mobile Chromium & WebKit):
+  - Multi-file push grouping (3 files expanded + per-row single download + `Save remaining`, 5 files collapsed + `Save all` non-toggling + expand), 1-file ungrouped card, Mac `DELETE /api/push/:token` single-row cancellation + live count update, clock-controlled TTL expiry, offline/online reconnect preserving collapse state without duplicates, `Transfers` ↔ `Mac files` state sync, and `> 3`-file upload group progress + per-row cancel.

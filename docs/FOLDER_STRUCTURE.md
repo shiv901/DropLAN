@@ -28,10 +28,10 @@ droplan/
 │   │   │   │   ├── socketRooms.ts ← Socket.IO room routing helpers
 │   │   │   │   └── streamFile.ts  ← shared HTTP Range streaming helper
 │   │   │   └── browser-ui/
-│   │   │       ├── index.html     ← V1 phone web UI (vanilla HTML/JS/CSS)
-│   │   │       ├── v2.html        ← V2 mobile-first bottom-nav phone UI
-│   │   │       └── auth.html      ← phone PIN entry page
-│   │   └── package.json           ← build: tsc && cp -r src/browser-ui/. dist/
+│   │   │       ├── index.html     ← V1 phone web UI (frozen fallback, vanilla HTML/JS/CSS)
+│   │   │       ├── v2.html        ← V2 mobile web UI (Transfers + Mac files, timeline cards, state machine)
+│   │   │       └── auth.html      ← V2-styled dynamic 4/6-digit PIN entry & lockout page
+│   │   └── package.json           ← build: tsc, copy browser-ui + Montserrat/JetBrains Mono fonts + esbuild
 │   │
 │   ├── client/
 │   │   ├── src/
@@ -92,6 +92,9 @@ droplan/
 │   ├── client/
 │   └── electron/
 │
+├── e2e/                           ← Playwright mobile E2E tests (Chromium + WebKit)
+│   └── push-groups.spec.ts        ← Phone V2 push/upload grouping, clock expiry, reconnect, download flows
+├── playwright.config.ts           ← Playwright mobile Chromium (Pixel 5) + WebKit (iPhone 13) config
 ├── build/                         ← electron-builder output (.dmg, .app)
 ├── package.json                   ← workspace root; dev/build/package scripts
 └── tsconfig.json                  ← base TS config
