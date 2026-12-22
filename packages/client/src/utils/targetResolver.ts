@@ -26,3 +26,12 @@ export function resolveTargetDeviceLabel(
   if (targetDeviceId === 'all') return 'All devices';
   return devices.find((d) => d.id === targetDeviceId)?.name ?? 'All devices';
 }
+
+/** Return connected devices eligible for "Send to…", excluding the original sender if attributed. */
+export function getSendCandidates(
+  devices: ConnectedDevice[],
+  senderDeviceId?: string
+): ConnectedDevice[] {
+  if (!senderDeviceId) return devices;
+  return devices.filter((d) => d.id !== senderDeviceId);
+}

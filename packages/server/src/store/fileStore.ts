@@ -7,7 +7,7 @@
  */
 
 import { randomUUID } from 'crypto';
-import { readdirSync, statSync, watch, mkdirSync } from 'fs';
+import { readdirSync, statSync, watch, mkdirSync, type Stats } from 'fs';
 import { join } from 'path';
 import type { ReceivedFile } from '@droplan/types';
 import type { Server as SocketIOServer } from 'socket.io';
@@ -56,10 +56,23 @@ function findByDiskPath(diskPath: string): StoredFile | undefined {
 /*  Startup: seed from disk                                             */
 /* ------------------------------------------------------------------ */
 
+export function resolveSeedTimestamp(
+  stat: Pick<Stats, 'birthtimeMs' | 'birthtime' | 'mtime'>
+): string {
+  if (
+    typeof stat.birthtimeMs === 'number' &&
+    Number.isFinite(stat.birthtimeMs) &&
+    stat.birthtimeMs > 0
+  ) {
+    return stat.birthtime.toISOString();
+  }
+  return stat.mtime.toISOString();
+}
+
 /**
  * Populate the registry from files already on disk.
  * Call once at server startup so the list survives process restarts.
- * Uses the file's birth-time as `receivedAt` for pre-existing files.
+ * Uses birthtime (arrival in folder) with mtime fallback when birthtime is missing or epoch (<= 0).
  */
 export function seedFromDisk(dir: string): void {
   try {
@@ -75,7 +88,7 @@ export function seedFromDisk(dir: string): void {
           name: entry.name,
           size: stat.size,
           diskPath,
-          receivedAt: stat.birthtime.toISOString(),
+          receivedAt: resolveSeedTimestamp(stat),
         };
         files.set(file.id, file);
       } catch {

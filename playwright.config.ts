@@ -18,15 +18,21 @@ export default defineConfig({
   projects: [
     {
       name: 'mobile-chromium',
+      testMatch: /push-groups\.spec\.ts/,
       use: {
         ...devices['Pixel 5'],
       },
     },
     {
       name: 'mobile-webkit',
+      testMatch: /push-groups\.spec\.ts/,
       use: {
         ...devices['iPhone 13'],
       },
+    },
+    {
+      name: 'electron-mac',
+      testMatch: /mac-transfers\.spec\.ts/,
     },
   ],
 });

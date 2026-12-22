@@ -1,9 +1,18 @@
+import { readFileSync } from 'fs';
+import { resolve } from 'path';
 import { describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { V1DesktopApp } from '../v1/V1DesktopApp';
 import { V2DesktopApp } from './V2DesktopApp';
 import { FeedFilters } from './FeedFilters';
 import { ActivityFeed } from './ActivityFeed';
+import { ActivityItemRow } from './ActivityItemRow';
+import { TransferGroupCard } from './TransferGroupCard';
+import {
+  ReceivedFileActions,
+  buildReceivedFileMenuModel,
+  resolveMenuArrowIndex,
+} from './ReceivedFileActions';
 import { ToastRegion } from '../ToastContainer';
 import { useUIStore } from '../../stores/uiStore';
 import { formatMiddleTruncatedPath, openDownloadFolderSafe } from '../../utils/fileActions';
@@ -54,6 +63,7 @@ function makeController(overrides: Partial<DropLanController> = {}): DropLanCont
     startSendToPhone: vi.fn(),
     handlePickAndSend: vi.fn(async () => {}),
     cancelOrDismissPush: vi.fn(async () => {}),
+    cancelPushBatch: vi.fn(async () => {}),
     sendTextMessage: vi.fn(async () => true),
     sendClipboardMessage: vi.fn(async () => {}),
     copyMessageText: vi.fn(async () => true),
@@ -79,8 +89,9 @@ describe('V1 and V2 Desktop Shells', () => {
     expect(html).toContain('aria-label="Open download folder in Finder"');
     expect(html).toContain('~/Downloads/DropLAN');
     expect(html).toContain('MacBook-Pro');
-    expect(html).toContain('role="log"');
-    expect(html).toContain('Type, paste, or drop files here...');
+    expect(html).toContain('Transfers');
+    expect(html).toContain('role="list"');
+    expect(html).toContain('Send text or a link to All devices');
     expect(html).not.toContain('class="file-checkbox"');
   });
 
@@ -238,5 +249,417 @@ describe('V1 and V2 Desktop Shells', () => {
       <ToastRegion toasts={sampleToasts} position="bottom-left" onDismiss={vi.fn()} />
     );
     expect(movedHtml).toContain('v2-toast-region--bottom-left');
+  });
+
+  it('renders received left-aligned green-edge cards, sent right-aligned purple-edge cards, unattributed folder labels, group cards, and narrow container CSS fallback', () => {
+    const now = new Date('2026-06-01T12:00:00.000Z').toISOString();
+    const g = globalThis as { window?: unknown };
+    const prevWin = g.window;
+    g.window = { electron: { invoke: vi.fn(async () => null) } };
+    let html = '';
+    try {
+      html = renderToStaticMarkup(
+        <V2DesktopApp
+          controller={makeController({
+            files: [
+              {
+                id: 'f-folder',
+                name: 'local.txt',
+                size: 100,
+                receivedAt: '2026-06-01T11:00:00.000Z',
+                diskPath: '/tmp/local.txt',
+              },
+              {
+                id: 'f-g1',
+                name: 'a1.jpg',
+                size: 200,
+                receivedAt: '2026-06-01T12:00:00.000Z',
+                deviceId: 'd1',
+                deviceName: 'Pixel 9',
+                diskPath: '/tmp/a1.jpg',
+              },
+              {
+                id: 'f-g2',
+                name: 'a2.jpg',
+                size: 300,
+                receivedAt: '2026-06-01T12:00:01.000Z',
+                deviceId: 'd1',
+                deviceName: 'Pixel 9',
+                diskPath: '/tmp/a2.jpg',
+              },
+              {
+                id: 'f-g3',
+                name: 'a3.jpg',
+                size: 400,
+                receivedAt: '2026-06-01T12:00:02.000Z',
+                deviceId: 'd1',
+                deviceName: 'Pixel 9',
+                diskPath: '/tmp/a3.jpg',
+              },
+              {
+                id: 'f-g4',
+                name: 'a4.jpg',
+                size: 500,
+                receivedAt: '2026-06-01T12:00:03.000Z',
+                deviceId: 'd1',
+                deviceName: 'Pixel 9',
+                diskPath: '/tmp/a4.jpg',
+              },
+            ],
+            pushHistory: [
+              {
+                token: 'tok-a',
+                name: 's1.pdf',
+                size: 500,
+                targetDeviceId: 'd2',
+                batchId: 'b1',
+                createdAt: now,
+                expiresAt: now,
+                downloadUrl: '/api/push/tok-a',
+                status: 'sending',
+                pct: 60,
+                sent: 300,
+              },
+              {
+                token: 'tok-b',
+                name: 's2.pdf',
+                size: 500,
+                targetDeviceId: 'd2',
+                batchId: 'b1',
+                createdAt: now,
+                expiresAt: now,
+                downloadUrl: '/api/push/tok-b',
+                status: 'waiting',
+              },
+            ],
+          })}
+        />
+      );
+    } finally {
+      g.window = prevWin;
+    }
+
+    expect(html).toContain('In DropLAN folder');
+    expect(html).toContain('v2-feed-row--received');
+    expect(html).toContain('v2-feed-card--received');
+    expect(html).toContain('v2-feed-row--sent');
+    expect(html).toContain('v2-feed-card--sent');
+    expect(html).toContain('v2-feed-card--responsive');
+    expect(html).toContain('aria-label="More actions"');
+    // 4-file received group defaults collapsed with preview & Open folder (no device name in group title)
+    expect(html).toContain('4 files · 1.4 KB');
+    expect(html).not.toContain('From Pixel 9 · 4 files');
+    expect(html).toContain('Open folder');
+    expect(html).toContain('+2 more');
+    // 2-file sent group defaults expanded with Cancel all (no duplicate status in group title)
+    expect(html).toContain('2 files · 1000 B');
+    expect(html).toContain('To iPhone 16');
+    expect(html).toContain('30%');
+    expect(html).toContain('Cancel all');
+
+    const css = readFileSync(resolve(__dirname, '../../index.css'), 'utf8');
+    expect(css).toContain('container-type: inline-size');
+    expect(css).toContain('@container v2feed (max-width: 720px)');
+    expect(css).toContain('max-width: 80%');
+    expect(css).toContain('border-left: 3px solid var(--v2-status)');
+    expect(css).toContain('border-right: 3px solid var(--v2-primary)');
+    expect(css).toContain('text-overflow: ellipsis');
+    expect(css).not.toContain('.v2-feed-card--sent .v2-feed-meta--dir');
+  });
+
+  it('enforces two row buttons (Preview + More actions), conditional Send-to order, no per-row folder button in groups, single Delivered status, and icon-only Copy on text cards', () => {
+    const now = new Date('2026-06-01T12:00:00.000Z').toISOString();
+    const g = globalThis as { window?: unknown };
+    const prevWin = g.window;
+    g.window = { electron: { invoke: vi.fn(async () => null) } };
+
+    try {
+      const longName =
+        'very-long-file-name-that-should-truncate-cleanly-with-ellipsis-and-tooltip.pdf';
+      const receivedRowHtml = renderToStaticMarkup(
+        <ActivityItemRow
+          item={{
+            id: 'file:f1',
+            kind: 'file',
+            direction: 'received',
+            name: longName,
+            size: 2048,
+            deviceId: 'd1',
+            deviceName: 'Pixel 9',
+            timestamp: now,
+            status: 'done',
+            sourceId: 'f1',
+            sourceType: 'file',
+            diskPath: '/tmp/f1.pdf',
+            fileRecord: {
+              id: 'f1',
+              name: longName,
+              size: 2048,
+              receivedAt: now,
+              deviceId: 'd1',
+              deviceName: 'Pixel 9',
+              diskPath: '/tmp/f1.pdf',
+            },
+          }}
+          devices={[
+            { id: 'd1', socketId: 's1', name: 'Pixel 9', connectedAt: now },
+            { id: 'd2', socketId: 's2', name: 'iPhone 16', connectedAt: now },
+          ]}
+          selectionMode={false}
+          isSelected={false}
+          onSelectFile={vi.fn()}
+          onOpenContextMenu={vi.fn()}
+          onSendToTargets={vi.fn()}
+          onRequestTrash={vi.fn()}
+          onCopyText={vi.fn()}
+          onOpenUrl={vi.fn()}
+          onCancelPush={vi.fn()}
+        />
+      );
+      expect((receivedRowHtml.match(/<button\b/g) ?? []).length).toBe(2);
+      expect(receivedRowHtml).toContain('aria-label="Preview"');
+      expect(receivedRowHtml).toContain('aria-label="More actions"');
+      expect(receivedRowHtml).not.toContain('aria-label="Reveal');
+      expect(receivedRowHtml).toContain(`title="${longName}"`);
+      expect(receivedRowHtml).toContain('v2-feed-title v2-preview-trigger');
+
+      // Menu model: 0 candidates (only sender online) hides Send-to cleanly
+      const onePhoneOnly = [{ id: 'd1', socketId: 's1', name: 'Pixel 9', connectedAt: now }];
+      expect(buildReceivedFileMenuModel({ deviceId: 'd1' }, onePhoneOnly).orderedLabels).toEqual([
+        'Open',
+        'Reveal in Finder',
+        'Move to Trash',
+      ]);
+
+      // 1 candidate -> Send to {device}
+      const twoPhones = [
+        { id: 'd1', socketId: 's1', name: 'Pixel 9', connectedAt: now },
+        { id: 'd2', socketId: 's2', name: 'iPhone 16', connectedAt: now },
+      ];
+      expect(buildReceivedFileMenuModel({ deviceId: 'd1' }, twoPhones).orderedLabels).toEqual([
+        'Open',
+        'Reveal in Finder',
+        'Send to iPhone 16',
+        'Move to Trash',
+      ]);
+
+      // Unattributed file includes ALL online devices
+      expect(buildReceivedFileMenuModel({}, twoPhones).candidates.map((d) => d.name)).toEqual([
+        'Pixel 9',
+        'iPhone 16',
+      ]);
+
+      // Live device add/remove reflected in rendered menu + 2+ candidates opens submenu w/ All other devices
+      const threePhones = [
+        ...twoPhones,
+        { id: 'd3', socketId: 's3', name: 'iPad Air', connectedAt: now },
+      ];
+      const openSubMenuHtml = renderToStaticMarkup(
+        <ReceivedFileActions
+          file={{
+            id: 'f1',
+            name: 'photo.jpg',
+            size: 100,
+            receivedAt: now,
+            deviceId: 'd1',
+            deviceName: 'Pixel 9',
+            diskPath: '/tmp/photo.jpg',
+          }}
+          devices={threePhones}
+          initialOpen={true}
+          initialSubOpen={true}
+          onPreview={vi.fn()}
+          onOpenFile={vi.fn()}
+          onShowInFinder={vi.fn()}
+          onSendToTargets={vi.fn()}
+          onRequestTrash={vi.fn()}
+        />
+      );
+      expect(openSubMenuHtml).toContain('Send to…');
+      expect(openSubMenuHtml).toContain('iPhone 16');
+      expect(openSubMenuHtml).toContain('iPad Air');
+      expect(openSubMenuHtml).not.toContain('<span>Pixel 9</span>');
+      expect(openSubMenuHtml).toContain('All other devices');
+      expect(openSubMenuHtml).toContain('v2-row-menu-item--danger');
+
+      // Keyboard arrow wrapping helper
+      expect(resolveMenuArrowIndex(-1, 4, 'ArrowDown')).toBe(0);
+      expect(resolveMenuArrowIndex(3, 4, 'ArrowDown')).toBe(0);
+      expect(resolveMenuArrowIndex(0, 4, 'ArrowUp')).toBe(3);
+
+      // Expanded received group keeps header "Open folder" & omits per-row Reveal/Send buttons
+      const groupHtml = renderToStaticMarkup(
+        <TransferGroupCard
+          group={{
+            type: 'group',
+            key: 'rgrp:1',
+            id: 'rgrp:1',
+            direction: 'received',
+            deviceId: 'd1',
+            deviceName: 'Pixel 9',
+            timestamp: now,
+            totalSize: 300,
+            activeCount: 0,
+            waitingCount: 0,
+            doneCount: 2,
+            failedCount: 0,
+            cancelledCount: 0,
+            pct: 100,
+            items: [
+              {
+                id: 'file:a',
+                kind: 'file',
+                direction: 'received',
+                name: 'a.jpg',
+                size: 100,
+                timestamp: now,
+                status: 'done',
+                sourceId: 'a',
+                sourceType: 'file',
+                diskPath: '/tmp/a.jpg',
+                fileRecord: {
+                  id: 'a',
+                  name: 'a.jpg',
+                  size: 100,
+                  receivedAt: now,
+                  deviceId: 'd1',
+                  diskPath: '/tmp/a.jpg',
+                },
+              },
+              {
+                id: 'file:b',
+                kind: 'file',
+                direction: 'received',
+                name: 'b.jpg',
+                size: 200,
+                timestamp: now,
+                status: 'done',
+                sourceId: 'b',
+                sourceType: 'file',
+                diskPath: '/tmp/b.jpg',
+                fileRecord: {
+                  id: 'b',
+                  name: 'b.jpg',
+                  size: 200,
+                  receivedAt: now,
+                  deviceId: 'd1',
+                  diskPath: '/tmp/b.jpg',
+                },
+              },
+            ],
+          }}
+          expanded={true}
+          devices={twoPhones}
+          thumbnails={{}}
+          selectionMode={false}
+          selectedIds={new Set()}
+          onToggleExpand={vi.fn()}
+          onToggleGroupSelect={vi.fn()}
+          onSelectFile={vi.fn()}
+          onOpenContextMenu={vi.fn()}
+          onOpenFolder={vi.fn()}
+          onSendToTargets={vi.fn()}
+          onRequestTrash={vi.fn()}
+          onCancelPush={vi.fn()}
+          onCancelBatch={vi.fn()}
+          onRevealDefaultApp={vi.fn()}
+          onShowInFinder={vi.fn()}
+        />
+      );
+      expect(groupHtml).toContain('2 files · 300 B');
+      expect(groupHtml).toContain('aria-label="Open folder"');
+      expect(groupHtml).not.toContain('Reveal in Finder'); // closed menus -> no per-row folder button
+
+      // Sent file & sent text each render "Delivered" strictly once; failed shows error reason; text has no icon tile & icon-only Copy
+      const sentFileHtml = renderToStaticMarkup(
+        <ActivityItemRow
+          item={{
+            id: 'push:p1',
+            kind: 'file',
+            direction: 'sent',
+            name: 'deck.pdf',
+            size: 1024,
+            deviceId: 'd2',
+            deviceName: 'iPhone 16',
+            timestamp: now,
+            status: 'done',
+            sourceId: 'p1',
+            sourceType: 'push',
+          }}
+          selectionMode={false}
+          isSelected={false}
+          onSelectFile={vi.fn()}
+          onOpenContextMenu={vi.fn()}
+          onSendToTargets={vi.fn()}
+          onRequestTrash={vi.fn()}
+          onCopyText={vi.fn()}
+          onOpenUrl={vi.fn()}
+          onCancelPush={vi.fn()}
+        />
+      );
+      expect((sentFileHtml.match(/Delivered/g) ?? []).length).toBe(1);
+
+      const failedFileHtml = renderToStaticMarkup(
+        <ActivityItemRow
+          item={{
+            id: 'push:p2',
+            kind: 'file',
+            direction: 'sent',
+            name: 'broken.zip',
+            size: 512,
+            deviceId: 'd2',
+            deviceName: 'iPhone 16',
+            timestamp: now,
+            status: 'failed',
+            error: 'Target device is not connected',
+            sourceId: 'p2',
+            sourceType: 'push',
+          }}
+          selectionMode={false}
+          isSelected={false}
+          onSelectFile={vi.fn()}
+          onOpenContextMenu={vi.fn()}
+          onSendToTargets={vi.fn()}
+          onRequestTrash={vi.fn()}
+          onCopyText={vi.fn()}
+          onOpenUrl={vi.fn()}
+          onCancelPush={vi.fn()}
+        />
+      );
+      expect(failedFileHtml).toContain('v2-error-reason');
+      expect(failedFileHtml).toContain('Target device is not connected');
+
+      const sentTextHtml = renderToStaticMarkup(
+        <ActivityItemRow
+          item={{
+            id: 'msg:m1',
+            kind: 'text',
+            direction: 'sent',
+            text: 'hello pixel',
+            deviceId: 'd1',
+            deviceName: 'Pixel 9',
+            timestamp: now,
+            status: 'done',
+            sourceId: 'm1',
+            sourceType: 'message',
+          }}
+          selectionMode={false}
+          isSelected={false}
+          onSelectFile={vi.fn()}
+          onOpenContextMenu={vi.fn()}
+          onSendToTargets={vi.fn()}
+          onRequestTrash={vi.fn()}
+          onCopyText={vi.fn()}
+          onOpenUrl={vi.fn()}
+          onCancelPush={vi.fn()}
+        />
+      );
+      expect((sentTextHtml.match(/Delivered/g) ?? []).length).toBe(1);
+      expect(sentTextHtml).not.toContain('v2-feed-badge');
+      expect(sentTextHtml).toContain('aria-label="Copy"');
+      expect(sentTextHtml).not.toContain('>Copy<');
+    } finally {
+      g.window = prevWin;
+    }
   });
 });

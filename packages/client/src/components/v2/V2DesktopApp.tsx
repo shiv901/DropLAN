@@ -16,9 +16,14 @@ import { DropOverlay, isExternalFileDrag, resolveDropTarget } from '../DropOverl
 import { ToastContainer } from '../ToastContainer';
 import { useUIStore } from '../../stores/uiStore';
 import { applyRowSelection, toggleSelectAllVisible } from '../FileList';
-import { useActivityFeed, type ActivityKindFilter } from '../../hooks/useActivityFeed';
+import {
+  resolveGroupExpanded,
+  useTransferFeed,
+  type ActivityKindFilter,
+} from '../../hooks/useActivityFeed';
 import type { DropLanController } from '../../hooks/useDropLanController';
 import { formatMiddleTruncatedPath, openDownloadFolderSafe } from '../../utils/fileActions';
+import { getSendCandidates } from '../../utils/targetResolver';
 import type { ReceivedFile } from '@droplan/types';
 import { CollapsibleQrCard } from './CollapsibleQrCard';
 import { FeedFilters } from './FeedFilters';
@@ -46,6 +51,7 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [anchorId, setAnchorId] = useState<string | null>(null);
   const [singleTrashTarget, setSingleTrashTarget] = useState<ReceivedFile | null>(null);
+  const [groupExpandedMap, setGroupExpandedMap] = useState<Map<string, boolean>>(() => new Map());
   const [seenDevices, setSeenDevices] = useState<Array<{ id: string; name: string }>>([]);
 
   const {
@@ -67,6 +73,7 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
     startSendToPhone,
     handlePickAndSend,
     cancelOrDismissPush,
+    cancelPushBatch,
     sendTextMessage,
     sendClipboardMessage,
     copyMessageText,
@@ -99,7 +106,7 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
     [kindFilter, deviceFilter, searchQuery]
   );
 
-  const { items, filteredItems, feedDevices } = useActivityFeed({
+  const { items, filteredItems, entries, feedDevices } = useTransferFeed({
     files,
     messages,
     pushes: pushHistory,
@@ -163,18 +170,38 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
     }
   };
 
+  const handleSendToTargets = (
+    filePaths: string[],
+    targetDeviceIds: string[],
+    sendAllIfUnattributed: boolean
+  ) => {
+    if (filePaths.length === 0 || targetDeviceIds.length === 0) return;
+    if (sendAllIfUnattributed && targetDeviceIds.length > 1) {
+      void pushFilesToTarget(filePaths, 'all');
+      return;
+    }
+    for (const targetId of targetDeviceIds) {
+      void pushFilesToTarget(filePaths, targetId);
+    }
+  };
+
   const handleFileContextMenu = async (file: ReceivedFile, selectedPaths: string[]) => {
     if (!window.electron || !file.diskPath) return;
     const isBatch = selectionMode && selectedIds.has(file.id) && selectedIds.size > 1;
+    const candidates = isBatch ? devices : getSendCandidates(devices, file.deviceId);
     const action = await window.electron.invoke('app:showFileContextMenu', {
       name: file.name,
       diskPath: file.diskPath,
-      canSendToPhone: connectedDevices > 0,
+      canSendToPhone: candidates.length > 0,
       selectedCount: isBatch ? selectedIds.size : 1,
     });
     if (action === 'send') {
       if (isBatch && selectedPaths.length > 0) startSendToPhone(selectedPaths);
-      else startSendToPhone([file.diskPath]);
+      else if (candidates.length === 1 && candidates[0]) {
+        void pushFilesToTarget([file.diskPath], candidates[0].id);
+      } else {
+        startSendToPhone([file.diskPath]);
+      }
     } else if (action === 'delete') {
       if (isBatch) {
         const targets = files.filter((f) => selectedIds.has(f.id));
@@ -381,7 +408,7 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
                 <p className="v2-muted-note">Scan the QR code or enter the PIN above</p>
               </div>
             ) : (
-              <ul className="v2-device-list" aria-label="Filter feed by device">
+              <ul className="v2-device-list" aria-label="Filter transfers by device">
                 {feedDevices.map((d) => {
                   const selected = deviceFilter === d.id;
                   return (
@@ -393,7 +420,7 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
                         onClick={() => setDeviceFilter((prev) => (prev === d.id ? 'all' : d.id))}
                         title={
                           d.online
-                            ? `Filter activity for ${d.name}`
+                            ? `Filter transfers for ${d.name}`
                             : `${d.name} (offline) — click to filter`
                         }
                       >
@@ -471,7 +498,9 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
             </div>
           )}
 
-          {/* Unified Chronological Activity Workspace */}
+          {/* Unified Chronological Transfers Workspace */}
+          <h1 className="v2-workspace-title">Transfers</h1>
+
           <FeedFilters
             filters={filters}
             hasMessages={messages.length > 0}
@@ -493,12 +522,25 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
 
           <ActivityFeed
             items={filteredItems}
+            devices={devices}
+            entries={entries}
             totalUnfilteredCount={items.length}
             connectedDevicesCount={connectedDevices}
             canSendToPhone={connectedDevices > 0}
             selectionMode={selectionMode}
             selectedIds={selectedIds}
             allVisibleSelected={allVisibleSelected}
+            groupExpandedMap={groupExpandedMap}
+            onToggleGroupExpand={(groupId, count) => {
+              setGroupExpandedMap((prev) => {
+                const next = new Map(prev);
+                next.set(groupId, !resolveGroupExpanded(groupId, count, prev));
+                return next;
+              });
+            }}
+            onToggleGroupSelect={(fileIds) =>
+              setSelectedIds((prev) => toggleSelectAllVisible(fileIds, prev))
+            }
             onToggleSelectAll={() =>
               setSelectedIds((prev) => toggleSelectAllVisible(visibleFileIds, prev))
             }
@@ -516,7 +558,20 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
               setAnchorId(next.anchorId);
             }}
             onOpenContextMenu={(file, paths) => void handleFileContextMenu(file, paths)}
+            onOpenFolder={() => {
+              void (async () => {
+                const res = await openDownloadFolderSafe();
+                if (!res.ok) {
+                  useUIStore.getState().addToast({
+                    variant: 'error',
+                    message: res.error ?? 'Could not open download folder',
+                  });
+                }
+              })();
+            }}
             onSendFilePaths={(paths) => startSendToPhone(paths)}
+            onSendToTargets={handleSendToTargets}
+            onRequestTrash={(file) => setSingleTrashTarget(file)}
             onDeleteSelected={async () => {
               const targets = files.filter((f) => selectedIds.has(f.id));
               const res = await deleteFiles(targets);
@@ -547,6 +602,7 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
               const target = pushHistory.find((p) => p.token === token);
               if (target) void cancelOrDismissPush(target);
             }}
+            onCancelBatch={(tokens) => void cancelPushBatch(tokens)}
           />
 
           <Composer

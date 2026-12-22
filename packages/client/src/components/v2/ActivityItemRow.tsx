@@ -1,26 +1,17 @@
-import type { ActivityItem, ReceivedFile } from '@droplan/types';
-import {
-  ArrowDownLeft,
-  ArrowUpRight,
-  Check,
-  Copy,
-  ExternalLink,
-  Eye,
-  Folder,
-  MessageSquare,
-  Send,
-  X,
-} from 'lucide-react';
+import { useState } from 'react';
+import type { ActivityItem, ConnectedDevice, ReceivedFile } from '@droplan/types';
+import { ArrowDownLeft, ArrowUpRight, Check, Copy, ExternalLink, X } from 'lucide-react';
 import { FileTypeIcon } from '../FileTypeIcon';
 import { formatBytes, formatSpeed } from '../../hooks/useDropLanController';
 import { formatClockTime, formatEta, formatRelativeTime } from '../../utils/time';
 import { findValidHttpUrls, splitTextForUrls } from '../../utils/url';
 import { revealInDefaultApp, showInFinder } from '../../utils/fileActions';
+import { ReceivedFileActions } from './ReceivedFileActions';
 
 interface Props {
   item: ActivityItem;
+  devices?: ConnectedDevice[];
   thumbnailUrl?: string;
-  canSendToPhone: boolean;
   selectionMode: boolean;
   isSelected: boolean;
   onSelectFile: (
@@ -28,15 +19,22 @@ interface Props {
     opts: { shiftKey?: boolean; metaKey?: boolean; fromCheckbox?: boolean }
   ) => void;
   onOpenContextMenu: (file: ReceivedFile) => void;
-  onSendFile: (diskPath: string) => void;
+  onSendToTargets: (
+    filePaths: string[],
+    targetDeviceIds: string[],
+    sendAllIfUnattributed: boolean
+  ) => void;
+  onRequestTrash: (file: ReceivedFile) => void;
   onCopyText: (text: string) => void;
   onOpenUrl: (url: string) => void;
   onCancelPush: (token: string) => void;
 }
 
-const isElectron = typeof window !== 'undefined' && Boolean(window.electron);
+function hasElectron(): boolean {
+  return typeof window !== 'undefined' && Boolean(window.electron);
+}
 
-function renderSafeMessageBody(text: string): JSX.Element {
+function renderSafeTextBody(text: string): JSX.Element {
   const segments = splitTextForUrls(text);
   return (
     <span className="v2-feed-text-body">
@@ -53,25 +51,48 @@ function renderSafeMessageBody(text: string): JSX.Element {
   );
 }
 
-/** Single chronological feed row handling received/sent files, text messages, and live transfers. */
+function renderSentStatus(status: ActivityItem['status'], pct?: number): JSX.Element {
+  if (status === 'sending') {
+    return <span className="v2-card-status">Sending · {pct ?? 0}%</span>;
+  }
+  if (status === 'waiting') {
+    return <span className="v2-card-status">Waiting for phone to download</span>;
+  }
+  if (status === 'done') {
+    return (
+      <span className="v2-card-status v2-delivered-badge">
+        <Check size={11} strokeWidth={2.5} aria-hidden="true" />
+        Delivered
+      </span>
+    );
+  }
+  if (status === 'cancelled') {
+    return <span className="v2-card-status v2-muted-tag">Cancelled</span>;
+  }
+  return <span className="v2-card-status v2-error-tag">Failed</span>;
+}
+
+/** Single chronological feed row handling received/sent files, text transfers, and live transfers. */
 export function ActivityItemRow({
   item,
+  devices = [],
   thumbnailUrl,
-  canSendToPhone,
   selectionMode,
   isSelected,
   onSelectFile,
   onOpenContextMenu,
-  onSendFile,
+  onSendToTargets,
+  onRequestTrash,
   onCopyText,
   onOpenUrl,
   onCancelPush,
 }: Props): JSX.Element {
+  const [menuOpen, setMenuOpen] = useState(false);
   const isReceived = item.direction === 'received';
   const dirIcon = isReceived ? (
-    <ArrowDownLeft size={12} strokeWidth={2.2} className="v2-dir-arrow v2-dir-arrow--in" />
+    <ArrowDownLeft size={12} strokeWidth={2.2} className="v2-dir-arrow--in" aria-hidden="true" />
   ) : (
-    <ArrowUpRight size={12} strokeWidth={2.2} className="v2-dir-arrow v2-dir-arrow--out" />
+    <ArrowUpRight size={12} strokeWidth={2.2} className="v2-dir-arrow--out" aria-hidden="true" />
   );
 
   // 1) In-flight Upload (Phone -> Mac)
@@ -79,9 +100,20 @@ export function ActivityItemRow({
     const pct = item.progress?.pct ?? 0;
     const speed = formatSpeed(item.progress?.speedBps);
     const eta = formatEta(item.progress?.etaSec);
+    const timeStr = formatClockTime(item.timestamp);
     return (
-      <div className="v2-feed-row v2-feed-row--received">
-        <div className="v2-feed-card v2-feed-card--received v2-feed-card--progress">
+      <div className="v2-feed-row v2-feed-row--received" role="listitem">
+        <div className="v2-feed-card v2-feed-card--received v2-feed-card--responsive v2-feed-card--progress">
+          <div className="v2-card-header">
+            <span className="v2-card-header-left">
+              {dirIcon}
+              <span>
+                From {item.deviceName ?? 'Phone'}
+                {timeStr ? ` · ${timeStr}` : ''}
+              </span>
+            </span>
+            <span className="v2-card-status">Receiving · {pct}%</span>
+          </div>
           <div className="v2-feed-top">
             <span className="v2-feed-badge v2-feed-badge--file">
               <FileTypeIcon name={item.name ?? ''} />
@@ -90,10 +122,7 @@ export function ActivityItemRow({
               <div className="v2-feed-title" title={item.name}>
                 {item.name}
               </div>
-              <div className="v2-feed-meta">
-                {dirIcon}
-                <span>receiving · {formatBytes(item.size ?? 0)}</span>
-              </div>
+              <div className="v2-feed-meta">{formatBytes(item.size ?? 0)}</div>
             </div>
           </div>
           <div className="v2-progress-track">
@@ -101,7 +130,7 @@ export function ActivityItemRow({
           </div>
           <div className="v2-feed-progress-foot">
             <span>{pct}%</span>
-            <span>{[speed, eta].filter(Boolean).join(' · ') || 'Transferring…'}</span>
+            <span>{[speed, eta].filter(Boolean).join(' · ') || 'Receiving…'}</span>
           </div>
         </div>
       </div>
@@ -111,11 +140,27 @@ export function ActivityItemRow({
   // 2) File Received (done on disk)
   if (item.sourceType === 'file' && item.fileRecord) {
     const fileRecord = item.fileRecord;
-    const fromLabel = item.deviceName ? `from ${item.deviceName}` : 'Mac folder';
+    const isElectron = hasElectron();
+    const canPreview = isElectron && Boolean(fileRecord.diskPath) && !selectionMode;
+    const timeStr = formatClockTime(fileRecord.receivedAt);
+    const sourceLabel = item.deviceName
+      ? `From ${item.deviceName}${timeStr ? ` · ${timeStr}` : ''}`
+      : 'In DropLAN folder';
+
+    const openPreview = () => {
+      if (!canPreview || !fileRecord.diskPath) return;
+      revealInDefaultApp(fileRecord.diskPath);
+    };
+
     return (
-      <div className="v2-feed-row v2-feed-row--received">
+      <div
+        className={`v2-feed-row v2-feed-row--received ${menuOpen ? 'v2-feed-row--menu-open' : ''}`}
+        role="listitem"
+      >
         <div
-          className={`v2-feed-card v2-feed-card--received ${isSelected ? 'v2-feed-card--selected' : ''}`}
+          className={`v2-feed-card v2-feed-card--received v2-feed-card--responsive ${
+            isSelected ? 'v2-feed-card--selected' : ''
+          }`}
           onClick={(e) => {
             if (!selectionMode) return;
             if ((e.target as HTMLElement).closest('button, input')) return;
@@ -130,6 +175,12 @@ export function ActivityItemRow({
             onOpenContextMenu(fileRecord);
           }}
         >
+          <div className="v2-card-header">
+            <span className="v2-card-header-left">
+              {dirIcon}
+              <span>{sourceLabel}</span>
+            </span>
+          </div>
           <div className="v2-feed-top">
             {selectionMode && (
               <input
@@ -146,7 +197,10 @@ export function ActivityItemRow({
                 aria-label={`Select ${fileRecord.name}`}
               />
             )}
-            <span className="v2-feed-badge v2-feed-badge--file">
+            <span
+              className={`v2-feed-badge v2-feed-badge--file ${canPreview ? 'v2-preview-trigger' : ''}`}
+              onClick={canPreview ? openPreview : undefined}
+            >
               {thumbnailUrl ? (
                 <img src={thumbnailUrl} alt="" className="file-item-thumb" loading="lazy" />
               ) : (
@@ -154,54 +208,31 @@ export function ActivityItemRow({
               )}
             </span>
             <div className="v2-feed-main">
-              <div className="v2-feed-title" title={fileRecord.name}>
+              <div
+                className={`v2-feed-title ${canPreview ? 'v2-preview-trigger' : ''}`}
+                title={fileRecord.name}
+                onClick={canPreview ? openPreview : undefined}
+              >
                 {fileRecord.name}
               </div>
               <div className="v2-feed-meta">
-                {dirIcon}
                 <span>
-                  {fromLabel} · {formatBytes(fileRecord.size)} ·{' '}
-                  {formatRelativeTime(fileRecord.receivedAt)}
+                  {formatBytes(fileRecord.size)} · {formatRelativeTime(fileRecord.receivedAt)}
                 </span>
               </div>
             </div>
             {isElectron && fileRecord.diskPath && (
-              <div className="v2-feed-actions">
-                <button
-                  type="button"
-                  className="v2-row-action-btn"
-                  onClick={() => {
-                    if (fileRecord.diskPath) revealInDefaultApp(fileRecord.diskPath);
-                  }}
-                  aria-label={`Preview ${fileRecord.name}`}
-                  title="Preview file"
-                >
-                  <Eye size={14} strokeWidth={2} />
-                </button>
-                <button
-                  type="button"
-                  className="v2-row-action-btn"
-                  onClick={() => {
-                    if (fileRecord.diskPath) showInFinder(fileRecord.diskPath);
-                  }}
-                  aria-label={`Reveal ${fileRecord.name} in Finder`}
-                  title="Reveal in Finder"
-                >
-                  <Folder size={14} strokeWidth={2} />
-                </button>
-                <button
-                  type="button"
-                  className="v2-row-action-btn"
-                  disabled={!canSendToPhone}
-                  onClick={() => {
-                    if (fileRecord.diskPath) onSendFile(fileRecord.diskPath);
-                  }}
-                  aria-label={`Send ${fileRecord.name} to phone`}
-                  title={canSendToPhone ? 'Send to device' : 'Connect a phone first'}
-                >
-                  <Send size={14} strokeWidth={2} />
-                </button>
-              </div>
+              <ReceivedFileActions
+                file={fileRecord}
+                devices={devices}
+                iconSize={14}
+                onPreview={revealInDefaultApp}
+                onOpenFile={revealInDefaultApp}
+                onShowInFinder={showInFinder}
+                onSendToTargets={onSendToTargets}
+                onRequestTrash={onRequestTrash}
+                onMenuOpenChange={setMenuOpen}
+              />
             )}
           </div>
         </div>
@@ -216,9 +247,21 @@ export function ActivityItemRow({
     const pct = item.progress?.pct ?? 0;
     const speed = formatSpeed(item.progress?.speedBps);
     const eta = formatEta(item.progress?.etaSec);
+    const timeStr = formatClockTime(item.timestamp);
+
     return (
-      <div className="v2-feed-row v2-feed-row--sent">
-        <div className="v2-feed-card v2-feed-card--sent v2-feed-card--progress">
+      <div className="v2-feed-row v2-feed-row--sent" role="listitem">
+        <div className="v2-feed-card v2-feed-card--sent v2-feed-card--responsive v2-feed-card--progress">
+          <div className="v2-card-header">
+            <span className="v2-card-header-left">
+              {dirIcon}
+              <span>
+                To {item.deviceName ?? 'Phone'}
+                {timeStr ? ` · ${timeStr}` : ''}
+              </span>
+            </span>
+            {renderSentStatus(item.status, pct)}
+          </div>
           <div className="v2-feed-top">
             <span className="v2-feed-badge v2-feed-badge--file">
               <FileTypeIcon name={item.name ?? ''} />
@@ -228,19 +271,11 @@ export function ActivityItemRow({
                 {item.name}
               </div>
               <div className="v2-feed-meta">
-                {dirIcon}
-                <span>
-                  to {item.deviceName ?? 'Phone'} · {formatBytes(item.size ?? 0)}
-                </span>
-                {item.status === 'done' && (
-                  <span className="v2-delivered-badge">
-                    <Check size={11} strokeWidth={2.5} />
-                    downloaded
-                  </span>
-                )}
-                {item.status === 'cancelled' && <span className="v2-muted-tag">cancelled</span>}
-                {item.status === 'failed' && <span className="v2-error-tag">failed</span>}
+                <span>{formatBytes(item.size ?? 0)}</span>
               </div>
+              {item.status === 'failed' && item.error && (
+                <div className="v2-error-reason">{item.error}</div>
+              )}
             </div>
             {(isSending || isWaiting) && (
               <button
@@ -248,7 +283,7 @@ export function ActivityItemRow({
                 className="v2-row-action-btn"
                 onClick={() => onCancelPush(item.sourceId)}
                 aria-label={`Cancel sending ${item.name ?? 'file'}`}
-                title="Cancel transfer"
+                title="Cancel"
               >
                 <X size={14} strokeWidth={2} />
               </button>
@@ -265,68 +300,61 @@ export function ActivityItemRow({
               </div>
             </>
           )}
-          {isWaiting && <div className="v2-feed-wait-hint">Waiting for phone to download…</div>}
         </div>
       </div>
     );
   }
 
-  // 4) Text Message (Received or Sent)
+  // 4) Text Transfer (Received or Sent) — no leading icon tile, icon-only ghost actions
   const text = item.text ?? '';
   const urls = findValidHttpUrls(text);
   const firstUrl = urls[0];
+  const timeStr = formatClockTime(item.timestamp);
 
   return (
-    <div className={`v2-feed-row ${isReceived ? 'v2-feed-row--received' : 'v2-feed-row--sent'}`}>
+    <div
+      className={`v2-feed-row ${isReceived ? 'v2-feed-row--received' : 'v2-feed-row--sent'}`}
+      role="listitem"
+    >
       <div
-        className={`v2-feed-card ${isReceived ? 'v2-feed-card--received' : 'v2-feed-card--sent'}`}
+        className={`v2-feed-card v2-feed-card--responsive ${
+          isReceived ? 'v2-feed-card--received' : 'v2-feed-card--sent'
+        }`}
       >
-        <div className="v2-feed-top v2-feed-top--text">
-          <span
-            className={`v2-feed-badge ${isReceived ? 'v2-feed-badge--msg-in' : 'v2-feed-badge--msg-out'}`}
-          >
-            <MessageSquare size={15} strokeWidth={2} />
+        <div className="v2-card-header">
+          <span className="v2-card-header-left">
+            {dirIcon}
+            <span>
+              {isReceived
+                ? `From ${item.deviceName ?? 'Phone'}${timeStr ? ` · ${timeStr}` : ''}`
+                : `To ${item.deviceName ?? 'Phone'}${timeStr ? ` · ${timeStr}` : ''}`}
+            </span>
           </span>
-          <div className="v2-feed-main">
-            <div className="v2-feed-meta">
-              {dirIcon}
-              <span>
-                {isReceived
-                  ? `from ${item.deviceName ?? 'Phone'} · ${formatClockTime(item.timestamp)}`
-                  : `to ${item.deviceName ?? 'Phone'} ·`}
-              </span>
-              {!isReceived && (
-                <span className="v2-delivered-badge">
-                  <Check size={11} strokeWidth={2.5} />
-                  delivered
-                </span>
-              )}
-            </div>
-            {renderSafeMessageBody(text)}
-          </div>
+          {!isReceived && renderSentStatus('done')}
+        </div>
+        <div className="v2-feed-top v2-feed-top--text">
+          <div className="v2-feed-main">{renderSafeTextBody(text)}</div>
           <div className="v2-feed-actions">
-            <button
-              type="button"
-              className="v2-text-action-btn"
-              onClick={() => onCopyText(text)}
-              aria-label="Copy message text"
-              title="Copy text"
-            >
-              <Copy size={13} strokeWidth={2} />
-              {isReceived && <span>Copy</span>}
-            </button>
             {isReceived && firstUrl && (
               <button
                 type="button"
-                className="v2-text-action-btn"
+                className="v2-text-icon-btn"
                 onClick={() => onOpenUrl(firstUrl)}
                 aria-label={`Open ${firstUrl}`}
-                title="Open link in browser"
+                title={firstUrl}
               >
-                <ExternalLink size={13} strokeWidth={2} />
-                <span>Open</span>
+                <ExternalLink size={14} strokeWidth={2} />
               </button>
             )}
+            <button
+              type="button"
+              className="v2-text-icon-btn"
+              onClick={() => onCopyText(text)}
+              aria-label="Copy"
+              title="Copy"
+            >
+              <Copy size={14} strokeWidth={2} />
+            </button>
           </div>
         </div>
       </div>

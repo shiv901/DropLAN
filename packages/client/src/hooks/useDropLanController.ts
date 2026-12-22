@@ -25,6 +25,8 @@ function isWindowFocused(): boolean {
 
 export interface OutgoingPush extends PushOfferSummary {
   status: 'waiting' | 'sending' | 'downloaded' | 'cancelled' | 'failed';
+  error?: string;
+  batchId?: string;
   downloadedBy?: string;
   downloadedByDeviceId?: string;
   pct?: number;
@@ -144,6 +146,7 @@ export interface DropLanController {
   startSendToPhone: (filePaths: string[]) => void;
   handlePickAndSend: (targetDeviceId?: string) => Promise<void>;
   cancelOrDismissPush: (push: OutgoingPush) => Promise<void>;
+  cancelPushBatch: (tokens: string[]) => Promise<void>;
   sendTextMessage: (text: string, targetDeviceId: string) => Promise<boolean>;
   sendClipboardMessage: (targetDeviceId: string) => Promise<void>;
   copyMessageText: (text: string) => Promise<boolean>;
@@ -179,6 +182,84 @@ export function computeUnreadAfterIncoming(params: {
   }
   const incMsg = !hasFocus || activeTab !== 'messages' ? 1 : 0;
   return { fileUnread, messageUnread: messageUnread + incMsg };
+}
+
+export interface ReceiveCoalescerOptions {
+  settleMs?: number;
+  maxWindowMs?: number;
+  isFocused: () => boolean;
+  onFocusedFlush: (files: ReceivedFile[], deviceName?: string) => void;
+  onUnfocusedFlush: (files: ReceivedFile[], deviceName?: string) => void;
+}
+
+/**
+ * Coalesce rapid multi-file arrivals from the same sender within maxWindowMs (5s)
+ * into a single focused toast OR a single unfocused OS notification.
+ */
+export function createReceiveNotifier(opts: ReceiveCoalescerOptions): {
+  push: (file: ReceivedFile) => void;
+  flushAll: () => void;
+  clear: () => void;
+} {
+  const settleMs = opts.settleMs ?? 350;
+  const maxWindowMs = opts.maxWindowMs ?? 5000;
+  const buckets = new Map<
+    string,
+    {
+      focused: boolean;
+      deviceName?: string;
+      files: ReceivedFile[];
+      startedAt: number;
+      timer: ReturnType<typeof setTimeout> | null;
+    }
+  >();
+
+  const flushBucket = (key: string) => {
+    const b = buckets.get(key);
+    if (!b) return;
+    if (b.timer) clearTimeout(b.timer);
+    buckets.delete(key);
+    if (b.focused) opts.onFocusedFlush(b.files, b.deviceName);
+    else opts.onUnfocusedFlush(b.files, b.deviceName);
+  };
+
+  return {
+    push(file: ReceivedFile) {
+      const focused = opts.isFocused();
+      const key = `${focused ? '1' : '0'}:${file.deviceId ?? 'folder'}`;
+      let b = buckets.get(key);
+      const now = Date.now();
+      if (b && now - b.startedAt >= maxWindowMs) {
+        flushBucket(key);
+        b = undefined;
+      }
+      if (!b) {
+        b = {
+          focused,
+          deviceName: file.deviceName,
+          files: [file],
+          startedAt: now,
+          timer: null,
+        };
+        buckets.set(key, b);
+      } else {
+        b.files.push(file);
+        if (!b.deviceName && file.deviceName) b.deviceName = file.deviceName;
+      }
+      if (b.timer) clearTimeout(b.timer);
+      const remainingWindow = Math.max(10, maxWindowMs - (now - b.startedAt));
+      b.timer = setTimeout(() => flushBucket(key), Math.min(settleMs, remainingWindow));
+    },
+    flushAll() {
+      for (const key of Array.from(buckets.keys())) flushBucket(key);
+    },
+    clear() {
+      for (const b of buckets.values()) {
+        if (b.timer) clearTimeout(b.timer);
+      }
+      buckets.clear();
+    },
+  };
 }
 
 /** Shared DropLAN desktop controller — preserves sockets, transfers & state across V1/V2 UI switches */
@@ -354,54 +435,77 @@ export function useDropLanController(): DropLanController {
       }
     });
 
-    sock.on('file:received', (file: ReceivedFile) => {
-      setFiles((prev) => [file, ...prev.filter((f) => f.id !== file.id)]);
-      const focused = isWindowFocused();
-      if (!focused) {
-        setUnreadCount((n) => n + 1);
-        if (window.electron) {
-          void (window.electron.invoke as (ch: string, arg: unknown) => Promise<unknown>)(
-            'app:notify',
-            { title: 'DropLAN — File Received', body: file.name }
-          );
-        }
+    const revealSingleReceived = async (file: ReceivedFile) => {
+      if (file.diskPath) {
+        void window.electron?.invoke('app:showItemInFolder', file.diskPath);
         return;
       }
+      try {
+        const res = await fetch(`http://localhost:${serverInfo.port}/api/files`);
+        if (res.ok) {
+          const data = (await res.json()) as {
+            files?: Array<{ id: string; diskPath?: string }>;
+          };
+          const match = data.files?.find((f) => f.id === file.id);
+          if (match?.diskPath) {
+            void window.electron?.invoke('app:showItemInFolder', match.diskPath);
+            return;
+          }
+        }
+      } catch {
+        /* fallback below */
+      }
+      void window.electron?.invoke('app:openDownloadFolder');
+    };
 
-      const revealReceived = async () => {
-        if (file.diskPath) {
-          void window.electron?.invoke('app:showItemInFolder', file.diskPath);
+    const receiveNotifier = createReceiveNotifier({
+      settleMs: 350,
+      maxWindowMs: 5000,
+      isFocused: isWindowFocused,
+      onFocusedFlush: (batch, deviceName) => {
+        const fromSuffix = deviceName ? ` from ${deviceName}` : '';
+        if (batch.length === 1 && batch[0]) {
+          const file = batch[0];
+          useUIStore.getState().addToast({
+            variant: 'success',
+            message: `Received ${file.name}${fromSuffix}`,
+            action: window.electron
+              ? { label: 'Reveal in Finder', onClick: () => void revealSingleReceived(file) }
+              : undefined,
+          });
           return;
         }
-        try {
-          const res = await fetch(`http://localhost:${serverInfo.port}/api/files`);
-          if (res.ok) {
-            const data = (await res.json()) as {
-              files?: Array<{ id: string; diskPath?: string }>;
-            };
-            const match = data.files?.find((f) => f.id === file.id);
-            if (match?.diskPath) {
-              void window.electron?.invoke('app:showItemInFolder', match.diskPath);
-              return;
-            }
-          }
-        } catch {
-          /* fallback below */
-        }
-        void window.electron?.invoke('app:openDownloadFolder');
-      };
+        useUIStore.getState().addToast({
+          variant: 'success',
+          message: `Received ${batch.length} files${fromSuffix}`,
+          action: window.electron
+            ? {
+                label: 'Open folder',
+                onClick: () => void window.electron?.invoke('app:openDownloadFolder'),
+              }
+            : undefined,
+        });
+      },
+      onUnfocusedFlush: (batch, deviceName) => {
+        if (!window.electron) return;
+        const fromSuffix = deviceName ? ` from ${deviceName}` : '';
+        const body =
+          batch.length === 1 && batch[0]
+            ? `Received ${batch[0].name}${fromSuffix}`
+            : `Received ${batch.length} files${fromSuffix}`;
+        void (window.electron.invoke as (ch: string, arg: unknown) => Promise<unknown>)(
+          'app:notify',
+          { title: 'DropLAN', body }
+        );
+      },
+    });
 
-      const sourceNote = file.deviceName ? ` from ${file.deviceName}` : '';
-      useUIStore.getState().addToast({
-        variant: 'success',
-        message: `Received ${file.name}${sourceNote}`,
-        action: window.electron
-          ? {
-              label: 'Reveal in Finder',
-              onClick: () => void revealReceived(),
-            }
-          : undefined,
-      });
+    sock.on('file:received', (file: ReceivedFile) => {
+      setFiles((prev) => [file, ...prev.filter((f) => f.id !== file.id)]);
+      if (!isWindowFocused()) {
+        setUnreadCount((n) => n + 1);
+      }
+      receiveNotifier.push(file);
     });
 
     sock.on('file:removed', ({ id }: { id: string }) => {
@@ -585,7 +689,7 @@ export function useDropLanController(): DropLanController {
           if (!focused) {
             setUnreadCount((n) => n + 1);
             void window.electron?.invoke('app:notify', {
-              title: `Message from ${msg.deviceName}`,
+              title: `Received text from ${msg.deviceName}`,
               body: msg.text.length > 120 ? `${msg.text.slice(0, 120)}…` : msg.text,
             });
           } else {
@@ -628,6 +732,7 @@ export function useDropLanController(): DropLanController {
 
     setSocket(sock);
     return () => {
+      receiveNotifier.clear();
       sock.disconnect();
       setSocket(null);
     };
@@ -648,6 +753,7 @@ export function useDropLanController(): DropLanController {
     async (filePaths: string[], targetDeviceId: string) => {
       if (!serverInfo?.port || filePaths.length === 0) return;
       setPushSending(true);
+      const batchId = `batch-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       try {
         const res = await fetch(`http://localhost:${serverInfo.port}/api/push`, {
           method: 'POST',
@@ -671,13 +777,15 @@ export function useDropLanController(): DropLanController {
             expiresAt: nowIso,
             downloadUrl: '',
             status: 'failed',
+            error: msg,
+            batchId,
           }));
           setPushHistory((prev) => [...failedEntries, ...prev]);
           return;
         }
         const created = (data.pushes ?? []).map((p) => {
           pushMetaRef.current.set(p.token, { name: p.name, status: 'waiting' });
-          return { ...p, status: 'waiting' as const };
+          return { ...p, status: 'waiting' as const, batchId };
         });
         setPushHistory((prev) => [...created, ...prev]);
         setPickerPaths(null);
@@ -696,6 +804,8 @@ export function useDropLanController(): DropLanController {
           expiresAt: nowIso,
           downloadUrl: '',
           status: 'failed',
+          error: 'Failed to reach server while sending file',
+          batchId,
         }));
         setPushHistory((prev) => [...failedEntries, ...prev]);
       } finally {
@@ -763,6 +873,39 @@ export function useDropLanController(): DropLanController {
         useUIStore.getState().addToast({
           variant: 'info',
           message: `Cancelled sending ${push.name}`,
+        });
+      }
+    },
+    [serverInfo?.port]
+  );
+
+  const cancelPushBatch = useCallback(
+    async (tokens: string[]) => {
+      if (tokens.length === 0) return;
+      const tokenSet = new Set(tokens);
+      for (const t of tokens) {
+        pushSpeedTrackersRef.current.delete(t);
+        pushMetaRef.current.delete(t);
+      }
+      setPushHistory((prev) =>
+        prev.map((p) =>
+          tokenSet.has(p.token) && (p.status === 'waiting' || p.status === 'sending')
+            ? { ...p, status: 'cancelled', speedBps: undefined }
+            : p
+        )
+      );
+      if (serverInfo?.port) {
+        await Promise.all(
+          tokens.map((token) =>
+            fetch(`http://localhost:${serverInfo.port}/api/push/${token}`, {
+              method: 'DELETE',
+            }).catch(() => {})
+          )
+        );
+        useUIStore.getState().addToast({
+          variant: 'info',
+          message:
+            tokens.length === 1 ? 'Cancelled transfer' : `Cancelled sending ${tokens.length} files`,
         });
       }
     },
@@ -996,6 +1139,7 @@ export function useDropLanController(): DropLanController {
     startSendToPhone,
     handlePickAndSend,
     cancelOrDismissPush,
+    cancelPushBatch,
     sendTextMessage,
     sendClipboardMessage,
     copyMessageText,

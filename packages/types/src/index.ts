@@ -110,14 +110,20 @@ export interface ActivityItem {
   deviceName?: string;
   timestamp: string;
   status: ActivityItemStatus;
+  error?: string;
   progress?: ActivityProgress;
   /** Source record reference (file id, message id, push token, upload id) */
   sourceId: string;
   sourceType: 'file' | 'message' | 'push' | 'upload';
+  batchId?: string;
   diskPath?: string;
   downloadedBy?: string;
   fileRecord?: import('./ipc').ReceivedFile;
 }
+
+export type TransferItemStatus = ActivityItemStatus;
+export type TransferProgress = ActivityProgress;
+export type TransferItem = ActivityItem;
 
 /**
  * Generic IPC message wrapper

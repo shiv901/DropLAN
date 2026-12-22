@@ -169,15 +169,15 @@
 
 ---
 
-## Unified V2 Activity Feed & Session-Only History
+## Unified V2 Transfers Feed (`Newest-First`), Directional Cards, Grouping & Session-Only History
 
-**Decision**: Replace V2's `Files` / `Messages` tabs with a single chronological `<ActivityFeed />` + bottom `<Composer />` (`V2DesktopApp.tsx`), anchoring outgoing push records at `createdAt` across `waiting → sending → done` transitions, capping rendered rows at the latest 200 with a `"Load earlier"` button, and keeping text/push history session-only (no SQLite or `settings.json` activity log).
+**Decision**: Render V2's main workspace titled **Transfers** in **newest-first** order (`Show older` at bottom past 200 items, `scrollTop` delta preserved when scrolled down), using rectangular left/right aligned cards (received left `<= 80%` w/ green LEFT edge, sent right `<= 80%` w/ purple RIGHT edge & distinct tint, `@container (max-width: 720px)` switching to `100%` width on narrow panes — never bubbles, tails, or avatars). Group consecutive same-device received files within a `5s` window (`RECEIVED_GROUP_WINDOW_MS = 5000`, also coalescing rapid arrival toasts/notifications) and same-action outgoing pushes via renderer `batchId` (`<= 3` expanded, `>= 4` collapsed w/ session `groupExpandedMap`), keeping single files, `"In DropLAN folder"` files, and text items ungrouped, and keeping text/sent history session-only (no SQLite or `settings.json` activity log).
 
 **Why**:
 
-- **Minimal context switching**: Sending and receiving files or text to/from phones happens in one directional conversation flow without tab toggling, while V1 preserves tabs unchanged as fallback.
-- **Stable list order**: Anchoring pushes at `createdAt` prevents a progress card from jumping position when the phone starts downloading or completes.
-- **Lightweight footprint**: Received files already persist on disk; avoiding a persistent message/push log avoids database bloat and stale local PII across LAN sessions.
+- **Cross-device parity & visual clarity**: Matching the phone's newest-first ordering and grouping mental model eliminates directional confusion while keeping V1 tabs unchanged as fallback.
+- **No horizontal bubble bloat**: Rectangular container-queried cards cleanly fill narrow Electron panes without JS resize listeners while preserving scannable left/right edge cues on wider windows.
+- **Zero-copy lightweight history**: Received files already persist on disk (`birthtime` with `mtime` fallback); keeping pushed offers and texts in memory avoids local PII/DB bloat across sessions.
 
 ---
 
@@ -224,3 +224,15 @@
 
 - **Per-file visibility first**: A standalone banner only offered `"Save all"`, hiding individual filenames and per-file controls; a single collapsible group card (`<= 3` expanded, `>= 4` collapsed with preview, toggle preserved in `groupExpandedMap` for the tab session) gives immediate per-file **Save** access while keeping large batches scannable.
 - **Zero protocol churn**: `POST /api/push` already emits sequential offers for one user selection within milliseconds, making a `2s` deterministic client window (`(createdAtMs, token)` sort) reliable without modifying server schemas or breaking V1 (`index.html`).
+
+---
+
+## Mac V2 Row Controls: Single Visible `Preview` + `⋯` Menu, Conditional `Send to…`, and Single-Location Status
+
+**Decision**: Display only **Preview** and an accessible in-DOM **⋯** menu on received file rows (plus thumbnail/name click-to-preview), move `Open`, `Reveal in Finder`, conditional `Send to…` (excluding sender `deviceId`; hidden when zero candidates), and destructive `Move to Trash` into the `⋯` menu, simplify group titles to `"{N} files · {total size}"`, and render directional card status once on the right side of the top card header with left-aligned body content on both received and sent cards.
+
+**Why**:
+
+- **Zero duplicate actions**: Surfacing four buttons per row while duplicating them inside `⋯` added visual noise—especially inside expanded groups that already offer **Open folder** at the header level.
+- **No self-send dead ends**: Excluding the sending `deviceId` (and hiding **Send to** when no other phone is connected) avoids offering pointless loopbacks while updating immediately as other phones join or leave.
+- **Scannable asymmetric cards**: Left-aligning card header labels and content while rendering status strictly once in the header right keeps long file names, URLs, and progress cards aligned and prevents overflow.

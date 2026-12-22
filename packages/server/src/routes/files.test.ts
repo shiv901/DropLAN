@@ -7,7 +7,13 @@ import { mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
 import { createFilesRouter } from './files.js';
-import { registerFile, seedFromDisk, listFiles, removeFile } from '../store/fileStore.js';
+import {
+  registerFile,
+  seedFromDisk,
+  listFiles,
+  removeFile,
+  resolveSeedTimestamp,
+} from '../store/fileStore.js';
 
 function dispatch(
   app: Express,
@@ -110,5 +116,19 @@ describe('Files Route Attribution & Privacy', () => {
     expect(files[0]?.['name']).toBe('dropped.txt');
     expect(files[0]?.['deviceId']).toBeUndefined();
     expect(files[0]?.['deviceName']).toBeUndefined();
+  });
+
+  it('uses birthtime when valid and falls back to mtime when birthtime is 0/epoch/missing', () => {
+    const birth = new Date('2026-05-01T10:00:00.000Z');
+    const mod = new Date('2026-04-01T08:30:00.000Z');
+    expect(
+      resolveSeedTimestamp({ birthtimeMs: birth.getTime(), birthtime: birth, mtime: mod })
+    ).toBe(birth.toISOString());
+    expect(resolveSeedTimestamp({ birthtimeMs: 0, birthtime: new Date(0), mtime: mod })).toBe(
+      mod.toISOString()
+    );
+    expect(resolveSeedTimestamp({ birthtimeMs: NaN, birthtime: new Date(0), mtime: mod })).toBe(
+      mod.toISOString()
+    );
   });
 });

@@ -4,6 +4,46 @@ All notable changes in chronological order. Most recent first.
 
 ---
 
+## [0.16.1] — 2026-12-22 — Mac Transfers Row Menu & Card Cleanup (`main`)
+
+### Added & Changed
+
+- **Non-Duplicating Row Controls & Accessible `⋯` Menu (`ReceivedFileActions.tsx`, `ActivityItemRow.tsx`, `TransferGroupCard.tsx`, `targetResolver.ts`)**:
+  - Reduced visible controls on received file rows (single and grouped) to **Preview** (`aria-label="Preview"`) and **⋯** (`aria-label="More actions"`), removing per-row Reveal and Send buttons. Clicking a thumbnail or filename also triggers Preview.
+  - Built an in-DOM keyboard-accessible `⋯` menu (`Enter`/`Space`, `ArrowUp`/`ArrowDown`, `ArrowRight`/`ArrowLeft` submenu, `Escape` focus restoration) ordered as `Open`, `Reveal in Finder` | conditional `Send to…` | destructive `Move to Trash`.
+  - Filtered `getSendCandidates()` dynamically from live online devices: excludes sender `deviceId`, includes all online devices for unattributed `"In DropLAN folder"` files, omits `"Send to"` cleanly at 0 candidates, labels `"Send to {device}"` at 1 candidate (immediate push), and opens `"Send to…"` submenu with `"All other devices"` at 2+ candidates.
+- **Unified Card Headers, Text Cards, Ellipsis & Groups (`ActivityItemRow.tsx`, `TransferGroupCard.tsx`, `index.css`)**:
+  - Kept group header **Open folder** while stripping device names from group titles (`"{N} files · {total size}"`) and omitting per-row folder buttons.
+  - Moved sent status (`Sending`, `Waiting for phone to download`, `Delivered`, `Failed`, `Cancelled`) strictly to the top-right header (`v2-card-header`) so status never repeats in the card body, and left-aligned header/content text inside both received and sent cards with a lighter tint on sent cards.
+  - Removed the leading icon tile from text cards and converted **Copy** / **Open** to icon-only ghost buttons; enforced single-line ellipsis (`white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0`) + full `title` tooltip on file names; surfaced `OutgoingPush.error` on failed transfers.
+- **Server & Tests (`routes/messages.ts`, `messages.test.ts`, `V2DesktopApp.test.tsx`, `mac-transfers.spec.ts`, `main.ts`)**:
+  - Scoped `GET`/`POST`/`DELETE /api/messages` on loopback by verified `droplan_sess` phone cookie so local/loopback phone sessions maintain phone-sender attribution and cannot wipe Mac history.
+  - Added Vitest regression tests for menu item order, candidate filtering (`0`/`1`/`2+`/unattributed), live updates, keyboard index cycling, two-button rows, group titles, single `"Delivered"`, failed error reason, ellipsis CSS, and icon-only `Copy` text cards, plus Playwright Electron E2E assertions across real IPC stubs (`showOpenDialog`, `openPath`, `showItemInFolder`, `openExternal`, `showMessageBox`).
+
+---
+
+## [0.16.0] — 2026-12-22 — Mac Transfers Feed V2 (`main`)
+
+### Added & Changed
+
+- **Newest-First Directional Transfers Feed (`V2DesktopApp.tsx`, `ActivityFeed.tsx`, `ActivityItemRow.tsx`, `index.css`)**:
+  - Replaced V2 feed headings/copy with **Transfers** workspace aligned to [PRODUCT_PRINCIPLES.md](./PRODUCT_PRINCIPLES.md) (`"No transfers yet"`, `"No transfers match"`, `"In DropLAN folder"` for unattributed disk-seeded/Finder files, `"Clear text history?"` dialog copy).
+  - Changed feed order to **newest-first**, preserving scroll offset when scrolling down and moving the `200`-item pagination control to **Show older** at the bottom.
+  - Styled rectangular transfer cards with directional alignment & colored edges (`margin-right: auto` + `border-left: 3px solid var(--v2-status)` on received items; `margin-left: auto` + `border-right: 3px solid var(--v2-primary)` + right-aligned direction label + purple tint on sent items, `max-width: 80%`) with a CSS `@container v2feed (max-width: 720px)` `100%` width fallback and `"⋯"` native context-menu button on received file rows.
+- **Collapsible Group Cards & Multi-Select Integration (`TransferGroupCard.tsx`, `useActivityFeed.ts`, `useDropLanController.ts`)**:
+  - Grouped consecutive received files from the same device arriving within `RECEIVED_GROUP_WINDOW_MS = 5000` (`"From {device} · N files"` w/ secondary **Open folder**) and outgoing Send-to-Phone batches sharing `batchId` (`"To {target} · N files · {pct}%"` w/ secondary **Cancel all**).
+  - Expanded by default for `<= 3` files, collapsed for `>= 4` with `"name1, name2 +N more"` preview; toggles persist per group in `groupExpandedMap`. Integrated header group checkboxes into batch selection & Trash deletion.
+- **Coalesced Notifications & Composer Parity (`Composer.tsx`, `useDropLanController.ts`)**:
+  - Coalesced rapid multi-file arrivals within the `5s` window per sender into a single focused toast (`"Received N files from {device}"`) or single unfocused native notification, preserving non-duplication and `app:notify` text copy (`"Received text from {device}"`).
+  - Updated Composer placeholder to `"Send text or a link to {target}"`, **Paste** button label, and `aria-label="Send"`.
+- **Disk Seed Timestamp Fallback (`fileStore.ts`, `main.ts`)**:
+  - Added `resolveSeedTimestamp()` (`birthtime` when valid, `mtime` fallback when `0`/epoch/missing) and isolated `DROPLAN_USER_DATA` override in Electron `main.ts` for deterministic E2E runs.
+- **Tests (`e2e/mac-transfers.spec.ts`, `useActivityFeed.test.ts`, `V2DesktopApp.test.tsx`, `Composer.test.tsx`, `files.test.ts`)**:
+  - Added unit tests for newest-first grouping, coalesced toasts/notifications, directional card alignment & container query CSS, and `resolveSeedTimestamp()`.
+  - Added Playwright Electron E2E (`electron-mac` project) verifying multi-phone attribution, bounding-box left/right card alignment & narrow-window `100%` fallback, 5s & batch grouping, Composer targeting & 0-phone toast, filters, QR panel timers (`page.clock`), folder/link IPCs (`https:`, `http:` confirmation, scheme rejection), and server-restart state.
+
+---
+
 ## [0.15.1] — 2026-12-21 — Phone V2 Collapsible Push & Upload Groups + Playwright E2E (`main`)
 
 ### Fixed & Changed

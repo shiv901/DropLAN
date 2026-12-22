@@ -3,7 +3,7 @@ import { hostname } from 'os';
 import type { Server as SocketIOServer } from 'socket.io';
 import type { SendMessagePayload } from '@droplan/types';
 import { isLocalhost } from '../middleware/requireAuth.js';
-import { resolveCookieDeviceId } from '../session.js';
+import { getSessionDeviceId, getSessionFromCookie, resolveCookieDeviceId } from '../session.js';
 import { getDevice, getDeviceCount, getDeviceSockets, listDevices } from '../store/deviceStore.js';
 import {
   addMessage,
@@ -37,7 +37,8 @@ export function createMessagesRouter(io: SocketIOServer): Router {
   const router = Router();
 
   router.get('/messages', (req: Request, res: Response) => {
-    if (isLocalhost(req.ip)) {
+    const hasPhoneSession = Boolean(getSessionDeviceId(getSessionFromCookie(req.headers.cookie)));
+    if (isLocalhost(req.ip) && !hasPhoneSession) {
       res.json({ messages: listMessagesForMac() });
       return;
     }
@@ -56,7 +57,8 @@ export function createMessagesRouter(io: SocketIOServer): Router {
     const clientId =
       typeof body.id === 'string' && CLIENT_ID_RE.test(body.id) ? body.id : undefined;
 
-    if (isLocalhost(req.ip)) {
+    const hasPhoneSession = Boolean(getSessionDeviceId(getSessionFromCookie(req.headers.cookie)));
+    if (isLocalhost(req.ip) && !hasPhoneSession) {
       const target =
         typeof body.targetDeviceId === 'string' &&
         body.targetDeviceId &&
@@ -117,7 +119,8 @@ export function createMessagesRouter(io: SocketIOServer): Router {
   });
 
   router.delete('/messages', (req: Request, res: Response) => {
-    if (!isLocalhost(req.ip)) {
+    const hasPhoneSession = Boolean(getSessionDeviceId(getSessionFromCookie(req.headers.cookie)));
+    if (!isLocalhost(req.ip) || hasPhoneSession) {
       res.status(403).json({ error: 'Forbidden' });
       return;
     }

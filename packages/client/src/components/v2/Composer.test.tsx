@@ -21,7 +21,8 @@ describe('V2 Composer', () => {
       />
     );
     expect(html).toContain('To: All devices');
-    expect(html).toContain('Clipboard');
+    expect(html).toContain('Paste');
+    expect(html).toContain('Send text or a link to All devices');
     expect(html).toContain('Attach files to send');
   });
 
@@ -39,6 +40,7 @@ describe('V2 Composer', () => {
       />
     );
     expect(html).toContain('To: iPhone');
+    expect(html).toContain('Send text or a link to iPhone');
   });
 
   it('keeps controls clickable when zero phones are connected so toast guidance can fire', () => {
@@ -53,6 +55,6 @@ describe('V2 Composer', () => {
       />
     );
     expect(html).toContain('To: No phones');
-    expect(html).not.toContain('aria-label="Send message" disabled=""');
+    expect(html).not.toContain('aria-label="Send" disabled=""');
   });
 });

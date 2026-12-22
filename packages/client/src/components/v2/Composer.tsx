@@ -58,7 +58,7 @@ export function Composer({
     if (isOversize) {
       useUIStore.getState().addToast({
         variant: 'error',
-        message: 'Message exceeds 64 KB limit',
+        message: 'Text exceeds 64 KB limit',
       });
       return;
     }
@@ -182,10 +182,10 @@ export function Composer({
             void handleSendText();
           }
         }}
-        placeholder="Type, paste, or drop files here..."
+        placeholder={`Send text or a link to ${targetLabel}`}
         rows={1}
         disabled={disabled}
-        aria-label="Message or drop files to send"
+        aria-label="Send text or a link, or drop files"
       />
 
       {showByteCounter && (
@@ -201,7 +201,7 @@ export function Composer({
           disabled={disabled || sending}
           onClick={() => void handleAttach()}
           aria-label="Attach files to send"
-          title="Attach files"
+          title="Attach"
         >
           <Paperclip size={15} strokeWidth={2} />
         </button>
@@ -210,18 +210,18 @@ export function Composer({
           className="v2-composer-secondary-btn"
           disabled={disabled || sending}
           onClick={() => void handleSendClipboard()}
-          aria-label="Send Mac clipboard text"
-          title="Send clipboard text"
+          aria-label="Paste from Mac clipboard"
+          title="Paste clipboard text"
         >
           <Clipboard size={13} strokeWidth={2} />
-          <span>Clipboard</span>
+          <span>Paste</span>
         </button>
         <button
           type="button"
           className="v2-composer-send-btn"
           disabled={disabled || sending}
           onClick={() => void handleSendText()}
-          aria-label="Send message"
+          aria-label="Send"
           title="Send (Enter)"
         >
           <Send size={14} strokeWidth={2} />

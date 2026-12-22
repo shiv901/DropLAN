@@ -1,27 +1,46 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, Inbox, Search, Send, Trash2 } from 'lucide-react';
-import type { ActivityItem, ReceivedFile } from '@droplan/types';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Inbox, Search, Send, Trash2 } from 'lucide-react';
+import type { ActivityItem, ConnectedDevice, ReceivedFile } from '@droplan/types';
+import {
+  groupTransferEntries,
+  resolveGroupExpanded,
+  type TransferFeedEntry,
+} from '../../hooks/useActivityFeed';
 import { formatDaySeparator, getLocalDayKey } from '../../utils/time';
+import { revealInDefaultApp, showInFinder } from '../../utils/fileActions';
 import { isMediaThumbnailSupported } from '../FileList';
 import { ActivityItemRow } from './ActivityItemRow';
+import { TransferGroupCard } from './TransferGroupCard';
 
 const PAGE_SIZE = 200;
 
 interface Props {
   items: ActivityItem[];
+  devices?: ConnectedDevice[];
+  entries?: TransferFeedEntry[];
   totalUnfilteredCount: number;
   connectedDevicesCount: number;
   canSendToPhone: boolean;
   selectionMode: boolean;
   selectedIds: Set<string>;
   allVisibleSelected: boolean;
+  groupExpandedMap?: ReadonlyMap<string, boolean>;
+  onToggleGroupExpand?: (groupId: string, itemCount: number) => void;
+  onToggleGroupSelect?: (fileIds: string[]) => void;
   onToggleSelectAll: () => void;
   onSelectFile: (
     fileId: string,
     opts: { shiftKey?: boolean; metaKey?: boolean; fromCheckbox?: boolean }
   ) => void;
   onOpenContextMenu: (file: ReceivedFile, selectedPaths: string[]) => void;
+  onOpenFolder?: () => void;
   onSendFilePaths: (paths: string[]) => void;
+  onSendToTargets?: (
+    filePaths: string[],
+    targetDeviceIds: string[],
+    sendAllIfUnattributed: boolean
+  ) => void;
+  onRequestTrash?: (file: ReceivedFile) => void;
   onDeleteSelected: () => Promise<void>;
   singleTrashTarget?: ReceivedFile | null;
   onConfirmSingleTrash?: (file: ReceivedFile) => Promise<void>;
@@ -31,23 +50,34 @@ interface Props {
   onCopyText: (text: string) => void;
   onOpenUrl: (url: string) => void;
   onCancelPush: (token: string) => void;
+  onCancelBatch?: (tokens: string[]) => void;
 }
 
 const isElectron = typeof window !== 'undefined' && Boolean(window.electron);
 
-/** Scrollable chronological feed with day separators, smart auto-scroll, 200-cap pagination, and batch actions. */
+const useIsomorphicLayoutEffect = typeof document !== 'undefined' ? useLayoutEffect : useEffect;
+
+/** Scrollable newest-first Transfers feed with day separators, group cards, scroll preservation, and 200-cap pagination. */
 export function ActivityFeed({
   items,
+  devices = [],
+  entries: entriesProp,
   totalUnfilteredCount,
   connectedDevicesCount,
   canSendToPhone,
   selectionMode,
   selectedIds,
   allVisibleSelected,
+  groupExpandedMap: externalExpandedMap,
+  onToggleGroupExpand,
+  onToggleGroupSelect,
   onToggleSelectAll,
   onSelectFile,
   onOpenContextMenu,
+  onOpenFolder,
   onSendFilePaths,
+  onSendToTargets,
+  onRequestTrash,
   onDeleteSelected,
   singleTrashTarget = null,
   onConfirmSingleTrash,
@@ -57,30 +87,69 @@ export function ActivityFeed({
   onCopyText,
   onOpenUrl,
   onCancelPush,
+  onCancelBatch,
 }: Props): JSX.Element {
   const [visibleLimit, setVisibleLimit] = useState(PAGE_SIZE);
   const [thumbnails, setThumbnails] = useState<Record<string, string>>({});
-  const [newBelowCount, setNewBelowCount] = useState(0);
   const [confirmBatchDelete, setConfirmBatchDelete] = useState(false);
   const [deletingBatch, setDeletingBatch] = useState(false);
   const [liveAnnouncement, setLiveAnnouncement] = useState('');
+  const [localExpandedMap, setLocalExpandedMap] = useState<Map<string, boolean>>(() => new Map());
+
+  const expandedMap = externalExpandedMap ?? localExpandedMap;
+  const entries = useMemo(() => entriesProp ?? groupTransferEntries(items), [entriesProp, items]);
+
+  const handleToggleExpand = (groupId: string, count: number) => {
+    if (onToggleGroupExpand) {
+      onToggleGroupExpand(groupId, count);
+      return;
+    }
+    setLocalExpandedMap((prev) => {
+      const next = new Map(prev);
+      next.set(groupId, !resolveGroupExpanded(groupId, count, prev));
+      return next;
+    });
+  };
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const isNearBottomRef = useRef(true);
-  const prevLengthRef = useRef(items.length);
+  const prevScrollHeightRef = useRef(0);
+  const prevFirstKeyRef = useRef<string | null>(null);
   const lastAnnouncedIdRef = useRef<string | null>(null);
   const lastAnnouncedAtRef = useRef(0);
 
-  const hiddenCount = Math.max(0, items.length - visibleLimit);
-  const visibleItems = useMemo(
-    () => (hiddenCount > 0 ? items.slice(hiddenCount) : items),
-    [items, hiddenCount]
+  const hiddenCount = Math.max(0, entries.length - visibleLimit);
+  const visibleEntries = useMemo(
+    () => (hiddenCount > 0 ? entries.slice(0, visibleLimit) : entries),
+    [entries, visibleLimit, hiddenCount]
   );
 
-  // Lazy-fetch native macOS thumbnails for visible received files
+  // Preserve viewport scroll position when new transfers prepend at top while scrolled down
+  useIsomorphicLayoutEffect(() => {
+    const el = scrollRef.current;
+    const firstKey = visibleEntries[0]?.key ?? null;
+    if (
+      el &&
+      prevFirstKeyRef.current &&
+      firstKey &&
+      firstKey !== prevFirstKeyRef.current &&
+      el.scrollTop > 40
+    ) {
+      const delta = el.scrollHeight - prevScrollHeightRef.current;
+      if (delta > 0) el.scrollTop += delta;
+    }
+    if (el) prevScrollHeightRef.current = el.scrollHeight;
+    prevFirstKeyRef.current = firstKey;
+  }, [visibleEntries]);
+
+  // Lazy-fetch native macOS thumbnails for visible received files (including inside groups)
   useEffect(() => {
     if (!isElectron) return;
-    const pending = visibleItems.filter(
+    const candidates: ActivityItem[] = [];
+    for (const entry of visibleEntries) {
+      if (entry.type === 'item') candidates.push(entry.item);
+      else candidates.push(...entry.items);
+    }
+    const pending = candidates.filter(
       (i) =>
         i.sourceType === 'file' &&
         Boolean(i.diskPath) &&
@@ -103,44 +172,39 @@ export function ActivityFeed({
     return () => {
       cancelled = true;
     };
-  }, [visibleItems, thumbnails]);
+  }, [visibleEntries, thumbnails]);
 
-  // Auto-scroll when near bottom; otherwise show "N new" pill
+  // Throttled polite screen-reader announcement strictly for newest finished incoming transfer
   useEffect(() => {
-    const delta = items.length - prevLengthRef.current;
-    prevLengthRef.current = items.length;
-    if (delta <= 0) return;
-
-    if (isNearBottomRef.current) {
-      setNewBelowCount(0);
-      const el = scrollRef.current;
-      if (el) el.scrollTop = el.scrollHeight;
-    } else {
-      setNewBelowCount((c) => c + delta);
+    const newest = entries[0];
+    if (!newest) return;
+    if (newest.type === 'group') {
+      if (newest.direction !== 'received') return;
+      if (newest.id === lastAnnouncedIdRef.current) return;
+      const now = Date.now();
+      if (now - lastAnnouncedAtRef.current < 1500) return;
+      lastAnnouncedIdRef.current = newest.id;
+      lastAnnouncedAtRef.current = now;
+      setLiveAnnouncement(
+        `Received ${newest.items.length} files from ${newest.deviceName ?? 'Phone'}`
+      );
+      return;
     }
-  }, [items.length]);
 
-  // Initial scroll to bottom
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, []);
-
-  // Throttled polite screen-reader announcement strictly for finished incoming items
-  useEffect(() => {
-    const latest = items[items.length - 1];
-    if (!latest || latest.direction !== 'received' || latest.status !== 'done') return;
+    const latest = newest.item;
+    if (latest.direction !== 'received' || latest.status !== 'done') return;
     if (latest.id === lastAnnouncedIdRef.current) return;
     const now = Date.now();
     if (now - lastAnnouncedAtRef.current < 1500) return;
     lastAnnouncedIdRef.current = latest.id;
     lastAnnouncedAtRef.current = now;
+    const fromDevice = latest.deviceName ? ` from ${latest.deviceName}` : '';
     setLiveAnnouncement(
       latest.kind === 'file'
-        ? `Received file ${latest.name ?? ''}`
-        : `Received message from ${latest.deviceName ?? 'Phone'}`
+        ? `Received ${latest.name ?? 'file'}${fromDevice}`
+        : `Received text from ${latest.deviceName ?? 'Phone'}`
     );
-  }, [items]);
+  }, [entries]);
 
   const selectedFiles = useMemo(
     () =>
@@ -151,11 +215,9 @@ export function ActivityFeed({
     [items, selectedIds]
   );
 
-  const scrollToBottom = () => {
-    const el = scrollRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-    isNearBottomRef.current = true;
-    setNewBelowCount(0);
+  const openContext = (file: ReceivedFile) => {
+    const paths = selectedFiles.map((f) => f.diskPath).filter((p): p is string => Boolean(p));
+    onOpenContextMenu(file, paths);
   };
 
   return (
@@ -167,39 +229,24 @@ export function ActivityFeed({
       <div
         ref={scrollRef}
         className="v2-feed-scroll"
-        role="log"
-        aria-label="Activity feed"
+        role="list"
+        aria-label="Transfers"
         onScroll={(e) => {
-          const el = e.currentTarget;
-          const near = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-          isNearBottomRef.current = near;
-          if (near && newBelowCount > 0) setNewBelowCount(0);
+          prevScrollHeightRef.current = e.currentTarget.scrollHeight;
         }}
       >
-        {hiddenCount > 0 && (
-          <div className="v2-feed-load-more">
-            <button
-              type="button"
-              className="v2-chip"
-              onClick={() => setVisibleLimit((l) => l + PAGE_SIZE)}
-            >
-              Load earlier ({hiddenCount} older)
-            </button>
-          </div>
-        )}
-
-        {items.length === 0 ? (
+        {entries.length === 0 ? (
           <div className="v2-feed-empty">
             {totalUnfilteredCount === 0 ? (
               <>
                 <span className="empty-icon">
                   <Inbox size={42} strokeWidth={1.5} />
                 </span>
-                <p>No activity yet</p>
+                <p>No transfers yet</p>
                 <small>
                   {connectedDevicesCount === 0
                     ? 'Scan the QR code or enter the PIN in the sidebar to connect a phone'
-                    : 'Drag files here, pick files below, or share from your phone'}
+                    : 'Drag files here, attach below, or share from your phone'}
                 </small>
               </>
             ) : (
@@ -207,7 +254,7 @@ export function ActivityFeed({
                 <span className="empty-icon">
                   <Search size={36} strokeWidth={1.5} />
                 </span>
-                <p>No matching items</p>
+                <p>No transfers match</p>
                 <button type="button" className="open-folder-btn" onClick={onClearFilters}>
                   Clear filters
                 </button>
@@ -215,49 +262,89 @@ export function ActivityFeed({
             )}
           </div>
         ) : (
-          visibleItems.map((item, idx) => {
-            const dayKey = getLocalDayKey(item.timestamp);
-            const prevItem = idx > 0 ? visibleItems[idx - 1] : undefined;
-            const prevDayKey = prevItem ? getLocalDayKey(prevItem.timestamp) : '';
+          visibleEntries.map((entry, idx) => {
+            const dayKey = getLocalDayKey(entry.timestamp);
+            const prevEntry = idx > 0 ? visibleEntries[idx - 1] : undefined;
+            const prevDayKey = prevEntry ? getLocalDayKey(prevEntry.timestamp) : '';
             const showDay = idx === 0 || (dayKey !== '' && dayKey !== prevDayKey);
 
             return (
-              <div key={item.id} className="v2-feed-entry">
+              <div key={entry.key} className="v2-feed-entry">
                 {showDay && (
-                  <div className="v2-day-sep">
-                    <span>{formatDaySeparator(item.timestamp)}</span>
+                  <div className="v2-day-sep" role="presentation">
+                    <span>{formatDaySeparator(entry.timestamp)}</span>
                   </div>
                 )}
-                <ActivityItemRow
-                  item={item}
-                  thumbnailUrl={item.sourceType === 'file' ? thumbnails[item.sourceId] : undefined}
-                  canSendToPhone={canSendToPhone}
-                  selectionMode={selectionMode}
-                  isSelected={item.sourceType === 'file' && selectedIds.has(item.sourceId)}
-                  onSelectFile={onSelectFile}
-                  onOpenContextMenu={(file) => {
-                    const paths = selectedFiles
-                      .map((f) => f.diskPath)
-                      .filter((p): p is string => Boolean(p));
-                    onOpenContextMenu(file, paths);
-                  }}
-                  onSendFile={(diskPath) => onSendFilePaths([diskPath])}
-                  onCopyText={onCopyText}
-                  onOpenUrl={onOpenUrl}
-                  onCancelPush={onCancelPush}
-                />
+
+                {entry.type === 'group' ? (
+                  <TransferGroupCard
+                    group={entry}
+                    expanded={resolveGroupExpanded(entry.id, entry.items.length, expandedMap)}
+                    devices={devices}
+                    thumbnails={thumbnails}
+                    selectionMode={selectionMode}
+                    selectedIds={selectedIds}
+                    onToggleExpand={(id) => handleToggleExpand(id, entry.items.length)}
+                    onToggleGroupSelect={(ids) => onToggleGroupSelect?.(ids)}
+                    onSelectFile={onSelectFile}
+                    onOpenContextMenu={openContext}
+                    onOpenFolder={() => onOpenFolder?.()}
+                    onSendToTargets={(paths, targetIds, sendAll) => {
+                      if (onSendToTargets) {
+                        onSendToTargets(paths, targetIds, sendAll);
+                      } else if (targetIds.length === 1 && targetIds[0]) {
+                        onSendFilePaths(paths);
+                      }
+                    }}
+                    onRequestTrash={(file) => onRequestTrash?.(file)}
+                    onCancelPush={onCancelPush}
+                    onCancelBatch={(tokens) => onCancelBatch?.(tokens)}
+                    onRevealDefaultApp={revealInDefaultApp}
+                    onShowInFinder={showInFinder}
+                  />
+                ) : (
+                  <ActivityItemRow
+                    item={entry.item}
+                    devices={devices}
+                    thumbnailUrl={
+                      entry.item.sourceType === 'file' ? thumbnails[entry.item.sourceId] : undefined
+                    }
+                    selectionMode={selectionMode}
+                    isSelected={
+                      entry.item.sourceType === 'file' && selectedIds.has(entry.item.sourceId)
+                    }
+                    onSelectFile={onSelectFile}
+                    onOpenContextMenu={openContext}
+                    onSendToTargets={(paths, targetIds, sendAll) => {
+                      if (onSendToTargets) {
+                        onSendToTargets(paths, targetIds, sendAll);
+                      } else {
+                        onSendFilePaths(paths);
+                      }
+                    }}
+                    onRequestTrash={(file) => onRequestTrash?.(file)}
+                    onCopyText={onCopyText}
+                    onOpenUrl={onOpenUrl}
+                    onCancelPush={onCancelPush}
+                  />
+                )}
               </div>
             );
           })
         )}
-      </div>
 
-      {newBelowCount > 0 && (
-        <button type="button" className="v2-new-pill" onClick={scrollToBottom}>
-          <ArrowDown size={13} strokeWidth={2.2} />
-          {newBelowCount} new
-        </button>
-      )}
+        {hiddenCount > 0 && (
+          <div className="v2-feed-load-more">
+            <button
+              type="button"
+              className="v2-chip"
+              onClick={() => setVisibleLimit((l) => l + PAGE_SIZE)}
+            >
+              Show older ({hiddenCount})
+            </button>
+          </div>
+        )}
+      </div>
 
       {singleTrashTarget && !selectionMode && (
         <div className="file-batch-bar" role="region" aria-label="Confirm move to Trash">

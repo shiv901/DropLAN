@@ -275,5 +275,24 @@ describe('Messages API', () => {
     });
     expect(localDelete.status).toBe(200);
     expect(events.some((e) => e.event === 'messages:cleared')).toBe(true);
+
+    // Authenticated phone cookie on loopback still scopes as phone (cannot DELETE, POSTs as sender: 'phone')
+    const loopbackPhoneDelete = await dispatch(app, {
+      method: 'DELETE',
+      url: '/api/messages',
+      remoteIp: '127.0.0.1',
+      headers: { Cookie: `droplan_sess=${tok}` },
+    });
+    expect(loopbackPhoneDelete.status).toBe(403);
+
+    const loopbackPhonePost = await dispatch(app, {
+      method: 'POST',
+      url: '/api/messages',
+      remoteIp: '127.0.0.1',
+      headers: { 'Content-Type': 'application/json', Cookie: `droplan_sess=${tok}` },
+      body: JSON.stringify({ text: 'from loopback phone' }),
+    });
+    expect(loopbackPhonePost.status).toBe(200);
+    expect((loopbackPhonePost.json()['message'] as SharedMessage).sender).toBe('phone');
   });
 });

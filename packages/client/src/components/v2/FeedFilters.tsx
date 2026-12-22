@@ -36,7 +36,7 @@ export function FeedFilters({
   const [confirmClear, setConfirmClear] = useState(false);
 
   return (
-    <div className="v2-filter-bar" role="toolbar" aria-label="Activity filters">
+    <div className="v2-filter-bar" role="toolbar" aria-label="Transfer filters">
       <div className="v2-filter-group" role="group" aria-label="Filter by type">
         <button
           type="button"
@@ -75,7 +75,7 @@ export function FeedFilters({
             value={filters.searchQuery}
             onChange={(e) => onChangeSearch(e.target.value)}
             placeholder="Search"
-            aria-label="Search activity"
+            aria-label="Search transfers"
           />
           {filters.searchQuery && (
             <button
@@ -144,8 +144,16 @@ export function FeedFilters({
                 </button>
               )}
               {confirmClear && (
-                <div className="v2-overflow-confirm">
-                  <span>Clear all messages?</span>
+                <div
+                  className="v2-overflow-confirm"
+                  role="alertdialog"
+                  aria-label="Clear text history?"
+                >
+                  <strong>Clear text history?</strong>
+                  <p className="v2-overflow-confirm-desc">
+                    This removes all texts from the list on this Mac and your connected phones.
+                    Files are not affected.
+                  </p>
                   <div className="v2-overflow-confirm-btns">
                     <button
                       type="button"

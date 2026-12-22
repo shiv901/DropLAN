@@ -38,7 +38,7 @@ droplan/
 │   │   │   ├── App.tsx            ← V1/V2 shell switcher + shared modals
 │   │   │   ├── hooks/
 │   │   │   │   ├── useDropLanController.ts ← shared state, Socket.IO & transfer logic
-│   │   │   │   └── useActivityFeed.ts      ← normalized V2 feed selector, sort & filters
+│   │   │   │   └── useActivityFeed.ts      ← normalized newest-first V2 Transfers selector, grouping & filters
 │   │   │   ├── utils/
 │   │   │   │   ├── fileActions.ts          ← shared Trash delete, reveal & Finder actions
 │   │   │   │   ├── targetResolver.ts       ← shared device target resolution (0/1/many)
@@ -47,12 +47,14 @@ droplan/
 │   │   │   ├── components/
 │   │   │   │   ├── v1/V1DesktopApp.tsx ← preserved V1 classic desktop shell
 │   │   │   │   ├── v2/
-│   │   │   │   │   ├── V2DesktopApp.tsx    ← clean V2 desktop shell (unified feed + composer)
+│   │   │   │   │   ├── V2DesktopApp.tsx    ← clean V2 desktop shell (Transfers workspace + composer)
 │   │   │   │   │   ├── CollapsibleQrCard.tsx ← compact Connect card w/ 30s auto-hiding QR drawer
 │   │   │   │   │   ├── FeedFilters.tsx     ← All/Files/Text filter, search & overflow menu
-│   │   │   │   │   ├── ActivityFeed.tsx    ← chronological log, pagination & file multi-select
-│   │   │   │   │   ├── ActivityItemRow.tsx ← left/right file, text, push & upload cards
-│   │   │   │   │   └── Composer.tsx        ← bottom text/clipboard/attach & drop bar
+│   │   │   │   │   ├── ActivityFeed.tsx    ← newest-first Transfers list, scroll preservation, pagination & selection
+│   │   │   │   │   ├── TransferGroupCard.tsx ← collapsible 5s received / batchId sent group cards w/ header checkbox
+│   │   │   │   │   ├── ActivityItemRow.tsx ← left/right directional cards (green left / purple right, 80% / @container 100%)
+│   │   │   │   │   ├── ReceivedFileActions.tsx ← row Preview + keyboard-accessible ⋯ menu w/ live Send-to candidates
+│   │   │   │   │   └── Composer.tsx        ← bottom text/Paste/Attach & drop bar
 │   │   │   │   ├── DropLANLogo.tsx ← SVG brand mark
 │   │   │   │   ├── DropOverlay.tsx ← full-window V2 Finder drag-and-drop overlay
 │   │   │   │   ├── FileTypeIcon.tsx ← Lucide file-category badge icons
@@ -92,9 +94,10 @@ droplan/
 │   ├── client/
 │   └── electron/
 │
-├── e2e/                           ← Playwright mobile E2E tests (Chromium + WebKit)
-│   └── push-groups.spec.ts        ← Phone V2 push/upload grouping, clock expiry, reconnect, download flows
-├── playwright.config.ts           ← Playwright mobile Chromium (Pixel 5) + WebKit (iPhone 13) config
+├── e2e/                           ← Playwright E2E tests (mobile browsers + Electron)
+│   ├── push-groups.spec.ts        ← Phone V2 push/upload grouping, clock expiry, reconnect, download flows
+│   └── mac-transfers.spec.ts      ← Mac V2 Transfers feed, alignment, groups, Composer, QR timers, IPC & restart
+├── playwright.config.ts           ← Playwright mobile Chromium/WebKit + Electron projects
 ├── build/                         ← electron-builder output (.dmg, .app)
 ├── package.json                   ← workspace root; dev/build/package scripts
 └── tsconfig.json                  ← base TS config

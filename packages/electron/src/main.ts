@@ -31,6 +31,38 @@ let mainWindow: BrowserWindow | null = null;
 let powerSaveId: number | null = null;
 let powerSaveMode: 'off' | 'sharing' | 'transfer' = 'off';
 
+interface E2ENativeBridge {
+  openPath: (targetPath: string) => Promise<string>;
+  showItemInFolder: (filePath: string) => void;
+  openExternal: (url: string) => Promise<void>;
+  showOpenDialog: (
+    win: BrowserWindow,
+    options: Electron.OpenDialogOptions
+  ) => Promise<Electron.OpenDialogReturnValue>;
+  showMessageBox: (
+    win: BrowserWindow,
+    options: Electron.MessageBoxOptions
+  ) => Promise<Electron.MessageBoxReturnValue>;
+  setWindowSize: (width: number, height: number) => void;
+  quitApp: () => void;
+}
+
+const e2eNativeBridge: E2ENativeBridge | null = process.env['DROPLAN_USER_DATA']
+  ? {
+      openPath: (targetPath) => shell.openPath(targetPath),
+      showItemInFolder: (filePath) => shell.showItemInFolder(filePath),
+      openExternal: (url) => shell.openExternal(url),
+      showOpenDialog: (win, options) => dialog.showOpenDialog(win, options),
+      showMessageBox: (win, options) => dialog.showMessageBox(win, options),
+      setWindowSize: (width, height) => mainWindow?.setSize(width, height),
+      quitApp: () => app.quit(),
+    }
+  : null;
+
+if (e2eNativeBridge) {
+  (globalThis as Record<string, unknown>)['__droplanE2E'] = e2eNativeBridge;
+}
+
 function setPowerSaveMode(mode: 'off' | 'sharing' | 'transfer'): void {
   if (mode === powerSaveMode) return;
   if (powerSaveId !== null && powerSaveBlocker.isStarted(powerSaveId)) {
@@ -305,13 +337,14 @@ function setupIpcHandlers(): void {
 
   // Open a specific file with its default application (Preview, Photos, etc.)
   ipcMain.handle('app:revealFile', (_event, filePath: string) => {
-    void shell.openPath(filePath);
+    void (e2eNativeBridge ? e2eNativeBridge.openPath(filePath) : shell.openPath(filePath));
   });
 
   // Highlight a specific file inside macOS Finder
   ipcMain.handle('app:showItemInFolder', (_event, filePath: string) => {
     if (typeof filePath === 'string' && filePath) {
-      shell.showItemInFolder(filePath);
+      if (e2eNativeBridge) e2eNativeBridge.showItemInFolder(filePath);
+      else shell.showItemInFolder(filePath);
     }
   });
 
@@ -350,23 +383,29 @@ function setupIpcHandlers(): void {
                 {
                   label: 'Open',
                   click: () => {
-                    void shell.openPath(args.diskPath);
+                    void (e2eNativeBridge
+                      ? e2eNativeBridge.openPath(args.diskPath)
+                      : shell.openPath(args.diskPath));
                     settle(null);
                   },
                 },
                 {
                   label: 'Reveal in Finder',
                   click: () => {
-                    shell.showItemInFolder(args.diskPath);
+                    if (e2eNativeBridge) e2eNativeBridge.showItemInFolder(args.diskPath);
+                    else shell.showItemInFolder(args.diskPath);
                     settle(null);
                   },
                 },
-                { type: 'separator' },
-                {
-                  label: 'Send to Phone',
-                  enabled: args.canSendToPhone,
-                  click: () => settle('send'),
-                },
+                ...(args.canSendToPhone
+                  ? ([
+                      { type: 'separator' },
+                      {
+                        label: 'Send to Phone',
+                        click: () => settle('send'),
+                      },
+                    ] as Electron.MenuItemConstructorOptions[])
+                  : []),
                 { type: 'separator' },
                 {
                   label: 'Move to Trash',
@@ -462,7 +501,9 @@ function setupIpcHandlers(): void {
     if (!existsSync(settings.downloadFolder)) {
       return { ok: false, error: 'Download folder no longer exists' };
     }
-    const errMsg = await shell.openPath(settings.downloadFolder);
+    const errMsg = await (e2eNativeBridge
+      ? e2eNativeBridge.openPath(settings.downloadFolder)
+      : shell.openPath(settings.downloadFolder));
     if (errMsg) {
       return { ok: false, error: errMsg };
     }
@@ -471,10 +512,11 @@ function setupIpcHandlers(): void {
 
   ipcMain.handle('app:openExternal', async (_event, rawUrl: string) => {
     return openSafeExternalUrl(rawUrl, {
-      openExternal: (url) => shell.openExternal(url),
+      openExternal: (url) =>
+        e2eNativeBridge ? e2eNativeBridge.openExternal(url) : shell.openExternal(url),
       confirmUnencrypted: async (url) => {
         if (!mainWindow) return { confirmed: false, dontAskAgain: false };
-        const result = await dialog.showMessageBox(mainWindow, {
+        const boxOpts: Electron.MessageBoxOptions = {
           type: 'warning',
           title: 'Open unencrypted link?',
           message: 'Open unencrypted link?',
@@ -484,7 +526,10 @@ function setupIpcHandlers(): void {
           cancelId: 1,
           checkboxLabel: "Don't ask again this session",
           checkboxChecked: false,
-        });
+        };
+        const result = await (e2eNativeBridge
+          ? e2eNativeBridge.showMessageBox(mainWindow, boxOpts)
+          : dialog.showMessageBox(mainWindow, boxOpts));
         return {
           confirmed: result.response === 0,
           dontAskAgain: result.checkboxChecked,
@@ -571,10 +616,13 @@ function setupIpcHandlers(): void {
 
   ipcMain.handle('app:selectFiles', async (): Promise<string[]> => {
     if (!mainWindow) return [];
-    const result = await dialog.showOpenDialog(mainWindow, {
+    const dialogOpts: Electron.OpenDialogOptions = {
       title: 'Select Files to Send',
       properties: ['openFile', 'multiSelections'],
-    });
+    };
+    const result = await (e2eNativeBridge
+      ? e2eNativeBridge.showOpenDialog(mainWindow, dialogOpts)
+      : dialog.showOpenDialog(mainWindow, dialogOpts));
     if (result.canceled) return [];
     return result.filePaths;
   });
@@ -631,6 +679,10 @@ async function startProductionServer(): Promise<void> {
 /* ------------------------------------------------------------------ */
 
 function setupEventHandlers(): void {
+  if (process.env['DROPLAN_USER_DATA']) {
+    app.setPath('userData', process.env['DROPLAN_USER_DATA']);
+  }
+
   app.on('ready', () => {
     setPowerSaveMode('sharing');
     setupIpcHandlers();

@@ -80,7 +80,9 @@ io.use((socket, next) => {
 - `webSecurity: true` — standard browser security model enforced.
 - `sandbox: false` — required because the preload loads `require('./security')`. With `sandbox: true`, this `require` fails silently and `window.electron` is never defined. Security is maintained by `contextIsolation` (the actual boundary), not sandbox.
 - All Node access goes through `preload.ts` via `contextBridge`.
-- `security.ts` — additional `webRequest` guards and permission request handlers.
+- `security.ts` — allowlisted IPC channels (`isAllowedInvokeChannel` / `isAllowedSendChannel`) and `webRequest`/permission guards.
+- **Safe external URLs (`app:openExternal` / `externalUrl.ts`)**: All clicked links are parsed via `new URL()` in the Electron main process (`https:` opens via `shell.openExternal`, `http:` prompts via `dialog.showMessageBox` `"Open unencrypted link?"` w/ session-only checkbox, non-HTTP(S) schemes rejected with `"Can't open this link type"`).
+- **Attribution privacy (`routes/upload.ts`, `routes/files.ts`)**: `deviceId` / `deviceName` / `diskPath` are attached strictly for localhost responses and `'renderer'` Socket.IO rooms; remote phone responses and `'phones-auth'` emits omit them.
 - `trafficLightPosition: { x: 16, y: 16 }` — macOS-only; positions traffic lights inside the custom titlebar. Without it, traffic lights overlap header content at the default position.
 
 ---
