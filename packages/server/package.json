@@ -1,6 +1,6 @@
 {
   "name": "@droplan/server",
-  "version": "0.1.0",
+  "version": "0.16.1",
   "description": "Express server and transfer engine",
   "main": "../../dist/server/main.js",
   "type": "module",
@@ -10,7 +10,9 @@
     "build": "tsc && mkdir -p ../../dist/server/browser-ui/fonts && cp -r src/browser-ui/. ../../dist/server/browser-ui && cp ../../node_modules/socket.io/client-dist/socket.io.min.js ../../dist/server/browser-ui/socket.io.min.js && cp ../../node_modules/@fontsource/montserrat/files/montserrat-latin-400-normal.woff2 ../../node_modules/@fontsource/montserrat/files/montserrat-latin-500-normal.woff2 ../../node_modules/@fontsource/montserrat/files/montserrat-latin-600-normal.woff2 ../../node_modules/@fontsource/montserrat/files/montserrat-latin-700-normal.woff2 ../../node_modules/@fontsource/jetbrains-mono/files/jetbrains-mono-latin-400-normal.woff2 ../../node_modules/@fontsource/jetbrains-mono/files/jetbrains-mono-latin-500-normal.woff2 ../../dist/server/browser-ui/fonts/ && ../../node_modules/.bin/esbuild ../../dist/server/main.js --bundle --platform=node --format=cjs --outfile=../../dist/server/server.cjs",
     "build:watch": "tsc --watch --preserveWatchOutput",
     "start": "node ../../dist/server/main.js",
-    "test": "vitest"
+    "type-check": "tsc --noEmit -p tsconfig.typecheck.json",
+    "test": "vitest run",
+    "test:watch": "vitest"
   },
   "dependencies": {
     "@droplan/types": "*",

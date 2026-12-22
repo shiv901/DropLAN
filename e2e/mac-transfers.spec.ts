@@ -515,7 +515,10 @@ test.describe('Mac Desktop V2 Transfers Feed (Electron + Real Server)', () => {
       await win.getByRole('button', { name: 'Open http://192.168.1.9:8080/info' }).click(); // Open
 
       const badUrlRes = await win.evaluate(async () => {
-        return window.electron?.invoke('app:openExternal', 'javascript:alert(1)');
+        const w = window as unknown as {
+          electron?: { invoke: (ch: string, ...args: unknown[]) => Promise<unknown> };
+        };
+        return w.electron?.invoke('app:openExternal', 'javascript:alert(1)');
       });
       expect(badUrlRes).toEqual({ ok: false, error: "Can't open this link type" });
 

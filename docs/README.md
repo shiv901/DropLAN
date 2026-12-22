@@ -2,22 +2,23 @@
 
 This folder contains living documentation for the DropLAN project. These files are the **canonical, up-to-date** references:
 
-| File                                             | Contents                                                     |
-| ------------------------------------------------ | ------------------------------------------------------------ |
-| [PRODUCT_PRINCIPLES.md](./PRODUCT_PRINCIPLES.md) | Product definition, UI vocabulary, and "will not build" list |
-| [PROJECT_OVERVIEW.md](./PROJECT_OVERVIEW.md)     | What DropLAN is, tech stack, non-goals                       |
-| [ARCHITECTURE.md](./ARCHITECTURE.md)             | Package layout, runtime modes, communication layers          |
-| [DECISIONS.md](./DECISIONS.md)                   | Why key decisions were made (and what was rejected)          |
-| [SETUP.md](./SETUP.md)                           | Install, dev, build, package commands                        |
-| [API.md](./API.md)                               | All HTTP endpoints + Socket.IO events                        |
-| [FOLDER_STRUCTURE.md](./FOLDER_STRUCTURE.md)     | Full annotated directory tree                                |
-| [STATE_MANAGEMENT.md](./STATE_MANAGEMENT.md)     | React state, Zustand stores, server stores, IPC contract     |
-| [SECURITY.md](./SECURITY.md)                     | Auth model, threat model, what is/isn't protected            |
-| [DEBUGGING.md](./DEBUGGING.md)                   | Common issues + curl commands                                |
-| [KNOWN_ISSUES.md](./KNOWN_ISSUES.md)             | Active bugs, parked issues, fixed issues                     |
-| [TODO.md](./TODO.md)                             | Prioritised feature backlog                                  |
-| [SEND_TO_PHONE.md](./SEND_TO_PHONE.md)           | Strategy & architecture for Mac → Phone file push            |
-| [CHANGELOG.md](./CHANGELOG.md)                   | Notable changes by version                                   |
+| File                                             | Contents                                                                         |
+| ------------------------------------------------ | -------------------------------------------------------------------------------- |
+| [PRODUCT_PRINCIPLES.md](./PRODUCT_PRINCIPLES.md) | Product definition, UI vocabulary, and "will not build" list                     |
+| [PROJECT_OVERVIEW.md](./PROJECT_OVERVIEW.md)     | What DropLAN is, tech stack, non-goals                                           |
+| [ARCHITECTURE.md](./ARCHITECTURE.md)             | Package layout, runtime modes, communication layers                              |
+| [DECISIONS.md](./DECISIONS.md)                   | Why key decisions were made (and what was rejected)                              |
+| [SETUP.md](./SETUP.md)                           | Prerequisites, `.nvmrc`, all root scripts, versioning, local unsigned Mac builds |
+| [API.md](./API.md)                               | All HTTP endpoints + Socket.IO events                                            |
+| [FOLDER_STRUCTURE.md](./FOLDER_STRUCTURE.md)     | Full annotated directory tree                                                    |
+| [STATE_MANAGEMENT.md](./STATE_MANAGEMENT.md)     | React state, Zustand stores, server stores, IPC contract                         |
+| [SECURITY.md](./SECURITY.md)                     | Auth model, threat model, what is/isn't protected                                |
+| [AUDIT.md](./AUDIT.md)                           | Code + runtime security/performance audit & prioritized fix plan                 |
+| [DEBUGGING.md](./DEBUGGING.md)                   | Common issues + curl commands                                                    |
+| [KNOWN_ISSUES.md](./KNOWN_ISSUES.md)             | Active bugs, parked issues, fixed issues                                         |
+| [TODO.md](./TODO.md)                             | Prioritised feature backlog                                                      |
+| [SEND_TO_PHONE.md](./SEND_TO_PHONE.md)           | Strategy & architecture for Mac → Phone file push                                |
+| [CHANGELOG.md](./CHANGELOG.md)                   | Notable changes by version                                                       |
 
 ---
 

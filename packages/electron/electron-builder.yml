@@ -1,6 +1,7 @@
 appId: com.droplan.app
 productName: DropLAN
 copyright: Copyright © 2026
+publish: null
 
 # electron-builder needs an exact version (not a semver range like ^27.0.0)
 # Pin to whatever is installed in node_modules
@@ -42,9 +43,11 @@ extraResources:
 mac:
   category: public.app-category.utilities
   icon: build/icon.icns
+  identity: null
+  notarize: false
   target:
     - dmg
-  # Disable hardened runtime in dev builds — requires Apple signing certs for notarization
+  # Unsigned local builds — disable hardened runtime, signing, and notarization
   hardenedRuntime: false
 
 dmg:

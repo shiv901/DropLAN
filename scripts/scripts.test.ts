@@ -1,0 +1,218 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import { describe, expect, it } from 'vitest';
+import {
+  classifyPortOccupants,
+  isDropLanProcess,
+  parseLsofPids,
+  runFreePorts,
+} from './free-ports.mjs';
+import { getCleanTargets, isSafeCleanTarget, runClean } from './clean.mjs';
+import { VERSION_PACKAGE_PATHS, isValidSemver, setWorkspaceVersions } from './version-set.mjs';
+import { getAppVersion } from '../packages/server/src/version.js';
+
+describe('scripts/free-ports.mjs', () => {
+  it('parses unique positive PIDs from lsof -Fp output', () => {
+    expect(parseLsofPids('p1234\nf12\np5678\np1234\np0\n')).toEqual([1234, 5678]);
+    expect(parseLsofPids('')).toEqual([]);
+  });
+
+  it('matches only commands containing this checkout path or DropLAN.app (never hardcoded checkout folder names)', () => {
+    const customCheckout = '/Users/alice/work/custom-folder';
+    expect(isDropLanProcess(`node ${customCheckout}/dist/server/main.js`, customCheckout)).toBe(
+      true
+    );
+    expect(
+      isDropLanProcess(
+        `${customCheckout}/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron`,
+        customCheckout
+      )
+    ).toBe(true);
+    expect(
+      isDropLanProcess('/Applications/DropLAN.app/Contents/MacOS/DropLAN', customCheckout)
+    ).toBe(true);
+    expect(
+      isDropLanProcess(
+        'node ../../dist/server/main.js',
+        customCheckout,
+        customCheckout,
+        `${customCheckout}/packages/server`
+      )
+    ).toBe(true);
+    expect(
+      isDropLanProcess(
+        'python3 -m http.server 3000',
+        customCheckout,
+        customCheckout,
+        customCheckout
+      )
+    ).toBe(false);
+    expect(isDropLanProcess('python3 -m http.server 3000', customCheckout)).toBe(false);
+    expect(isDropLanProcess('node /Users/alice/DropLAN/server.js', customCheckout)).toBe(false);
+  });
+
+  it('refuses to kill anything and exits non-zero with port, PID, and command when a foreign process occupies a port', async () => {
+    const customCheckout = '/Users/alice/work/custom-folder';
+    const signals: Array<[number, string]> = [];
+    const errors: string[] = [];
+
+    const res = await runFreePorts([3000, 5173], {
+      repoRoot: customCheckout,
+      inspectPort: (port: number) =>
+        port === 3000 ? [{ port: 3000, pid: 9912, command: 'python3 -m http.server 3000' }] : [],
+      signalFn: (pid: number, sig: string) => signals.push([pid, sig]),
+      aliveFn: () => true,
+      log: () => {},
+      error: (msg: string) => errors.push(msg),
+    });
+
+    expect(res.ok).toBe(false);
+    expect(signals).toEqual([]);
+    const combined = errors.join('\n');
+    expect(combined).toContain('3000');
+    expect(combined).toContain('9912');
+    expect(combined).toContain('python3 -m http.server 3000');
+  });
+
+  it('uses polite SIGTERM first and only escalates to SIGKILL if PID stays alive past timeout', async () => {
+    const customCheckout = '/Users/alice/work/custom-folder';
+
+    const politeSignals: Array<[number, string]> = [];
+    let checks = 0;
+    const politeRes = await runFreePorts([3000], {
+      repoRoot: customCheckout,
+      inspectPort: (port: number) =>
+        port === 3000
+          ? [{ port: 3000, pid: 4401, command: `node ${customCheckout}/dist/server/main.js` }]
+          : [],
+      signalFn: (pid: number, sig: string) => politeSignals.push([pid, sig]),
+      aliveFn: () => {
+        checks += 1;
+        return checks < 1;
+      },
+      waitMs: 50,
+      log: () => {},
+      error: () => {},
+    });
+    expect(politeRes.ok).toBe(true);
+    expect(politeSignals).toEqual([[4401, 'SIGTERM']]);
+
+    const stubbornSignals: Array<[number, string]> = [];
+    const stubbornRes = await runFreePorts([3000], {
+      repoRoot: customCheckout,
+      inspectPort: (port: number) =>
+        port === 3000
+          ? [{ port: 3000, pid: 4402, command: `node ${customCheckout}/dist/server/main.js` }]
+          : [],
+      signalFn: (pid: number, sig: string) => stubbornSignals.push([pid, sig]),
+      aliveFn: () => true,
+      waitMs: 10,
+      log: () => {},
+      error: () => {},
+    });
+    expect(stubbornRes.ok).toBe(true);
+    expect(stubbornSignals).toEqual([
+      [4402, 'SIGTERM'],
+      [4402, 'SIGKILL'],
+    ]);
+
+    const classified = classifyPortOccupants(
+      [
+        { port: 3000, pid: 1, command: `node ${customCheckout}/dist/server/main.js` },
+        { port: 5173, pid: 2, command: 'vite --port 5173' },
+      ],
+      customCheckout
+    );
+    expect(classified.own).toHaveLength(1);
+    expect(classified.foreign).toHaveLength(1);
+  });
+});
+
+describe('scripts/clean.mjs', () => {
+  it('never targets node_modules, src, parent traversal, or packages/electron/build icons', () => {
+    const root = '/tmp/repo';
+    expect(isSafeCleanTarget('dist', root)).toBe(true);
+    expect(isSafeCleanTarget('build', root)).toBe(true);
+    expect(isSafeCleanTarget('packages/client/dist', root)).toBe(true);
+    expect(isSafeCleanTarget('node_modules', root)).toBe(false);
+    expect(isSafeCleanTarget('packages/server/node_modules', root)).toBe(false);
+    expect(isSafeCleanTarget('packages/client/src', root)).toBe(false);
+    expect(isSafeCleanTarget('packages/electron/build', root)).toBe(false);
+    expect(isSafeCleanTarget('../escape', root)).toBe(false);
+  });
+
+  it('removes build outputs and tsbuildinfo while preserving sources, node_modules, and electron icons', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'droplan-clean-test-'));
+    try {
+      mkdirSync(join(dir, 'dist/server'), { recursive: true });
+      mkdirSync(join(dir, 'packages/types'), { recursive: true });
+      mkdirSync(join(dir, 'packages/client/dist'), { recursive: true });
+      mkdirSync(join(dir, 'packages/electron/dist/release'), { recursive: true });
+      mkdirSync(join(dir, 'packages/electron/build'), { recursive: true });
+      mkdirSync(join(dir, 'packages/server/src'), { recursive: true });
+      mkdirSync(join(dir, 'node_modules/pkg'), { recursive: true });
+      writeFileSync(join(dir, 'dist/server/main.js'), 'x');
+      writeFileSync(join(dir, 'packages/types/tsconfig.tsbuildinfo'), '{}');
+      writeFileSync(join(dir, 'packages/electron/build/icon.icns'), 'icns');
+      writeFileSync(join(dir, 'packages/server/src/main.ts'), 'ts');
+      writeFileSync(join(dir, 'node_modules/pkg/index.js'), 'nm');
+
+      expect(getCleanTargets(dir)).toContain('packages/types/tsconfig.tsbuildinfo');
+
+      const removed = runClean(dir);
+      expect(removed).toContain('dist');
+      expect(removed).toContain('packages/client/dist');
+      expect(removed).toContain('packages/electron/dist');
+      expect(removed).toContain('packages/types/tsconfig.tsbuildinfo');
+      expect(existsSync(join(dir, 'packages/electron/build/icon.icns'))).toBe(true);
+      expect(existsSync(join(dir, 'packages/server/src/main.ts'))).toBe(true);
+      expect(existsSync(join(dir, 'node_modules/pkg/index.js'))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('scripts/version-set.mjs & getAppVersion', () => {
+  it('validates semver strings and updates all workspace package.json files together', () => {
+    expect(isValidSemver('0.16.1')).toBe(true);
+    expect(isValidSemver('1.0.0-beta.1')).toBe(true);
+    expect(isValidSemver('v1.0.0')).toBe(false);
+    expect(isValidSemver('bad')).toBe(false);
+
+    const dir = mkdtempSync(join(tmpdir(), 'droplan-ver-test-'));
+    try {
+      for (const rel of VERSION_PACKAGE_PATHS) {
+        const full = join(dir, rel);
+        mkdirSync(join(full, '..'), { recursive: true });
+        writeFileSync(full, JSON.stringify({ name: rel, version: '0.1.0' }, null, 2));
+      }
+      const updated = setWorkspaceVersions('0.17.0', dir);
+      expect(updated).toEqual(VERSION_PACKAGE_PATHS);
+      for (const rel of VERSION_PACKAGE_PATHS) {
+        const json = JSON.parse(readFileSync(join(dir, rel), 'utf8')) as { version: string };
+        expect(json.version).toBe('0.17.0');
+      }
+      expect(() => setWorkspaceVersions('not-semver', dir)).toThrow();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('resolves getAppVersion from DROPLAN_APP_VERSION or package.json matching root version', () => {
+    const rootPkg = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf8')) as {
+      version: string;
+    };
+    const prev = process.env['DROPLAN_APP_VERSION'];
+    try {
+      delete process.env['DROPLAN_APP_VERSION'];
+      expect(getAppVersion()).toBe(rootPkg.version);
+      process.env['DROPLAN_APP_VERSION'] = '9.9.9';
+      expect(getAppVersion()).toBe('9.9.9');
+    } finally {
+      if (prev === undefined) delete process.env['DROPLAN_APP_VERSION'];
+      else process.env['DROPLAN_APP_VERSION'] = prev;
+    }
+  });
+});

@@ -659,6 +659,7 @@ async function startProductionServer(): Promise<void> {
       DOWNLOAD_FOLDER: settings.downloadFolder,
       PIN_LENGTH: String(settings.pinLength),
       UI_VERSION: settings.uiVersion,
+      DROPLAN_APP_VERSION: app.getVersion(),
     },
     stdio: 'pipe',
   });

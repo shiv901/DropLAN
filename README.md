@@ -65,17 +65,20 @@ The Electron window will open automatically. Scan the QR code and start dropping
 
 ### Development
 
-| Command              | What it does                                          |
-| -------------------- | ----------------------------------------------------- |
-| `npm run dev`        | **Start everything** — server + client + Electron     |
-| `npm run build`      | Production build of all packages                      |
-| `npm test`           | Run Vitest unit & integration tests                   |
-| `npm run test:e2e`   | Run Playwright E2E tests (mobile browsers + Electron) |
-| `npm run type-check` | TypeScript validation (zero errors)                   |
-| `npm run lint`       | ESLint across all packages                            |
-| `npm run lint:fix`   | Auto-fix lint errors                                  |
-| `npm run format`     | Prettier auto-format                                  |
-| `npm run ci`         | Full pipeline: type-check → lint → format check       |
+| Command               | What it does                                                            |
+| --------------------- | ----------------------------------------------------------------------- |
+| `npm run dev`         | **Start everything** — builds deps & launches server/client/Electron    |
+| `npm run build`       | Production build of all packages                                        |
+| `npm run clean`       | Remove `dist/`, root `build/`, and workspace build artifacts            |
+| `npm run package:mac` | Clean, build, and package unsigned macOS arm64 `.app` + `.dmg`          |
+| `npm test`            | Run Vitest unit & integration tests once (`npm run test:watch` watches) |
+| `npm run test:e2e`    | Run Playwright E2E tests (mobile browsers + Electron)                   |
+| `npm run type-check`  | TypeScript validation across all workspaces + tests + `e2e/`            |
+| `npm run lint`        | ESLint across all packages                                              |
+| `npm run lint:fix`    | Auto-fix lint errors                                                    |
+| `npm run format`      | Prettier auto-format                                                    |
+| `npm run verify`      | Offline gate: type-check → lint → format:check → test → build → e2e     |
+| `npm run ci`          | Full CI pipeline: `verify` + `audit:deps`                               |
 
 ### Verify the server is running
 
@@ -90,8 +93,8 @@ curl http://localhost:3000/api/files
 ### Troubleshoot stale processes
 
 ```bash
-# The predev script does this automatically, but if needed:
-lsof -ti:3000,5173 | xargs kill -9
+# predev automatically checks & politely stops stale DropLAN processes cleanly:
+node scripts/free-ports.mjs 3000 5173
 npm run dev
 ```
 

@@ -1,6 +1,6 @@
 {
   "name": "@droplan/client",
-  "version": "0.1.0",
+  "version": "0.16.1",
   "description": "React frontend with Vite",
   "type": "module",
   "private": true,
@@ -8,7 +8,9 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "vitest"
+    "type-check": "tsc --noEmit -p tsconfig.typecheck.json",
+    "test": "vitest run",
+    "test:watch": "vitest"
   },
   "dependencies": {
     "@droplan/types": "*",

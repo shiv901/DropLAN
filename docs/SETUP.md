@@ -2,9 +2,9 @@
 
 ## Prerequisites
 
-- Node.js 20+
-- npm 9+
-- macOS (primary). Windows/Linux: untested.
+- Node.js `>=20` (see `.nvmrc`: `nvm use`)
+- npm `>=9`
+- macOS (Apple Silicon primary; Intel supported via `package:mac:intel`). Windows/Linux: untested.
 
 ## Install
 
@@ -12,6 +12,7 @@
 git clone <repo>
 cd droplan
 npm install          # installs all workspaces
+npm run e2e:install  # one-time Playwright browser install (chromium + webkit)
 ```
 
 ## Development
@@ -20,75 +21,80 @@ npm install          # installs all workspaces
 npm run dev
 ```
 
-This runs (via `concurrently`):
+`npm run dev` builds `packages/types`, `packages/electron`, and `packages/server`, then runs `concurrently -k` with color-coded `[server]`, `[client]`, and `[electron]` processes (exiting cleanly kills all children):
 
-- Builds `packages/electron` and `packages/server` (TypeScript → `dist/`)
-- Starts Express server on port 3000
-- Starts Vite dev server on port 5173
-- Starts Electron (loads `http://localhost:5173`)
+- Express file server on port `3000`
+- Vite dev server on port `5173`
+- Electron desktop window loading `http://127.0.0.1:5173`
 
-The `predev` script (`lsof -ti:3000,5173 | xargs kill -9`) kills any stale processes on ports 3000 and 5173 first. This prevents `EADDRINUSE` errors on rapid restarts.
+`predev` runs `node scripts/free-ports.mjs 3000 5173`. It stops only DropLAN processes whose command line (or workspace-relative `cwd` invocation) belongs to this checkout or `DropLAN.app`, sending `SIGTERM` first and escalating to `SIGKILL` only after a short wait. If an unrelated process occupies port `3000` or `5173`, `free-ports` refuses to kill it and exits non-zero with the port, PID, and command.
 
 ### Dev notes
 
-- Hot reload: Vite handles React changes automatically. Server changes require restarting `npm run dev`.
+- Hot reload: Vite handles React changes automatically. Server/main changes require restarting `npm run dev`.
 - DevTools: Opens automatically in dev mode (detached window).
-- The server logs the session PIN on startup: `Session PIN: 4753`
+- PIN logging: Logged once at server startup (`Session PIN: 4753`).
 
-## Type Checking
+## Root Scripts Reference
+
+| Script                         | What it does                                                                                           |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------ |
+| `npm run dev`                  | `predev` port check, build `types` → `electron` → `server`, launch `server`/`client`/`electron` (`-k`) |
+| `npm run build`                | Build all workspaces (`types`, `server`, `client`, `electron`)                                         |
+| `npm run clean`                | Remove `dist/`, root `build/`, `coverage/`, `packages/*/dist/`, and `*.tsbuildinfo` cleanly            |
+| `npm run package:mac`          | Runs `prepackage:mac` (`clean && build`), then builds unsigned macOS arm64 `.app` and `.dmg`           |
+| `npm run package:mac:intel`    | Runs `prepackage:mac:intel` (`clean && build`), then builds unsigned macOS x64 `.app` and `.dmg`       |
+| `npm run package:mac:legacy`   | Alias for `npm run package:mac:intel`                                                                  |
+| `npm run type-check`           | Type-check all workspaces (including tests) via `tsconfig.typecheck.json` + `e2e/tsconfig.json`        |
+| `npm run lint` / `lint:fix`    | Run ESLint across `.ts` and `.tsx` files                                                               |
+| `npm run format` / `:check`    | Check or write Prettier formatting across `.ts`, `.tsx`, `.json`, `.md`                                |
+| `npm test`                     | Run Vitest once (`vitest run`) across all unit/integration suites and exit                             |
+| `npm run test:watch`           | Run Vitest in interactive watch mode                                                                   |
+| `npm run test:ui`              | Launch Vitest browser UI                                                                               |
+| `npm run e2e:install`          | Install Playwright Chromium and WebKit binaries (`playwright install chromium webkit`)                 |
+| `npm run test:e2e`             | Build all packages and run Playwright E2E suites in `e2e/` (`@playwright/test` stays dev-only)         |
+| `npm run audit:deps`           | Run `npm audit --omit=dev --audit-level=high` on production dependencies                               |
+| `npm run version:set -- x.y.z` | Update `version` consistently across root and all workspace `package.json` files                       |
+| `npm run verify`               | Full offline quality gate: `type-check` → `lint` → `format:check` → `test` → `build` → `test:e2e`      |
+| `npm run ci`                   | `npm run verify && npm run audit:deps`                                                                 |
+
+## Versioning (Single Source of Truth)
+
+Root `package.json` is the canonical version source, kept in sync across all workspaces via:
 
 ```bash
-npm run type-check   # runs tsc --noEmit across all packages
+npm run version:set -- 0.16.1
 ```
 
-## Tests
+At runtime:
+
+- `app:getVersion` and packaged bundle metadata (`Info.plist` / `.dmg` filename) read Electron's `app.getVersion()` (`packages/electron/package.json`).
+- `GET /api/status` and `GET /api/info` read `getAppVersion()` (`packages/server/src/version.ts`), using `DROPLAN_APP_VERSION` passed by Electron's `utilityProcess` in packaged builds or the workspace `package.json` in dev/test runs.
+
+## Unsigned Local Packaging (macOS)
+
+Local builds disable Apple Developer code signing, notarization, hardened runtime, and auto-update (`publish: null`, `identity: null`, `notarize: false`, `hardenedRuntime: false` in `packages/electron/electron-builder.yml`). Output lands in `packages/electron/dist/release/`.
+
+If macOS Gatekeeper blocks a copied or downloaded unsigned `DropLAN.app` ("unidentified developer" or "app is damaged"), strip the quarantine attribute locally or right-click → **Open**:
 
 ```bash
-npm test             # runs vitest unit & integration tests across packages
+xattr -cr /Applications/DropLAN.app
 ```
-
-### Browser E2E Tests (Playwright)
-
-```bash
-npx playwright install chromium webkit   # one-time browser download for mobile emulation
-npm run test:e2e                         # builds server assets and runs Playwright tests in e2e/
-```
-
-`@playwright/test` is installed strictly as a root `devDependency` and excluded from packaged `.app`/`.dmg` bundles (`electron-builder.yml`).
-
-## Build & Package
-
-```bash
-npm run build        # compile all packages to dist/
-npm run package:mac  # build .dmg via electron-builder
-```
-
-The packaged `.app` bundles:
-
-- `dist/electron/` → Electron main + preload
-- `dist/client/` → built React app (as `extraResources`)
-- `dist/server/` → Express server (as `extraResources`)
 
 ## Environment Variables
 
-| Variable              | Default         | Used by                                                  |
-| --------------------- | --------------- | -------------------------------------------------------- |
-| `SERVER_PORT`         | `3000`          | `packages/electron/src/main.ts`                          |
-| `PORT`                | `3000`          | `packages/server/src/config.ts`                          |
-| `VITE_DEV_SERVER_URL` | (unset in prod) | Electron: if set, loads Vite URL instead of built bundle |
+| Variable              | Default         | Used by                                                           |
+| --------------------- | --------------- | ----------------------------------------------------------------- |
+| `SERVER_PORT`         | `3000`          | `packages/electron/src/main.ts`                                   |
+| `PORT`                | `3000`          | `packages/server/src/config.ts`                                   |
+| `DROPLAN_APP_VERSION` | (from Electron) | `packages/server/src/version.ts` (packaged `utilityProcess` env)  |
+| `DROPLAN_USER_DATA`   | (Electron app)  | `packages/electron/src/main.ts` (E2E isolated `userData` profile) |
+| `VITE_DEV_SERVER_URL` | (unset in prod) | Electron: if set, loads Vite URL instead of built bundle          |
 
 ## Download Folder
 
-Files received from phones land in:
-
-```
-~/Downloads/DropLAN/
-```
-
-Created automatically on first run. External drops (Finder, AirDrop) into this folder are also detected via `fs.watch`.
-
-> **macOS `fs.watch` quirk**: On macOS, `fs.watch` emits `'rename'` events for both file creation and deletion, not `'change'`. The watcher calls `seedFromDisk()` on every event to reconcile the full file list.
+Files received from phones land in `~/Downloads/DropLAN/` (created on first run; external drops detected via `fs.watch`). On macOS, `fs.watch` emits `'rename'` for both creations and deletions, so the watcher calls `seedFromDisk()` to reconcile.
 
 ## `argon2` Dependency
 
-`argon2` is listed in `packages/server/package.json` but not used. It was planned for PIN hashing. Do not remove it — it will be used when PIN auth is hardened.
+`argon2` is listed in `packages/server/package.json` for future credential/PIN hashing enhancements.

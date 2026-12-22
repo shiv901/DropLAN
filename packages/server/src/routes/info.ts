@@ -5,6 +5,7 @@
 
 import { Router, type Request, type Response } from 'express';
 import { hostname } from 'os';
+import { getAppVersion } from '../version.js';
 
 interface InfoResponse {
   hostname: string;
@@ -17,7 +18,7 @@ export function createInfoRouter(): Router {
   router.get('/info', (_req: Request, res: Response) => {
     const info: InfoResponse = {
       hostname: hostname(),
-      appVersion: '0.1.0',
+      appVersion: getAppVersion(),
     };
     res.json(info);
   });

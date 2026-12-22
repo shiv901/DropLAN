@@ -20,6 +20,7 @@ import { createFilesRouter } from './routes/files.js';
 import { createInfoRouter } from './routes/info.js';
 import { createPushRouter } from './routes/push.js';
 import { createMessagesRouter } from './routes/messages.js';
+import { getAppVersion } from './version.js';
 import {
   PIN_LENGTH,
   SESSION_CODE,
@@ -131,7 +132,7 @@ export function createApp(io: SocketIOServer, httpServer: HttpServer): Express {
 
   // Status endpoint
   app.get('/api/status', (_req: Request, res: Response) => {
-    res.json({ status: 'running', port: config.server.port, version: '0.1.0' });
+    res.json({ status: 'running', port: config.server.port, version: getAppVersion() });
   });
 
   // ── Protected API routes (require session cookie for non-localhost) ───────

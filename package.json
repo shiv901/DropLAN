@@ -1,8 +1,12 @@
 {
   "name": "droplan",
-  "version": "0.1.0",
+  "version": "0.16.1",
   "description": "Secure local-network file transfer application",
   "private": true,
+  "engines": {
+    "node": ">=20",
+    "npm": ">=9"
+  },
   "workspaces": [
     "packages/types",
     "packages/server",
@@ -10,20 +14,29 @@
     "packages/electron"
   ],
   "scripts": {
-    "predev": "pkill -f \"DropLAN/node_modules/electron/dist/Electron.app\" 2>/dev/null; lsof -ti:3000,5173 2>/dev/null | xargs kill -9 2>/dev/null; sleep 0.3; true",
-    "dev": "npm run build --workspace=packages/electron && npm run build --workspace=packages/server && concurrently \"npm run dev --workspace=packages/server\" \"npm run dev --workspace=packages/client\" \"npm run dev --workspace=packages/electron\"",
+    "predev": "node scripts/free-ports.mjs 3000 5173",
+    "dev": "npm run build --workspace=packages/types && npm run build --workspace=packages/electron && npm run build --workspace=packages/server && concurrently -k -n server,client,electron -c green,cyan,magenta \"npm run dev --workspace=packages/server\" \"npm run dev --workspace=packages/client\" \"npm run dev --workspace=packages/electron\"",
     "build": "npm run build --workspaces --if-present",
-    "package:mac": "npm run build --workspaces --if-present && (cd packages/electron && ../../node_modules/.bin/electron-builder --mac --arm64)",
-    "package:mac:legacy": "npm run build --workspaces --if-present && (cd packages/electron && ../../node_modules/.bin/electron-builder --mac --x64)",
+    "clean": "node scripts/clean.mjs",
+    "prepackage:mac": "npm run clean && npm run build",
+    "package:mac": "cd packages/electron && ../../node_modules/.bin/electron-builder --mac --arm64",
+    "prepackage:mac:intel": "npm run prepackage:mac",
+    "package:mac:intel": "cd packages/electron && ../../node_modules/.bin/electron-builder --mac --x64",
+    "package:mac:legacy": "npm run package:mac:intel",
     "lint": "eslint . --ext .ts,.tsx",
     "lint:fix": "eslint . --ext .ts,.tsx --fix",
     "format": "prettier --write \"**/*.{ts,tsx,json,md}\"",
     "format:check": "prettier --check \"**/*.{ts,tsx,json,md}\"",
-    "test": "vitest",
-    "test:e2e": "npm run build && playwright test",
+    "test": "vitest run",
+    "test:watch": "vitest",
     "test:ui": "vitest --ui",
-    "type-check": "tsc --noEmit",
-    "ci": "npm run type-check && npm run lint && npm run format:check"
+    "e2e:install": "playwright install chromium webkit",
+    "test:e2e": "npm run build && playwright test",
+    "type-check": "npm run type-check --workspaces && tsc --noEmit -p e2e/tsconfig.json",
+    "audit:deps": "npm audit --omit=dev --audit-level=high",
+    "version:set": "node scripts/version-set.mjs",
+    "verify": "npm run type-check && npm run lint && npm run format:check && npm test && npm run build && npm run test:e2e",
+    "ci": "npm run verify && npm run audit:deps"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.1",

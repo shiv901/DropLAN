@@ -348,7 +348,7 @@ test.describe('Phone v2.html Push & Upload Collapsible Groups', () => {
     await openAuthenticatedPhone(page);
     const uploadFiles = makeTempFiles(4, 'up');
 
-    let releaseUploads: (() => void) | null = null;
+    let releaseUploads: () => void = () => {};
     const gate = new Promise<void>((resolve) => {
       releaseUploads = resolve;
     });
@@ -377,7 +377,7 @@ test.describe('Phone v2.html Push & Upload Collapsible Groups', () => {
     await rows.nth(3).getByRole('button', { name: 'Cancel' }).click();
     await expect(rows).toHaveCount(3);
     await expect.poll(() => intercepted).toBeGreaterThanOrEqual(1);
-    releaseUploads?.();
+    releaseUploads();
 
     await expect(upGroup).toContainText('Delivered');
     await expect(headerBtn).toContainText('3 files · 100%');

@@ -2,7 +2,31 @@
 
 ## Active
 
-_No active known issues._
+- **Production dependency advisories (`npm run audit:deps`)**: Existing runtime dependencies (`axios`, `express`/`body-parser`/`proxy-addr`, `multer`, `socket.io`/`engine.io`/`ws`, `zod`) report high/critical advisories in `npm audit --omit=dev --audit-level=high`, causing `npm run ci` (`verify && audit:deps`) to exit non-zero after `npm run verify` passes until runtime dependencies are upgraded separately.
+
+### Outdated Tooling Majors (Held Intentionally)
+
+Do not bump these blindly without a dedicated migration test pass:
+
+| Package / Toolchain                                    | Current             | Latest               | Upgrade Risk & Migration Notes                                                                                                                            |
+| ------------------------------------------------------ | ------------------- | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `eslint` + `@typescript-eslint/{eslint-plugin,parser}` | `8.57.1` / `7.18.0` | `10.17.0` / `8.77.0` | ESLint 9+ removes `.eslintrc.json` by default (`eslint.config.js` flat config required) and tightens TypeScript-ESLint v8 rule defaults.                  |
+| `vitest`                                               | `1.6.1`             | `5.1.2`              | Major runner/pool/coverage config changes (`coverage.lines` → `coverage.thresholds`), API deprecations across mocks/timers, and Vite coupling updates.    |
+| `vite`                                                 | `5.4.21`            | `8.4.5`              | Bundler & Rolldown/esbuild pipeline shifts, `@vitejs/plugin-react` major bump, Node engine requirements, and CSS/asset build changes.                     |
+| `electron`                                             | `27.3.11`           | `45.8.2`             | Chromium/Node ABI jumps, native `argon2` rebuilds, `webUtils.getPathForFile` removal of legacy `File.path`, and stricter security/IPC defaults.           |
+| `typescript`                                           | `5.9.3`             | `7.1.2`              | Compiler behavior/module-resolution updates and native TS 7 compiler/flag deprecations requiring full strict re-verification across all workspaces + E2E. |
+
+### Outdated Tooling Majors (Held Intentionally)
+
+Do not bump these blindly without a dedicated migration test pass:
+
+| Package / Toolchain                                             | Current  | Latest   | Upgrade Risk & Migration Notes                                                                                                                           |
+| --------------------------------------------------------------- | -------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `eslint` + `@typescript-eslint/{eslint-plugin,parser}`          | `8.57.1` / `7.18.0` | `10.17.0` / `8.77.0` | ESLint 9+ removes `.eslintrc.json` by default (`eslint.config.js` flat config required) and tightens TypeScript-ESLint v8 rule defaults.                 |
+| `vitest`                                                        | `1.6.1`  | `5.1.2`  | Major runner/pool/coverage config changes (`coverage.lines` → `coverage.thresholds`), API deprecations across mocks/timers, and Vite coupling updates.  |
+| `vite`                                                          | `5.4.21` | `8.4.5`  | Bundler & Rolldown/esbuild pipeline shifts, `@vitejs/plugin-react` major bump, Node engine requirements, and CSS/asset build changes.                   |
+| `electron`                                                      | `27.3.11`| `45.8.2` | Chromium/Node ABI jumps, native `argon2` rebuilds, `webUtils.getPathForFile` removal of legacy `File.path`, and stricter security/IPC defaults.          |
+| `typescript`                                                    | `5.9.3`  | `7.1.2`  | Compiler behavior/module-resolution updates and native TS 7 compiler/flag deprecations requiring full strict re-verification across all workspaces + E2E. |
 
 ---
 

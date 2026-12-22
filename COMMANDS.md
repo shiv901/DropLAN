@@ -14,7 +14,7 @@ Starts three services concurrently and opens the Electron window:
 | `[1]` | Vite React dev server   | `http://localhost:5173` |
 | `[2]` | Electron desktop window | —                       |
 
-> The `predev` script automatically kills any stale processes on ports 3000 and 5173 before starting.
+> `predev` (`scripts/free-ports.mjs`) stops only DropLAN-owned processes on ports 3000 and 5173 (`SIGTERM` first) and refuses to touch unrelated apps. `dev` uses `concurrently -k` so exiting stops all services together.
 
 ---
 
@@ -35,16 +35,20 @@ npm run build --workspace=packages/client
 ## 🧪 Test
 
 ```bash
-# Run all 51 tests (one-shot)
-npm test -- --run
-
-# Watch mode
+# Run all tests once (one-shot, exits cleanly)
 npm test
 
+# Watch mode
+npm run test:watch
+
+# Playwright E2E (one-time browser install, then run)
+npm run e2e:install
+npm run test:e2e
+
 # Single package
-npm test --workspace=packages/server -- --run
-npm test --workspace=packages/client -- --run
-npm test --workspace=packages/electron -- --run
+npm test --workspace=packages/server
+npm test --workspace=packages/client
+npm test --workspace=packages/electron
 ```
 
 ---
@@ -52,7 +56,7 @@ npm test --workspace=packages/electron -- --run
 ## 🔍 Code Quality
 
 ```bash
-# TypeScript strict-mode check (zero errors)
+# TypeScript strict-mode check (all workspaces + tests + e2e)
 npm run type-check
 
 # ESLint
@@ -63,7 +67,16 @@ npm run lint:fix      # auto-fix
 npm run format        # write fixes
 npm run format:check  # check only
 
-# Full CI pipeline (runs all of the above)
+# Clean build outputs
+npm run clean
+
+# Bump workspace versions together
+npm run version:set -- 0.16.1
+
+# Offline verification gate (type-check + lint + format:check + test + build + test:e2e)
+npm run verify
+
+# Full CI gate (verify + production dependency audit)
 npm run ci
 ```
 
@@ -96,16 +109,6 @@ open http://localhost:3000/
 ## 🛠️ Troubleshoot
 
 ```bash
-# Kill stale processes on ports 3000 / 5173
-lsof -ti:3000,5173 | xargs kill -9
-
-# Reinstall all dependencies
-rm -rf node_modules package-lock.json
-npm install
-
-# Check TypeScript
-npm run type-check
-
 # Check compiled output
 ls dist/electron/   # main.js, preload.js
 ls dist/server/     # main.js, routes/, browser-ui/

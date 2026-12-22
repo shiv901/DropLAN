@@ -19,6 +19,11 @@ All notable changes in chronological order. Most recent first.
 - **Server & Tests (`routes/messages.ts`, `messages.test.ts`, `V2DesktopApp.test.tsx`, `mac-transfers.spec.ts`, `main.ts`)**:
   - Scoped `GET`/`POST`/`DELETE /api/messages` on loopback by verified `droplan_sess` phone cookie so local/loopback phone sessions maintain phone-sender attribution and cannot wipe Mac history.
   - Added Vitest regression tests for menu item order, candidate filtering (`0`/`1`/`2+`/unattributed), live updates, keyboard index cycling, two-button rows, group titles, single `"Delivered"`, failed error reason, ellipsis CSS, and icon-only `Copy` text cards, plus Playwright Electron E2E assertions across real IPC stubs (`showOpenDialog`, `openPath`, `showItemInFolder`, `openExternal`, `showMessageBox`).
+- **Root Scripts, Type-Check Coverage, Versioning & Unsigned Packaging (`package.json`, `scripts/*`, `tsconfig*`, `electron-builder.yml`)**:
+  - Changed `test` to one-shot `vitest run` (`test:watch` for watch mode); added `e2e:install`, `audit:deps`, `verify`, `clean` (`scripts/clean.mjs`, preserving `packages/electron/build/` icons), `version:set` (`scripts/version-set.mjs`), `.nvmrc` (`20`), and `"engines": { "node": ">=20", "npm": ">=9" }`; redefined `ci` as `verify && audit:deps`.
+  - Replaced blind `predev` kill-all with `scripts/free-ports.mjs 3000 5173` (matches repo path / `DropLAN.app` + workspace `cwd` only, `SIGTERM` → wait → `SIGKILL`, refuses & exits non-zero naming port/PID/command for foreign processes) and updated `dev` with `concurrently -k -n server,client,electron` building `@droplan/types` first.
+  - Fixed `type-check` to run per-workspace `tsconfig.typecheck.json` (including test files) plus `e2e/tsconfig.json` (fixed latent strict TS errors in `e2e/mac-transfers.spec.ts` and `e2e/push-groups.spec.ts`); added single version helper `getAppVersion()` (`packages/server/src/version.ts`) powering `/api/status` & `/api/info` via `DROPLAN_APP_VERSION` / `package.json`, aligned all workspaces to `0.16.1`.
+  - Set explicit `identity: null`, `notarize: false`, `publish: null`, `hardenedRuntime: false` in `electron-builder.yml`, moved `clean && build` into `prepackage:mac` / `prepackage:mac:intel` (renamed `package:mac:legacy` → `package:mac:intel` w/ alias), and verified unsigned `DropLAN-0.16.1-arm64.dmg` + `.app` launch cleanly.
 
 ---
 
@@ -41,6 +46,8 @@ All notable changes in chronological order. Most recent first.
 - **Tests (`e2e/mac-transfers.spec.ts`, `useActivityFeed.test.ts`, `V2DesktopApp.test.tsx`, `Composer.test.tsx`, `files.test.ts`)**:
   - Added unit tests for newest-first grouping, coalesced toasts/notifications, directional card alignment & container query CSS, and `resolveSeedTimestamp()`.
   - Added Playwright Electron E2E (`electron-mac` project) verifying multi-phone attribution, bounding-box left/right card alignment & narrow-window `100%` fallback, 5s & batch grouping, Composer targeting & 0-phone toast, filters, QR panel timers (`page.clock`), folder/link IPCs (`https:`, `http:` confirmation, scheme rejection), and server-restart state.
+- **Security & Performance Audit (`docs/AUDIT.md`, `docs/README.md`)**:
+  - Added report-only full codebase/runtime security & performance audit covering loopback+CORS/DNS rebinding, multipart `URIError` crash, V1 `index.html` `onclick` XSS, PIN/TLS/session lifecycle, macOS file quarantine/symlinks/raw IPC paths, Electron fuses/EOL/CSP, package bloat, 2 GiB streaming RSS/CPU benchmarks, and a 6-step prioritized fix plan.
 
 ---
 
