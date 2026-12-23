@@ -1,19 +1,17 @@
 /**
  * requireAuth middleware
  * Validates session cookie on all phone-facing API routes.
- * Localhost (Electron renderer) is always trusted without a cookie.
+ * Loopback requests are trusted only when carrying the valid per-launch local secret.
  */
 
 import type { Request, Response, NextFunction } from 'express';
 import { getSessionFromCookie, isValidSession } from '../session.js';
+import { isAuthorizedLocalRequest, isLocalhost } from '../security/localAccess.js';
 
-export function isLocalhost(ip: string | undefined): boolean {
-  return ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
-}
+export { isLocalhost, isAuthorizedLocalRequest };
 
 export function requireAuth(req: Request, res: Response, next: NextFunction): void {
-  // Electron renderer always connects from localhost — unconditionally trusted
-  if (isLocalhost(req.ip)) {
+  if (isAuthorizedLocalRequest(req)) {
     next();
     return;
   }

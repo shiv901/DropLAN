@@ -20,11 +20,19 @@
 
 ---
 
-## Localhost Always Trusted
+## Per-Launch Secret Replaces Bare Loopback Trust (`F-01`)
 
-**Decision**: The `requireAuth` middleware skips cookie validation if `req.ip` matches a loopback address. A separate check uses the `Host` header approach internally.
+**Decision**: Loopback IPs (`127.0.0.1` / `::1`) are never trusted by IP alone. Electron main generates a 32-byte random `DROPLAN_LOCAL_SECRET` once per app launch, passes it to the server subprocess (`scripts/dev.mjs` generates it in dev), and exposes it only via the `app:getLocalSecret` IPC handler (restricted by `isAuthorizedLocalSecretCaller` to `mainWindow.webContents.mainFrame` at the app URL). Every Mac admin/renderer endpoint (`requireLocalAdmin` / `isAuthorizedLocalRequest`) and Socket.IO `type=renderer` handshake checks `X-DropLAN-Token` / `auth.token` via SHA-256 `crypto.timingSafeEqual` and fails closed when unset.
 
-**Why**: The Electron renderer calls the Express API directly on `localhost`. Having it manage cookies would add complexity for no security benefit — only the local machine can reach `127.0.0.1`.
+**Why**: Bare `isLocalhost` combined with wildcard CORS allowed any open malicious website on the Mac to call `:3000`, read `/api/session-code`, and push arbitrary Mac files. Kept existing `localFetch` / `auth` callback pattern (**Option 1**) now; routing all renderer traffic through main-process IPC (**Option 2**, Zero-CORS) is tracked in [TODO.md](./TODO.md).
+
+---
+
+## Strict Host Allowlist & Scoped Origin Policy (`F-01`, Zero Wildcard CORS)
+
+**Decision**: Removed global `Access-Control-Allow-Origin: *`, permissive `OPTIONS` handling, and Socket.IO `cors: { origin: '*' }`. Express and Socket.IO `allowRequest` enforce a strict `Host` header allowlist (IPv4/IPv6 literals, `localhost`, or `<os.hostname()>.local` matching the listening port → `421` otherwise) and scoped `Origin` checks (same-origin phones get zero CORS headers; foreign origins get `403` on mutations/preflights/sockets and zero CORS headers; loopback `Origin: null`/`file://` receives `Access-Control-Allow-Origin: null` and `VITE_DEV_SERVER_URL` receives its exact dev origin).
+
+**Why**: Defeats DNS rebinding across changing DHCP LAN IPs without hardcoding addresses, ensures foreign browser tabs cannot read responses (`null` from sandboxed iframes is still blocked by `X-DropLAN-Token`), and lets phone same-origin traffic work natively without CORS.
 
 ---
 
@@ -112,11 +120,9 @@
 
 ---
 
-## CORS `*` Intentional
+## Scoped CORS Over Wildcard `*` (`F-01`)
 
-**Decision**: `Access-Control-Allow-Origin: *` is set on all Express responses.
-
-**Why**: Phone browsers are on a different origin than the Mac's server (different IP, different scheme). Without CORS, browser security policies block the fetch. On a LAN, the permissive CORS policy is acceptable — the PIN authentication layer is the actual access control. Opening CORS to `*` does not allow cross-origin cookie access (that is governed by `SameSite` and `HttpOnly`).
+_(Superseded **CORS `*` Intentional**)_ Phone pages are served from the same HTTP origin as the server API (`http://{lanIp}:3000`) and do not require CORS headers. Wildcard `Access-Control-Allow-Origin: *` was removed and replaced with the strict `Host` allowlist + scoped Electron-only loopback CORS (`Access-Control-Allow-Origin: null` for `null`/`file://` on loopback, exact `VITE_DEV_SERVER_URL` in dev), with `X-DropLAN-Token` enforcing trust.
 
 ---
 
@@ -135,7 +141,7 @@
 - **Zero-copy**: Streaming directly from the source path handles multi-GB files without duplicating data into `~/Downloads/DropLAN`.
 - **TTL instead of single-hit burn**: iOS Safari issues `Range: bytes=0-1` probe requests before downloading; deleting a token on the first HTTP request would break Safari downloads.
 - **Explicit download card on phone**: Mobile browsers block programmatic downloads without a user gesture, so `index.html` renders an interactive incoming card rather than forcing auto-download.
-- **Localhost-only creation**: Only `127.0.0.1` / `::1` can call `POST /api/push` so LAN peers cannot probe arbitrary Mac filesystem paths.
+- **Authenticated local creation (`F-01`)**: Requires loopback + valid per-launch `X-DropLAN-Token` (`401` on loopback without secret, `403` off-loopback) on `POST /api/push`, `GET /api/pushes`, and `DELETE /api/push/:token` so neither external Mac tabs nor LAN peers can probe Mac filesystem paths.
 
 ---
 

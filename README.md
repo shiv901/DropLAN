@@ -86,8 +86,9 @@ The Electron window will open automatically. Scan the QR code and start dropping
 curl http://localhost:3000/api/health
 # → {"status":"ok","timestamp":"..."}
 
-curl http://localhost:3000/api/files
-# → [] (or list of uploaded files)
+# Admin/local endpoints require a valid X-DropLAN-Token matching DROPLAN_LOCAL_SECRET
+curl -H "X-DropLAN-Token: $DROPLAN_LOCAL_SECRET" http://127.0.0.1:3000/api/files
+# → {"files": [...]} (returns 401 Unauthorized without valid token or phone session)
 ```
 
 ### Troubleshoot stale processes
@@ -107,12 +108,13 @@ DropLAN/
 ├── packages/
 │   ├── electron/         Electron main process, IPC, QR code
 │   │   └── src/
-│   │       ├── main.ts   Window, IPC handlers, LAN IP detection
+│   │       ├── main.ts   Window, IPC handlers, LAN IP detection, per-launch secret
 │   │       ├── preload.ts contextBridge API exposed to renderer
-│   │       └── security.ts IPC channel allowlist
+│   │       └── security.ts IPC allowlists & main-frame caller authorization
 │   ├── server/           Express API + Socket.IO
 │   │   └── src/
-│   │       ├── server.ts   HTTP server + Socket.IO setup
+│   │       ├── server.ts   HTTP server, Host/Origin/CORS guards & Socket.IO setup
+│   │       ├── security/   Per-launch secret, Host allowlist & Origin validators
 │   │       ├── routes/     upload, files, info, health routes
 │   │       ├── store/      In-memory file store
 │   │       └── browser-ui/ Phone web UIs (v2.html default, index.html V1 fallback, auth.html)
@@ -142,7 +144,7 @@ DropLAN/
 | State        | Zustand + React Query | Client + server state           |
 | Backend      | Express 4 + Socket.IO | File API + real-time events     |
 | Language     | TypeScript (strict)   | Type safety across all packages |
-| Testing      | Vitest                | 51 tests, all passing           |
+| Testing      | Vitest + Playwright   | Unit, integration & E2E suites  |
 
 ---
 
@@ -154,9 +156,11 @@ DropLAN is designed for **trusted LAN use** (home/office network):
 - **`nodeIntegration: false`** — no Node.js in the browser context
 - **IPC allowlist** — only explicitly whitelisted channels (`security.ts`) can be used
 - **`contextBridge`** — the only bridge between renderer and main process
-- **CORS** — server accepts requests from any origin (LAN devices need this)
+- **Per-launch local secret (`DROPLAN_LOCAL_SECRET`)** — loopback requests are never trusted on IP alone; Mac admin/renderer routes and Socket.IO `type=renderer` require a 32-byte random secret verified with `crypto.timingSafeEqual`
+- **Strict `Host` allowlist & scoped CORS** — rejects unexpected `Host` headers (`421`, preventing DNS rebinding), removes wildcard `*` CORS, and rejects foreign `Origin` mutations/preflights/handshakes (`403`)
+- **PIN authentication** — phones authenticate via QR (`?c=PIN`) or rate-limited PIN entry receiving an `HttpOnly; SameSite=Lax` `droplan_sess` cookie
 
-> ⚠️ Do not run on untrusted public networks — there is no authentication in the MVP.
+> ⚠️ Traffic over the LAN uses plain HTTP/WS. Avoid running on untrusted public networks.
 
 ---
 

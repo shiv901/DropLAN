@@ -10,6 +10,7 @@ import {
 } from './free-ports.mjs';
 import { getCleanTargets, isSafeCleanTarget, runClean } from './clean.mjs';
 import { VERSION_PACKAGE_PATHS, isValidSemver, setWorkspaceVersions } from './version-set.mjs';
+import { createDevLaunchEnv } from './dev.mjs';
 import { getAppVersion } from '../packages/server/src/version.js';
 
 describe('scripts/free-ports.mjs', () => {
@@ -214,5 +215,19 @@ describe('scripts/version-set.mjs & getAppVersion', () => {
       if (prev === undefined) delete process.env['DROPLAN_APP_VERSION'];
       else process.env['DROPLAN_APP_VERSION'] = prev;
     }
+  });
+});
+
+describe('scripts/dev.mjs', () => {
+  it('generates a random 32-byte hex DROPLAN_LOCAL_SECRET and sets VITE_DEV_SERVER_URL without side effects', () => {
+    const envA = createDevLaunchEnv({ PATH: '/usr/bin' });
+    const envB = createDevLaunchEnv({ PATH: '/usr/bin' });
+    expect(envA['DROPLAN_LOCAL_SECRET']).toMatch(/^[a-f0-9]{64}$/);
+    expect(envB['DROPLAN_LOCAL_SECRET']).toMatch(/^[a-f0-9]{64}$/);
+    expect(envA['DROPLAN_LOCAL_SECRET']).not.toBe(envB['DROPLAN_LOCAL_SECRET']);
+    expect(envA['VITE_DEV_SERVER_URL']).toBe('http://127.0.0.1:5173');
+
+    const preserved = createDevLaunchEnv({ DROPLAN_LOCAL_SECRET: 'custom-secret' });
+    expect(preserved['DROPLAN_LOCAL_SECRET']).toBe('custom-secret');
   });
 });

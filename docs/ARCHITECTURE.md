@@ -92,9 +92,9 @@ Electron renderer ◀──IPC──── main.ts
 
 ## Key Invariants
 
-- **Electron renderer** connects to socket.io with `query: { type: 'renderer' }` → never counted in device badge, always trusted by auth middleware.
+- **Electron renderer** connects to socket.io with `query: { type: 'renderer' }` + `auth: { token }` matching `DROPLAN_LOCAL_SECRET` (retrieved from main via `app:getLocalSecret`) → never counted in device badge.
 - **Phone browsers** connect with `query: { type: 'phone' }` → must have valid session cookie; registered in `deviceStore`.
-- **Localhost** (`127.0.0.1`, `::1`, `::ffff:127.0.0.1`) is always trusted by `requireAuth` middleware — no cookie needed for Electron's own API calls.
+- **Loopback (`127.0.0.1`, `::1`, `::ffff:127.0.0.1`) requires `X-DropLAN-Token`** — bare loopback IPs are no longer trusted (`requireAuth` / `requireLocalAdmin`), and all HTTP/Socket.IO requests validate `Host` and `Origin`.
 - **`SESSION_CODE`** is generated once at server startup. It resets on every restart.
 - **`SERVER_PORT = 3000`** is a hardcoded constant in `main.ts` — `app:getServerInfo` returns `{ port: 3000 }` even if the Express server is not yet running. This means the React renderer's retry loop (`if (info?.port)`) can stop early if `sessionCode` arrives as `'0000'`. The `fetchSessionCode()` retry loop guards against this.
 - **In dev mode, Electron waits for Vite (5173) but NOT for Express (3000).** `waitForUrl(devUrl)` only polls Vite. Express usually starts first (it's faster), but there is no guarantee. If the renderer calls `app:getServerInfo` before Express is up, `fetchSessionCode()` will retry up to 20 times × 500ms before giving up.

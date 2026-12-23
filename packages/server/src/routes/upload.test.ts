@@ -541,4 +541,24 @@ describe('Upload Routes', () => {
       removeDeviceBySocket('sock-p9');
     }
   });
+
+  it('F-02 regression: handles malformed %ZZ percent-encoding in multipart filename without crashing', async () => {
+    const content = Buffer.from('malformed-percent-body');
+    const { boundary, body } = buildMultipart('bad%ZZname.txt', content);
+    const res = await dispatch(app, {
+      method: 'POST',
+      url: '/api/upload',
+      remoteIp: '192.168.1.50',
+      headers: {
+        'content-type': `multipart/form-data; boundary=${boundary}`,
+        'content-length': String(body.length),
+      },
+      body,
+    });
+    expect(res.status).toBe(200);
+    const uploaded = res.json()['uploaded'] as Array<{ name: string; size: number }>;
+    expect(uploaded).toHaveLength(1);
+    expect(uploaded[0]?.name).toBe('bad%ZZname.txt');
+    expect(uploaded[0]?.size).toBe(content.length);
+  });
 });

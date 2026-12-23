@@ -15,7 +15,7 @@
   ],
   "scripts": {
     "predev": "node scripts/free-ports.mjs 3000 5173",
-    "dev": "npm run build --workspace=packages/types && npm run build --workspace=packages/electron && npm run build --workspace=packages/server && concurrently -k -n server,client,electron -c green,cyan,magenta \"npm run dev --workspace=packages/server\" \"npm run dev --workspace=packages/client\" \"npm run dev --workspace=packages/electron\"",
+    "dev": "node scripts/dev.mjs",
     "build": "npm run build --workspaces --if-present",
     "clean": "node scripts/clean.mjs",
     "prepackage:mac": "npm run clean && npm run build",

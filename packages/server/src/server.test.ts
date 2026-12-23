@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { randomBytes } from 'crypto';
 import { IncomingMessage, ServerResponse, type Server as HttpServer } from 'http';
 import { PassThrough } from 'stream';
 import type { Socket } from 'net';
@@ -40,6 +41,9 @@ function callApp(
     for (const [k, v] of Object.entries(opts.headers ?? {})) {
       hdrs[k.toLowerCase()] = v;
     }
+    if (!('host' in hdrs)) {
+      hdrs['host'] = '127.0.0.1:3000';
+    }
     const bodyBuf = opts.body !== undefined ? Buffer.from(opts.body) : undefined;
     if (bodyBuf && !hdrs['content-length']) {
       hdrs['content-length'] = String(bodyBuf.length);
@@ -72,10 +76,13 @@ describe('Server Auth, QR Auto-Login & Browser UI', () => {
   let dir: string;
   let app: Express;
   let sessionCode: string;
+  let localSecret: string;
 
   beforeAll(async () => {
     dir = mkdtempSync(join(tmpdir(), 'droplan-server-test-'));
     process.env['DOWNLOAD_FOLDER'] = dir;
+    localSecret = randomBytes(32).toString('hex');
+    process.env['DROPLAN_LOCAL_SECRET'] = localSecret;
 
     const { createApp } = await import('./server.js');
     const { SESSION_CODE } = await import('./session.js');
@@ -88,6 +95,7 @@ describe('Server Auth, QR Auto-Login & Browser UI', () => {
   });
 
   afterAll(() => {
+    delete process.env['DROPLAN_LOCAL_SECRET'];
     rmSync(dir, { recursive: true, force: true });
   });
 
@@ -145,10 +153,18 @@ describe('Server Auth, QR Auto-Login & Browser UI', () => {
     });
     expect(remoteCode.status).toBe(403);
 
+    const localCodeNoSecret = await callApp(app, {
+      method: 'GET',
+      url: '/api/session-code',
+      remoteIp: '127.0.0.1',
+    });
+    expect(localCodeNoSecret.status).toBe(401);
+
     const localCode = await callApp(app, {
       method: 'GET',
       url: '/api/session-code',
       remoteIp: '127.0.0.1',
+      headers: { 'x-droplan-token': localSecret },
     });
     expect(localCode.status).toBe(200);
     expect(JSON.parse(localCode.body)).toEqual({ code: sessionCode });
@@ -242,6 +258,7 @@ describe('Server Auth, QR Auto-Login & Browser UI', () => {
           method: 'GET',
           url: '/api/devices',
           remoteIp: '127.0.0.1',
+          headers: { 'x-droplan-token': localSecret },
         })
       ).status
     ).toBe(200);
@@ -391,7 +408,7 @@ describe('Server Auth, QR Auto-Login & Browser UI', () => {
       method: 'POST',
       url: '/api/admin/set-ui-version',
       remoteIp: '127.0.0.1',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
       body: JSON.stringify({ uiVersion: 'v3' }),
     });
     expect(badVal.status).toBe(400);
@@ -400,7 +417,7 @@ describe('Server Auth, QR Auto-Login & Browser UI', () => {
       method: 'POST',
       url: '/api/admin/set-ui-version',
       remoteIp: '127.0.0.1',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
       body: JSON.stringify({ uiVersion: 'v2' }),
     });
     expect(setV2.status).toBe(200);
@@ -420,7 +437,7 @@ describe('Server Auth, QR Auto-Login & Browser UI', () => {
       method: 'POST',
       url: '/api/admin/set-ui-version',
       remoteIp: '127.0.0.1',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
       body: JSON.stringify({ uiVersion: 'v1' }),
     });
     expect(setV1.status).toBe(200);
@@ -438,7 +455,7 @@ describe('Server Auth, QR Auto-Login & Browser UI', () => {
       method: 'POST',
       url: '/api/admin/set-ui-version',
       remoteIp: '127.0.0.1',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
       body: JSON.stringify({ uiVersion: 'v2' }),
     });
 
@@ -478,6 +495,7 @@ describe('Server Auth, QR Auto-Login & Browser UI', () => {
     expect(indexHtml).toContain('messages-section');
     expect(indexHtml).toContain('/api/messages');
     expect(indexHtml).toContain('message:received');
+    expect(indexHtml).not.toContain('onclick="downloadFile');
     expect(indexHtml).toContain('messages:cleared');
     expect(indexHtml).toContain('copyTextToClipboard');
     expect(indexHtml).toContain('notify-toggle-btn');
@@ -809,5 +827,192 @@ describe('Server Auth, QR Auto-Login & Browser UI', () => {
       'Find the PIN in the DropLAN window on your Mac, or scan its QR code.'
     );
     expect(authHtml).not.toContain('fonts.googleapis.com');
+  });
+
+  it('F-01 integration: blocks cross-origin/DNS-rebinding probes, requires local secret on every loopback admin route, and fails closed when secret unset', async () => {
+    // 1. Audit probe reproduction: foreign Origin + foreign Host rejected cleanly with 421 and generic body
+    const rebindCode = await callApp(app, {
+      method: 'GET',
+      url: '/api/session-code',
+      remoteIp: '127.0.0.1',
+      headers: { host: 'evil.example:3000', origin: 'http://evil.example' },
+    });
+    expect(rebindCode.status).toBe(421);
+    expect(rebindCode.headers['access-control-allow-origin']).toBeUndefined();
+    expect(rebindCode.body).not.toContain('evil.example');
+    expect(rebindCode.body).not.toContain(sessionCode);
+
+    const rebindPush = await callApp(app, {
+      method: 'POST',
+      url: '/api/push',
+      remoteIp: '127.0.0.1',
+      headers: {
+        host: 'evil.example:3000',
+        origin: 'http://evil.example',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ filePaths: ['/etc/passwd'] }),
+    });
+    expect(rebindPush.status).toBe(421);
+
+    // 2. Foreign Origin with valid Host gets no CORS allow headers on OPTIONS / GET and 403 on preflight/mutations
+    const foreignOptions = await callApp(app, {
+      method: 'OPTIONS',
+      url: '/api/push',
+      remoteIp: '127.0.0.1',
+      headers: { host: '127.0.0.1:3000', origin: 'http://evil.example' },
+    });
+    expect(foreignOptions.status).toBe(403);
+    expect(foreignOptions.headers['access-control-allow-origin']).toBeUndefined();
+    expect(foreignOptions.headers['access-control-allow-headers']).toBeUndefined();
+
+    const foreignGetCode = await callApp(app, {
+      method: 'GET',
+      url: '/api/session-code',
+      remoteIp: '127.0.0.1',
+      headers: { host: '127.0.0.1:3000', origin: 'http://evil.example' },
+    });
+    expect(foreignGetCode.status).toBe(401);
+    expect(foreignGetCode.headers['access-control-allow-origin']).toBeUndefined();
+    expect(foreignGetCode.body).not.toContain(sessionCode);
+
+    const foreignPostPush = await callApp(app, {
+      method: 'POST',
+      url: '/api/push',
+      remoteIp: '127.0.0.1',
+      headers: {
+        host: '127.0.0.1:3000',
+        origin: 'http://evil.example',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ filePaths: ['/etc/passwd'] }),
+    });
+    expect(foreignPostPush.status).toBe(403);
+    expect(foreignPostPush.headers['access-control-allow-origin']).toBeUndefined();
+
+    // 3. Packaged renderer Origin: null / file:// over loopback gets Access-Control-Allow-Origin: null; off loopback rejected
+    const loopbackNullOrigin = await callApp(app, {
+      method: 'OPTIONS',
+      url: '/api/files',
+      remoteIp: '127.0.0.1',
+      headers: { host: '127.0.0.1:3000', origin: 'null' },
+    });
+    expect(loopbackNullOrigin.status).toBe(204);
+    expect(loopbackNullOrigin.headers['access-control-allow-origin']).toBe('null');
+    expect(loopbackNullOrigin.headers['vary']).toBe('Origin');
+
+    const loopbackFileOrigin = await callApp(app, {
+      method: 'GET',
+      url: '/api/health',
+      remoteIp: '127.0.0.1',
+      headers: { host: '127.0.0.1:3000', origin: 'file://' },
+    });
+    expect(loopbackFileOrigin.status).toBe(200);
+    expect(loopbackFileOrigin.headers['access-control-allow-origin']).toBe('null');
+
+    const remoteNullOrigin = await callApp(app, {
+      method: 'OPTIONS',
+      url: '/api/files',
+      remoteIp: '192.168.1.42',
+      headers: { host: '192.168.1.5:3000', origin: 'null' },
+    });
+    expect(remoteNullOrigin.status).toBe(403);
+    expect(remoteNullOrigin.headers['access-control-allow-origin']).toBeUndefined();
+
+    // 4. Every loopback-trusting route returns 401 without secret and works with valid secret
+    const loopbackTargets: Array<{
+      method: string;
+      url: string;
+      body?: string;
+      okStatuses: number[];
+    }> = [
+      { method: 'GET', url: '/api/session-code', okStatuses: [200] },
+      { method: 'GET', url: '/api/devices', okStatuses: [200] },
+      {
+        method: 'POST',
+        url: '/api/admin/set-download-folder',
+        body: JSON.stringify({ folder: dir }),
+        okStatuses: [200],
+      },
+      { method: 'GET', url: '/api/admin/ui-version', okStatuses: [200] },
+      {
+        method: 'POST',
+        url: '/api/admin/set-ui-version',
+        body: JSON.stringify({ uiVersion: 'v2' }),
+        okStatuses: [200],
+      },
+      { method: 'POST', url: '/api/shutdown', okStatuses: [401] }, // only tested unauthorized below
+      { method: 'DELETE', url: '/api/files/nonexistent', okStatuses: [404] },
+      {
+        method: 'POST',
+        url: '/api/push',
+        body: JSON.stringify({ filePaths: [] }),
+        okStatuses: [400],
+      },
+      { method: 'GET', url: '/api/pushes', okStatuses: [200] },
+      { method: 'DELETE', url: `/api/push/${'a'.repeat(48)}`, okStatuses: [404] },
+      { method: 'GET', url: '/api/files', okStatuses: [200] },
+      { method: 'GET', url: '/api/messages', okStatuses: [200] },
+      { method: 'DELETE', url: '/api/messages', okStatuses: [200] },
+    ];
+
+    for (const target of loopbackTargets) {
+      const noToken = await callApp(app, {
+        method: target.method,
+        url: target.url,
+        remoteIp: '127.0.0.1',
+        headers: target.body ? { 'content-type': 'application/json' } : undefined,
+        body: target.body,
+      });
+      expect(noToken.status).toBe(401);
+
+      const wrongToken = await callApp(app, {
+        method: target.method,
+        url: target.url,
+        remoteIp: '127.0.0.1',
+        headers: {
+          'x-droplan-token': 'wrong-secret',
+          ...(target.body ? { 'content-type': 'application/json' } : {}),
+        },
+        body: target.body,
+      });
+      expect(wrongToken.status).toBe(401);
+
+      if (target.url !== '/api/shutdown') {
+        const withToken = await callApp(app, {
+          method: target.method,
+          url: target.url,
+          remoteIp: '127.0.0.1',
+          headers: {
+            'x-droplan-token': localSecret,
+            ...(target.body ? { 'content-type': 'application/json' } : {}),
+          },
+          body: target.body,
+        });
+        expect(target.okStatuses).toContain(withToken.status);
+      }
+    }
+
+    // 5. Fail closed when DROPLAN_LOCAL_SECRET is unset
+    const saved = process.env['DROPLAN_LOCAL_SECRET'];
+    delete process.env['DROPLAN_LOCAL_SECRET'];
+    try {
+      const unsetRes = await callApp(app, {
+        method: 'GET',
+        url: '/api/session-code',
+        remoteIp: '127.0.0.1',
+      });
+      expect(unsetRes.status).toBe(401);
+
+      const unsetWithPriorSecret = await callApp(app, {
+        method: 'GET',
+        url: '/api/devices',
+        remoteIp: '127.0.0.1',
+        headers: { 'x-droplan-token': localSecret },
+      });
+      expect(unsetWithPriorSecret.status).toBe(401);
+    } finally {
+      process.env['DROPLAN_LOCAL_SECRET'] = saved;
+    }
   });
 });

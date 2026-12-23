@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { createServer, type Server as HttpServer } from 'http';
+import { randomBytes } from 'crypto';
+import { createServer, request as httpRequest, type Server as HttpServer } from 'http';
 import { Server as SocketIOServer } from 'socket.io';
 import { io as connectSocket, type Socket as ClientSocket } from 'socket.io-client';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
@@ -13,16 +14,26 @@ function parseCookies(res: Response): string {
 
 function connectClient(
   baseUrl: string,
-  opts: { type: 'renderer' | 'phone'; cookie?: string; ua?: string }
+  opts: {
+    type: 'renderer' | 'phone';
+    cookie?: string;
+    ua?: string;
+    token?: string;
+    origin?: string;
+    host?: string;
+  }
 ): Promise<ClientSocket> {
   return new Promise((resolve, reject) => {
     const headers: Record<string, string> = {};
     if (opts.cookie) headers['Cookie'] = opts.cookie;
     if (opts.ua) headers['User-Agent'] = opts.ua;
+    if (opts.origin) headers['Origin'] = opts.origin;
+    if (opts.host) headers['Host'] = opts.host;
 
     const sock = connectSocket(baseUrl, {
       transports: ['polling', 'websocket'],
       query: { type: opts.type },
+      auth: opts.token !== undefined ? { token: opts.token } : undefined,
       extraHeaders: headers,
       reconnection: false,
     });
@@ -38,13 +49,17 @@ describe('End-to-End Real Server, Socket.IO & Edge-Case Flows', () => {
   let ioServer: SocketIOServer;
   let baseUrl: string;
   let pin: string;
+  let localSecret: string;
 
   beforeAll(async () => {
     dlDir = mkdtempSync(join(tmpdir(), 'droplan-e2e-dl-'));
     srcDir = mkdtempSync(join(tmpdir(), 'droplan-e2e-src-'));
     process.env['DOWNLOAD_FOLDER'] = dlDir;
+    localSecret = randomBytes(32).toString('hex');
+    process.env['DROPLAN_LOCAL_SECRET'] = localSecret;
 
-    const { createApp, attachSocketHandlers } = await import('./server.js');
+    const { createApp, attachSocketHandlers, createSocketAllowRequest } =
+      await import('./server.js');
     const { SESSION_CODE } = await import('./session.js');
     const { setUploadDir } = await import('./routes/upload.js');
     setUploadDir(dlDir);
@@ -52,10 +67,12 @@ describe('End-to-End Real Server, Socket.IO & Edge-Case Flows', () => {
 
     let handler: ((req: never, res: never) => void) | null = null;
     httpServer = createServer((req, res) => handler?.(req as never, res as never));
-    ioServer = new SocketIOServer(httpServer, { cors: { origin: '*', methods: ['GET', 'POST'] } });
+    ioServer = new SocketIOServer(httpServer, {
+      allowRequest: createSocketAllowRequest(httpServer),
+    });
     const app = createApp(ioServer, httpServer);
     handler = app as unknown as (req: never, res: never) => void;
-    attachSocketHandlers(ioServer);
+    attachSocketHandlers(ioServer, httpServer);
 
     await new Promise<void>((resolve) => {
       httpServer.listen(0, '127.0.0.1', () => resolve());
@@ -65,6 +82,7 @@ describe('End-to-End Real Server, Socket.IO & Edge-Case Flows', () => {
   });
 
   afterAll(async () => {
+    delete process.env['DROPLAN_LOCAL_SECRET'];
     await new Promise<void>((resolve) => {
       ioServer.close(() => {
         httpServer.close(() => resolve());
@@ -97,7 +115,7 @@ describe('End-to-End Real Server, Socket.IO & Edge-Case Flows', () => {
     const cookieB = parseCookies(authB);
 
     // 2. Real Socket.IO connections: renderer + unauthenticated phone (not counted) + multi-tab Phone A + Phone B
-    const renderer = await connectClient(baseUrl, { type: 'renderer' });
+    const renderer = await connectClient(baseUrl, { type: 'renderer', token: localSecret });
     const unauthPhone = await connectClient(baseUrl, { type: 'phone' });
     const phoneATab1 = await connectClient(baseUrl, {
       type: 'phone',
@@ -113,7 +131,9 @@ describe('End-to-End Real Server, Socket.IO & Edge-Case Flows', () => {
     await new Promise((r) => setTimeout(r, 80));
 
     let devices = (
-      (await (await fetch(`${baseUrl}/api/devices`)).json()) as {
+      (await (
+        await fetch(`${baseUrl}/api/devices`, { headers: { 'x-droplan-token': localSecret } })
+      ).json()) as {
         devices: Array<{ id: string; name: string }>;
       }
     ).devices;
@@ -127,7 +147,9 @@ describe('End-to-End Real Server, Socket.IO & Edge-Case Flows', () => {
     phoneATab2.disconnect();
     await new Promise((r) => setTimeout(r, 60));
     devices = (
-      (await (await fetch(`${baseUrl}/api/devices`)).json()) as {
+      (await (
+        await fetch(`${baseUrl}/api/devices`, { headers: { 'x-droplan-token': localSecret } })
+      ).json()) as {
         devices: Array<{ id: string; name: string }>;
       }
     ).devices;
@@ -146,7 +168,9 @@ describe('End-to-End Real Server, Socket.IO & Edge-Case Flows', () => {
       body: fd,
     });
     expect(upRes.status).toBe(200);
-    const filesBody = (await (await fetch(`${baseUrl}/api/files`)).json()) as {
+    const filesBody = (await (
+      await fetch(`${baseUrl}/api/files`, { headers: { 'x-droplan-token': localSecret } })
+    ).json()) as {
       files: Array<{ id: string; name: string }>;
     };
     const uploaded = filesBody.files.find((f) => f.name.includes('evil-name.txt'));
@@ -262,14 +286,14 @@ describe('End-to-End Real Server, Socket.IO & Edge-Case Flows', () => {
 
     const badTarget = await fetch(`${baseUrl}/api/push`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
       body: JSON.stringify({ filePaths: [srcFile], targetDeviceId: 'nonexistent-device' }),
     });
     expect(badTarget.status).toBe(404);
 
     const pushAll = await fetch(`${baseUrl}/api/push`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
       body: JSON.stringify({ filePaths: [srcFile], targetDeviceId: 'all' }),
     });
     expect(pushAll.status).toBe(200);
@@ -289,15 +313,21 @@ describe('End-to-End Real Server, Socket.IO & Edge-Case Flows', () => {
     const cancelledPromise = new Promise<{ token: string }>((resolve) => {
       phoneATab1.once('push:cancelled', resolve);
     });
-    const revokeRes = await fetch(`${baseUrl}/api/push/${token}`, { method: 'DELETE' });
+    const revokeRes = await fetch(`${baseUrl}/api/push/${token}`, {
+      method: 'DELETE',
+      headers: { 'x-droplan-token': localSecret },
+    });
     expect(revokeRes.status).toBe(200);
     expect((await cancelledPromise).token).toBe(token);
-    expect((await fetch(`${baseUrl}/api/push/${token}`)).status).toBe(404);
+    expect(
+      (await fetch(`${baseUrl}/api/push/${token}`, { headers: { 'x-droplan-token': localSecret } }))
+        .status
+    ).toBe(404);
 
     // 6. Messages edge cases: >64KB rejected, duplicate ID idempotent, real Socket.IO delivery to renderer & target
     const tooBig = await fetch(`${baseUrl}/api/messages`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
       body: JSON.stringify({ text: '🚀'.repeat(20000), targetDeviceId: 'all' }),
     });
     expect(tooBig.status).toBe(400);
@@ -310,13 +340,13 @@ describe('End-to-End Real Server, Socket.IO & Edge-Case Flows', () => {
     const fixedId = 'e2e-msg-idempotent-1';
     const sendTargetA = await fetch(`${baseUrl}/api/messages`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
       body: JSON.stringify({ id: fixedId, text: 'only-for-A', targetDeviceId: devA?.id }),
     });
     expect(sendTargetA.status).toBe(200);
     await fetch(`${baseUrl}/api/messages`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
       body: JSON.stringify({ id: fixedId, text: 'only-for-A', targetDeviceId: devA?.id }),
     });
     await new Promise((r) => setTimeout(r, 80));
@@ -335,7 +365,7 @@ describe('End-to-End Real Server, Socket.IO & Edge-Case Flows', () => {
       (
         await fetch(`${baseUrl}/api/admin/set-ui-version`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
           body: JSON.stringify({ uiVersion: 'v1' }),
         })
       ).status
@@ -347,7 +377,7 @@ describe('End-to-End Real Server, Socket.IO & Edge-Case Flows', () => {
       (
         await fetch(`${baseUrl}/api/admin/set-ui-version`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
           body: JSON.stringify({ uiVersion: 'v2' }),
         })
       ).status
@@ -358,7 +388,9 @@ describe('End-to-End Real Server, Socket.IO & Edge-Case Flows', () => {
     // Connected devices remained alive throughout UI switch
     expect(
       (
-        (await (await fetch(`${baseUrl}/api/devices`)).json()) as {
+        (await (
+          await fetch(`${baseUrl}/api/devices`, { headers: { 'x-droplan-token': localSecret } })
+        ).json()) as {
           devices: Array<{ id: string }>;
         }
       ).devices
@@ -387,13 +419,15 @@ describe('End-to-End Real Server, Socket.IO & Edge-Case Flows', () => {
     const cookieA = parseCookies(authA);
     const cookieB = parseCookies(authB);
 
-    const renderer = await connectClient(baseUrl, { type: 'renderer' });
+    const renderer = await connectClient(baseUrl, { type: 'renderer', token: localSecret });
     const phoneA = await connectClient(baseUrl, { type: 'phone', cookie: cookieA, ua: 'iPhone' });
     const phoneB = await connectClient(baseUrl, { type: 'phone', cookie: cookieB, ua: 'Android' });
     await new Promise((r) => setTimeout(r, 80));
 
     const devices = (
-      (await (await fetch(`${baseUrl}/api/devices`)).json()) as {
+      (await (
+        await fetch(`${baseUrl}/api/devices`, { headers: { 'x-droplan-token': localSecret } })
+      ).json()) as {
         devices: Array<{ id: string; name: string }>;
       }
     ).devices;
@@ -474,7 +508,9 @@ describe('End-to-End Real Server, Socket.IO & Edge-Case Flows', () => {
     expect(pAChunk['deviceId']).toBeUndefined();
 
     // Trash registryOnly=1 preserves disk file; standard DELETE removes disk file; unknown ID -> 404
-    const filesJson = (await (await fetch(`${baseUrl}/api/files`)).json()) as {
+    const filesJson = (await (
+      await fetch(`${baseUrl}/api/files`, { headers: { 'x-droplan-token': localSecret } })
+    ).json()) as {
       files: Array<{ id: string; name: string; diskPath?: string }>;
     };
     const firstDup = filesJson.files.find((f) => f.id === rPayload['id']);
@@ -486,19 +522,33 @@ describe('End-to-End Real Server, Socket.IO & Edge-Case Flows', () => {
       renderer.once('file:removed', resolve);
     });
     expect(
-      (await fetch(`${baseUrl}/api/files/${firstDup?.id}?registryOnly=1`, { method: 'DELETE' }))
-        .status
+      (
+        await fetch(`${baseUrl}/api/files/${firstDup?.id}?registryOnly=1`, {
+          method: 'DELETE',
+          headers: { 'x-droplan-token': localSecret },
+        })
+      ).status
     ).toBe(200);
     expect((await removedEv).id).toBe(firstDup?.id);
     expect(firstDup?.diskPath && existsSync(firstDup.diskPath)).toBe(true);
 
     expect(
-      (await fetch(`${baseUrl}/api/files/${secondDup?.id}`, { method: 'DELETE' })).status
+      (
+        await fetch(`${baseUrl}/api/files/${secondDup?.id}`, {
+          method: 'DELETE',
+          headers: { 'x-droplan-token': localSecret },
+        })
+      ).status
     ).toBe(200);
     expect(secondDup?.diskPath && existsSync(secondDup.diskPath)).toBe(false);
-    expect((await fetch(`${baseUrl}/api/files/does-not-exist`, { method: 'DELETE' })).status).toBe(
-      404
-    );
+    expect(
+      (
+        await fetch(`${baseUrl}/api/files/does-not-exist`, {
+          method: 'DELETE',
+          headers: { 'x-droplan-token': localSecret },
+        })
+      ).status
+    ).toBe(404);
 
     // Folder change with pre-existing disk seed emits files:reset with no attribution
     const altDir = mkdtempSync(join(tmpdir(), 'droplan-e2e-alt-'));
@@ -512,7 +562,7 @@ describe('End-to-End Real Server, Socket.IO & Edge-Case Flows', () => {
       (
         await fetch(`${baseUrl}/api/admin/set-download-folder`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
           body: JSON.stringify({ folder: altDir }),
         })
       ).status
@@ -525,7 +575,7 @@ describe('End-to-End Real Server, Socket.IO & Edge-Case Flows', () => {
     // Restore original download directory
     await fetch(`${baseUrl}/api/admin/set-download-folder`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
       body: JSON.stringify({ folder: dlDir }),
     });
     rmSync(altDir, { recursive: true, force: true });
@@ -550,13 +600,15 @@ describe('End-to-End Real Server, Socket.IO & Edge-Case Flows', () => {
     const cookieA = parseCookies(authA);
     const cookieB = parseCookies(authB);
 
-    const renderer = await connectClient(baseUrl, { type: 'renderer' });
+    const renderer = await connectClient(baseUrl, { type: 'renderer', token: localSecret });
     const phoneA = await connectClient(baseUrl, { type: 'phone', cookie: cookieA, ua: 'iPhone' });
     const phoneB = await connectClient(baseUrl, { type: 'phone', cookie: cookieB, ua: 'Android' });
     await new Promise((r) => setTimeout(r, 80));
 
     const devices = (
-      (await (await fetch(`${baseUrl}/api/devices`)).json()) as {
+      (await (
+        await fetch(`${baseUrl}/api/devices`, { headers: { 'x-droplan-token': localSecret } })
+      ).json()) as {
         devices: Array<{ id: string; name: string }>;
       }
     ).devices;
@@ -566,11 +618,17 @@ describe('End-to-End Real Server, Socket.IO & Edge-Case Flows', () => {
     // Folder push rejected with 400; malformed push token rejected with 404
     const dirPush = await fetch(`${baseUrl}/api/push`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
       body: JSON.stringify({ filePaths: [srcDir], targetDeviceId: devA?.id }),
     });
     expect(dirPush.status).toBe(400);
-    expect((await fetch(`${baseUrl}/api/push/not-a-valid-token`)).status).toBe(404);
+    expect(
+      (
+        await fetch(`${baseUrl}/api/push/not-a-valid-token`, {
+          headers: { 'x-droplan-token': localSecret },
+        })
+      ).status
+    ).toBe(404);
 
     // Device-targeted push only notifies Phone A, lists on /api/pushes, emits progress/status to renderer only
     const targetedFile = join(srcDir, 'only-a.txt');
@@ -594,13 +652,15 @@ describe('End-to-End Real Server, Socket.IO & Edge-Case Flows', () => {
 
     const pushRes = await fetch(`${baseUrl}/api/push`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
       body: JSON.stringify({ filePaths: [targetedFile], targetDeviceId: devA?.id }),
     });
     expect(pushRes.status).toBe(200);
     const { token } = await phoneAGotPush;
 
-    const listPushes = (await (await fetch(`${baseUrl}/api/pushes`)).json()) as {
+    const listPushes = (await (
+      await fetch(`${baseUrl}/api/pushes`, { headers: { 'x-droplan-token': localSecret } })
+    ).json()) as {
       pushes: Array<{ token: string }>;
     };
     expect(listPushes.pushes.some((p) => p.token === token)).toBe(true);
@@ -625,7 +685,7 @@ describe('End-to-End Real Server, Socket.IO & Edge-Case Flows', () => {
       (
         await fetch(`${baseUrl}/api/messages`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
           body: JSON.stringify({ text: '   ', targetDeviceId: 'all' }),
         })
       ).status
@@ -635,7 +695,7 @@ describe('End-to-End Real Server, Socket.IO & Edge-Case Flows', () => {
       (
         await fetch(`${baseUrl}/api/messages`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
           body: JSON.stringify({ text: 'hi', targetDeviceId: 'offline-device-id' }),
         })
       ).status
@@ -644,9 +704,18 @@ describe('End-to-End Real Server, Socket.IO & Edge-Case Flows', () => {
     const clearedEv = new Promise<void>((resolve) => {
       renderer.once('messages:cleared', () => resolve());
     });
-    expect((await fetch(`${baseUrl}/api/messages`, { method: 'DELETE' })).status).toBe(200);
+    expect(
+      (
+        await fetch(`${baseUrl}/api/messages`, {
+          method: 'DELETE',
+          headers: { 'x-droplan-token': localSecret },
+        })
+      ).status
+    ).toBe(200);
     await clearedEv;
-    const emptyMsgs = (await (await fetch(`${baseUrl}/api/messages`)).json()) as {
+    const emptyMsgs = (await (
+      await fetch(`${baseUrl}/api/messages`, { headers: { 'x-droplan-token': localSecret } })
+    ).json()) as {
       messages: unknown[];
     };
     expect(emptyMsgs.messages).toHaveLength(0);
@@ -658,11 +727,81 @@ describe('End-to-End Real Server, Socket.IO & Edge-Case Flows', () => {
 
     const noPhonesMsg = await fetch(`${baseUrl}/api/messages`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
       body: JSON.stringify({ text: 'nobody home', targetDeviceId: 'all' }),
     });
     expect(noPhonesMsg.status).toBe(409);
 
     renderer.disconnect();
+  });
+
+  it('F-01 Socket.IO security: rejects renderer without/wrong/unset secret and rejects foreign Origin or Host handshakes', async () => {
+    await expect(connectClient(baseUrl, { type: 'renderer' })).rejects.toThrow(/Unauthorized/i);
+    await expect(
+      connectClient(baseUrl, { type: 'renderer', token: 'wrong-secret' })
+    ).rejects.toThrow(/Unauthorized/i);
+
+    await expect(
+      connectClient(baseUrl, {
+        type: 'renderer',
+        token: localSecret,
+        origin: 'http://evil.example',
+      })
+    ).rejects.toThrow();
+
+    // Send raw Engine.IO HTTP handshake with spoofed Host header (socket.io-client's XHR strips Host)
+    const badHostStatus = await new Promise<number>((resolve, reject) => {
+      const target = new URL(baseUrl);
+      const req = httpRequest(
+        {
+          hostname: '127.0.0.1',
+          port: Number(target.port),
+          path: '/socket.io/?EIO=4&transport=polling&type=renderer',
+          method: 'GET',
+          headers: { Host: `evil.example:${target.port}` },
+        },
+        (res) => {
+          res.resume();
+          resolve(res.statusCode ?? 0);
+        }
+      );
+      req.on('error', reject);
+      req.end();
+    });
+    expect(badHostStatus).toBe(421);
+
+    // Raw Engine.IO handshake with foreign Origin is also rejected by allowRequest (403/400)
+    const badOriginStatus = await new Promise<number>((resolve, reject) => {
+      const target = new URL(baseUrl);
+      const req = httpRequest(
+        {
+          hostname: '127.0.0.1',
+          port: Number(target.port),
+          path: '/socket.io/?EIO=4&transport=polling&type=phone',
+          method: 'GET',
+          headers: { Origin: 'http://evil.example' },
+        },
+        (res) => {
+          res.resume();
+          resolve(res.statusCode ?? 0);
+        }
+      );
+      req.on('error', reject);
+      req.end();
+    });
+    expect(badOriginStatus).toBeGreaterThanOrEqual(400);
+    expect(badOriginStatus).toBeLessThan(500);
+
+    // Fail closed when DROPLAN_LOCAL_SECRET is unset
+    const saved = process.env['DROPLAN_LOCAL_SECRET'];
+    delete process.env['DROPLAN_LOCAL_SECRET'];
+    try {
+      await expect(connectClient(baseUrl, { type: 'renderer' })).rejects.toThrow(/Unauthorized/i);
+      await expect(
+        connectClient(baseUrl, { type: 'renderer', token: localSecret })
+      ).rejects.toThrow(/Unauthorized/i);
+    } finally {
+      process.env['DROPLAN_LOCAL_SECRET'] = saved;
+    }
   });
 });

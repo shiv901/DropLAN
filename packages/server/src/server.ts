@@ -1,5 +1,6 @@
 import express, { type Express, type Request, type Response } from 'express';
-import { createServer, type Server as HttpServer } from 'http';
+import { createServer, type IncomingMessage, type Server as HttpServer } from 'http';
+import { hostname as osHostname } from 'os';
 import { Server as SocketIOServer } from 'socket.io';
 import { join, dirname } from 'path';
 import { existsSync } from 'fs';
@@ -34,7 +35,17 @@ import {
   recordAuthFailure,
   resetAuthFailures,
 } from './session.js';
-import { isLocalhost, requireAuth } from './middleware/requireAuth.js';
+import { requireAuth } from './middleware/requireAuth.js';
+import {
+  getConfiguredLocalSecret,
+  isLocalhost,
+  isValidLocalSecret,
+  LOCAL_SECRET_HEADER,
+  normalizeDevOrigin,
+  requireLocalAdmin,
+  validateHostHeader,
+  validateOrigin,
+} from './security/localAccess.js';
 import { AUTH_PHONES_ROOM, RENDERER_ROOM, emitToRooms } from './utils/socketRooms.js';
 import {
   registerDevice,
@@ -54,11 +65,97 @@ function setSessionCookies(res: Response, sessionToken: string, deviceId: string
   ]);
 }
 
+function getServerExpectedPort(httpServer?: HttpServer): number {
+  const addr = typeof httpServer?.address === 'function' ? httpServer.address() : null;
+  if (addr && typeof addr === 'object' && typeof addr.port === 'number' && addr.port > 0) {
+    return addr.port;
+  }
+  return config.server.port;
+}
+
+/**
+ * Shared HTTP Host & Origin enforcement for both Express and Engine.IO polling.
+ * Returns true if the request may continue (after writing any terminal 421/403/204 response).
+ */
+function applyHostAndOriginGuard(
+  req: IncomingMessage & { ip?: string; socket?: IncomingMessage['socket'] },
+  res: {
+    statusCode: number;
+    setHeader: (name: string, value: string) => void;
+    end: (chunk?: string) => void;
+  },
+  expectedPort: number,
+  allowedMethods: string
+): boolean {
+  const mdnsHost = osHostname();
+  const hostCheck = validateHostHeader(req.headers.host, {
+    expectedPort,
+    mdnsHostname: mdnsHost,
+  });
+  if (!hostCheck.valid) {
+    res.statusCode = 421;
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ error: 'Misdirected Request' }));
+    return false;
+  }
+
+  const remoteIp = req.ip ?? req.socket?.remoteAddress;
+  const originCheck = validateOrigin({
+    origin: req.headers.origin,
+    hostHeader: req.headers.host,
+    remoteIp,
+    expectedPort,
+    mdnsHostname: mdnsHost,
+    devOrigin: normalizeDevOrigin(process.env['VITE_DEV_SERVER_URL']),
+  });
+
+  if (req.method === 'OPTIONS') {
+    if (!req.headers.origin || !originCheck.allowedForNonGet) {
+      res.statusCode = 403;
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ error: 'Forbidden' }));
+      return false;
+    }
+    if (originCheck.corsOrigin !== null) {
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Origin', originCheck.corsOrigin);
+      res.setHeader('Access-Control-Allow-Methods', allowedMethods);
+      res.setHeader('Access-Control-Allow-Headers', `Content-Type, ${LOCAL_SECRET_HEADER}`);
+    }
+    res.statusCode = 204;
+    res.end();
+    return false;
+  }
+
+  const isSafeMethod = req.method === 'GET' || req.method === 'HEAD';
+  if (req.headers.origin && !isSafeMethod && !originCheck.allowedForNonGet) {
+    res.statusCode = 403;
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ error: 'Forbidden' }));
+    return false;
+  }
+
+  if (originCheck.corsOrigin !== null) {
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Origin', originCheck.corsOrigin);
+    res.setHeader('Access-Control-Allow-Methods', allowedMethods);
+    res.setHeader('Access-Control-Allow-Headers', `Content-Type, ${LOCAL_SECRET_HEADER}`);
+  }
+
+  return true;
+}
+
 /**
  * Initialize Express server with all routes and Socket.IO
  */
 export function createApp(io: SocketIOServer, httpServer: HttpServer): Express {
   const app = express();
+
+  if (!getConfiguredLocalSecret()) {
+    logger.warn(
+      'DROPLAN_LOCAL_SECRET is not configured — failing closed for local admin routes and renderer sockets'
+    );
+  }
 
   // Ensure upload directory exists, clean stale temp chunks, seed from disk, then watch
   ensureUploadDir();
@@ -70,17 +167,20 @@ export function createApp(io: SocketIOServer, httpServer: HttpServer): Express {
   app.use(express.json());
   app.use(express.urlencoded({ extended: true }));
 
-  // CORS for local network access
+  // Host header allowlist + scoped Origin/CORS enforcement (no wildcard CORS)
   app.use((req: Request, res: Response, next) => {
-    res.header('Access-Control-Allow-Origin', '*');
-    res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, PATCH, OPTIONS');
-    res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization');
-    res.header('Accept-Ranges', 'bytes');
-    if (req.method === 'OPTIONS') {
-      res.sendStatus(200);
-    } else {
-      next();
+    res.setHeader('Accept-Ranges', 'bytes');
+    if (
+      !applyHostAndOriginGuard(
+        req,
+        res,
+        getServerExpectedPort(httpServer),
+        'GET, POST, PUT, DELETE, PATCH, OPTIONS'
+      )
+    ) {
+      return;
     }
+    next();
   });
 
   // ── Public endpoints (no auth required) ──────────────────────────────────
@@ -90,10 +190,9 @@ export function createApp(io: SocketIOServer, httpServer: HttpServer): Express {
     res.json({ status: 'ok', timestamp: new Date().toISOString() });
   });
 
-  // Session code — localhost only (Electron main fetches this to display PIN)
+  // Session code — localhost + valid per-launch secret only
   app.get('/api/session-code', (req: Request, res: Response) => {
-    if (!isLocalhost(req.ip)) {
-      res.status(403).json({ error: 'Forbidden' });
+    if (!requireLocalAdmin(req, res)) {
       return;
     }
     res.json({ code: SESSION_CODE });
@@ -151,20 +250,18 @@ export function createApp(io: SocketIOServer, httpServer: HttpServer): Express {
   app.use('/api', createPushRouter(io));
   app.use('/api', createMessagesRouter(io));
 
-  // Connected devices list — Electron only (localhost-only)
+  // Connected devices list — Electron only (localhost + valid per-launch secret)
   app.get('/api/devices', (req: Request, res: Response) => {
-    if (!isLocalhost(req.ip)) {
-      res.status(403).json({ error: 'Forbidden' });
+    if (!requireLocalAdmin(req, res)) {
       return;
     }
     res.json({ devices: listDevices() });
   });
 
   // Live folder change — Electron calls this when user changes download folder in Settings.
-  // Localhost-only. Updates upload dir + reseeds file list + rewatches without restart.
+  // Localhost + valid per-launch secret only. Updates upload dir + reseeds file list + rewatches without restart.
   app.post('/api/admin/set-download-folder', (req: Request, res: Response) => {
-    if (!isLocalhost(req.ip)) {
-      res.status(403).json({ error: 'Forbidden' });
+    if (!requireLocalAdmin(req, res)) {
       return;
     }
 
@@ -180,10 +277,9 @@ export function createApp(io: SocketIOServer, httpServer: HttpServer): Express {
     logger.info(`Download folder changed to: ${folder}`);
   });
 
-  // Graceful shutdown — Electron only (localhost-only)
+  // Graceful shutdown — Electron only (localhost + valid per-launch secret)
   app.post('/api/shutdown', (req: Request, res: Response) => {
-    if (!isLocalhost(req.ip)) {
-      res.status(403).json({ error: 'Forbidden' });
+    if (!requireLocalAdmin(req, res)) {
       return;
     }
     res.json({ ok: true });
@@ -205,16 +301,14 @@ export function createApp(io: SocketIOServer, httpServer: HttpServer): Express {
   let activeUiVersion: 'v1' | 'v2' = process.env['UI_VERSION'] === 'v1' ? 'v1' : 'v2';
 
   app.get('/api/admin/ui-version', (req: Request, res: Response) => {
-    if (!isLocalhost(req.ip)) {
-      res.status(403).json({ error: 'Forbidden' });
+    if (!requireLocalAdmin(req, res)) {
       return;
     }
     res.json({ uiVersion: activeUiVersion });
   });
 
   app.post('/api/admin/set-ui-version', (req: Request, res: Response) => {
-    if (!isLocalhost(req.ip)) {
-      res.status(403).json({ error: 'Forbidden' });
+    if (!requireLocalAdmin(req, res)) {
       return;
     }
     const { uiVersion } = (req.body ?? {}) as { uiVersion?: string };
@@ -318,8 +412,54 @@ export function createApp(io: SocketIOServer, httpServer: HttpServer): Express {
  *   server-level 'upgrade' event (WebSocket) and by overriding the request handler internally
  *   for /socket.io/* paths — Express never sees those requests.
  */
+/** Socket.IO `allowRequest` hook enforcing Host header allowlist and Origin policy on handshakes */
+export function createSocketAllowRequest(httpServer: HttpServer) {
+  return (
+    req: IncomingMessage,
+    callback: (err: string | null | undefined, success: boolean) => void
+  ): void => {
+    const expectedPort = getServerExpectedPort(httpServer);
+    const mdnsHost = osHostname();
+    const hostCheck = validateHostHeader(req.headers.host, {
+      expectedPort,
+      mdnsHostname: mdnsHost,
+    });
+    if (!hostCheck.valid) {
+      callback('Forbidden', false);
+      return;
+    }
+
+    const originCheck = validateOrigin({
+      origin: req.headers.origin,
+      hostHeader: req.headers.host,
+      remoteIp: req.socket?.remoteAddress,
+      expectedPort,
+      mdnsHostname: mdnsHost,
+      devOrigin: normalizeDevOrigin(process.env['VITE_DEV_SERVER_URL']),
+    });
+    if (req.headers.origin !== undefined && !originCheck.allowedForNonGet) {
+      callback('Forbidden', false);
+      return;
+    }
+
+    callback(null, true);
+  };
+}
+
 /** Attach DropLAN Socket.IO auth middleware and connection handlers */
-export function attachSocketHandlers(io: SocketIOServer): void {
+export function attachSocketHandlers(io: SocketIOServer, httpServer?: HttpServer): void {
+  // Scope Engine.IO polling CORS/Host headers to match Express (no wildcard CORS)
+  if (io.engine && typeof io.engine.use === 'function') {
+    io.engine.use((req: IncomingMessage, res: Response, next: () => void) => {
+      if (
+        !applyHostAndOriginGuard(req, res, getServerExpectedPort(httpServer), 'GET, POST, OPTIONS')
+      ) {
+        return;
+      }
+      next();
+    });
+  }
+
   // Socket.IO auth middleware — phone sockets are accepted at socket level.
   // Device registration is gated on session cookie in the connection handler.
   // Unauthenticated phones can receive broadcast events (server:stopping etc.)
@@ -327,11 +467,14 @@ export function attachSocketHandlers(io: SocketIOServer): void {
   io.use((socket, next) => {
     const clientType = socket.handshake.query['type'] as string | undefined;
 
-    // Electron renderer is only trusted from loopback
+    // Electron renderer requires both loopback IP AND valid per-launch secret
     if (clientType === 'renderer') {
-      if (isLocalhost(socket.handshake.address)) return next();
+      const providedToken = (socket.handshake.auth as { token?: unknown } | undefined)?.['token'];
+      if (isLocalhost(socket.handshake.address) && isValidLocalSecret(providedToken)) {
+        return next();
+      }
       logger.warn(
-        `Socket rejected (non-local renderer): ${socket.id} (${socket.handshake.address})`
+        `Socket rejected (unauthorized renderer): ${socket.id} (${socket.handshake.address})`
       );
       next(new Error('Unauthorized'));
       return;
@@ -351,7 +494,11 @@ export function attachSocketHandlers(io: SocketIOServer): void {
   // Connection handler — register/unregister devices & join scoped rooms
   io.on('connection', (socket) => {
     const clientType = socket.handshake.query['type'] as string | undefined;
-    const isRenderer = clientType === 'renderer' && isLocalhost(socket.handshake.address);
+    const providedToken = (socket.handshake.auth as { token?: unknown } | undefined)?.['token'];
+    const isRenderer =
+      clientType === 'renderer' &&
+      isLocalhost(socket.handshake.address) &&
+      isValidLocalSecret(providedToken);
     const isPhone = clientType === 'phone';
 
     logger.info(`Client connected: ${socket.id} (type=${clientType ?? 'unknown'})`);
@@ -423,9 +570,9 @@ export async function startServer(): Promise<{
   server.keepAliveTimeout = 65_000;
   server.headersTimeout = 66_000;
 
-  // Socket.IO — attaches to the HTTP server
+  // Socket.IO — attaches to the HTTP server with Host + Origin validation
   const io = new SocketIOServer(server, {
-    cors: { origin: '*', methods: ['GET', 'POST'] },
+    allowRequest: createSocketAllowRequest(server),
   });
 
   // Build the real Express app (needs io for emitting socket events in routes)
@@ -434,7 +581,7 @@ export async function startServer(): Promise<{
   // Swap in the real handler — from this point all non-socket.io HTTP requests go to Express
   handler = app;
 
-  attachSocketHandlers(io);
+  attachSocketHandlers(io, server);
 
   return new Promise((resolve, reject) => {
     server.listen(config.server.port, '0.0.0.0', () => {

@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { randomBytes } from 'crypto';
 import express, { type Express } from 'express';
 import { IncomingMessage, ServerResponse } from 'http';
 import { PassThrough } from 'stream';
@@ -90,10 +91,13 @@ function dispatch(
 describe('Messages API', () => {
   let app: Express;
   let events: EmittedEvent[];
+  let localSecret: string;
   const socketsToCleanup: string[] = [];
 
   beforeEach(() => {
     clearMessages();
+    localSecret = randomBytes(32).toString('hex');
+    process.env['DROPLAN_LOCAL_SECRET'] = localSecret;
     const mock = createMockIo();
     events = mock.events;
     app = express();
@@ -102,6 +106,7 @@ describe('Messages API', () => {
   });
 
   afterEach(() => {
+    delete process.env['DROPLAN_LOCAL_SECRET'];
     while (socketsToCleanup.length > 0) {
       const sid = socketsToCleanup.pop();
       if (sid) removeDeviceBySocket(sid);
@@ -114,7 +119,7 @@ describe('Messages API', () => {
       method: 'POST',
       url: '/api/messages',
       remoteIp: '127.0.0.1',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
       body: JSON.stringify({ text: '   \n\t ' }),
     });
     expect(emptyRes.status).toBe(400);
@@ -124,7 +129,7 @@ describe('Messages API', () => {
       method: 'POST',
       url: '/api/messages',
       remoteIp: '127.0.0.1',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
       body: JSON.stringify({ text: oversize }),
     });
     expect(overRes.status).toBe(400);
@@ -135,7 +140,7 @@ describe('Messages API', () => {
       method: 'POST',
       url: '/api/messages',
       remoteIp: '127.0.0.1',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
       body: JSON.stringify({ text: 'hello' }),
     });
     expect(noPhoneRes.status).toBe(409);
@@ -147,7 +152,7 @@ describe('Messages API', () => {
       method: 'POST',
       url: '/api/messages',
       remoteIp: '127.0.0.1',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
       body: JSON.stringify({ text: 'hello', targetDeviceId: 'dev-missing' }),
     });
     expect(offlineRes.status).toBe(404);
@@ -166,7 +171,7 @@ describe('Messages API', () => {
       method: 'POST',
       url: '/api/messages',
       remoteIp: '127.0.0.1',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
       body: JSON.stringify({ id: msgId, text: 'secret for A', targetDeviceId: 'dev-a' }),
     });
     expect(sendA.status).toBe(200);
@@ -179,7 +184,7 @@ describe('Messages API', () => {
       method: 'POST',
       url: '/api/messages',
       remoteIp: '127.0.0.1',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
       body: JSON.stringify({ id: msgId, text: 'secret for A', targetDeviceId: 'dev-a' }),
     });
     expect(dupA.status).toBe(200);
@@ -201,7 +206,7 @@ describe('Messages API', () => {
       method: 'POST',
       url: '/api/messages',
       remoteIp: '127.0.0.1',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
       body: JSON.stringify({ text: 'broadcast', targetDeviceId: 'all' }),
     });
     expect(bcast.status).toBe(200);
@@ -226,16 +231,25 @@ describe('Messages API', () => {
     const textsB = (listB.json()['messages'] as SharedMessage[]).map((m) => m.text);
     expect(textsB).toEqual(['broadcast', 'from B to Mac']);
 
+    // Loopback without local secret does NOT get Mac message view
+    const bareLoopback = await dispatch(app, {
+      method: 'GET',
+      url: '/api/messages',
+      remoteIp: '127.0.0.1',
+    });
+    expect(bareLoopback.json()['messages'] as SharedMessage[]).toHaveLength(0);
+
     // Mac sees all 3 messages (newest first)
     const listMac = await dispatch(app, {
       method: 'GET',
       url: '/api/messages',
       remoteIp: '127.0.0.1',
+      headers: { 'x-droplan-token': localSecret },
     });
     expect(listMac.json()['messages'] as SharedMessage[]).toHaveLength(3);
   });
 
-  it('caps message history at 100 items and restricts DELETE to localhost', async () => {
+  it('caps message history at 100 items and restricts DELETE to localhost with valid secret', async () => {
     const tok = createSession('dev-c');
     registerDevice('sock-c', 'iPhone', 'dev-c');
     socketsToCleanup.push('sock-c');
@@ -245,7 +259,7 @@ describe('Messages API', () => {
         method: 'POST',
         url: '/api/messages',
         remoteIp: '127.0.0.1',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
         body: JSON.stringify({ text: `msg-${i}`, targetDeviceId: 'dev-c' }),
       });
       expect(res.status).toBe(200);
@@ -255,6 +269,7 @@ describe('Messages API', () => {
       method: 'GET',
       url: '/api/messages',
       remoteIp: '127.0.0.1',
+      headers: { 'x-droplan-token': localSecret },
     });
     const msgs = listMac.json()['messages'] as SharedMessage[];
     expect(msgs).toHaveLength(100);
@@ -268,10 +283,18 @@ describe('Messages API', () => {
     });
     expect(remoteDelete.status).toBe(403);
 
+    const loopbackNoSecretDelete = await dispatch(app, {
+      method: 'DELETE',
+      url: '/api/messages',
+      remoteIp: '127.0.0.1',
+    });
+    expect(loopbackNoSecretDelete.status).toBe(401);
+
     const localDelete = await dispatch(app, {
       method: 'DELETE',
       url: '/api/messages',
       remoteIp: '127.0.0.1',
+      headers: { 'x-droplan-token': localSecret },
     });
     expect(localDelete.status).toBe(200);
     expect(events.some((e) => e.event === 'messages:cleared')).toBe(true);

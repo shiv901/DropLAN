@@ -8,7 +8,9 @@ const dlDir = mkdtempSync(join(tmpdir(), 'droplan-pw-dl-'));
 const srcDir = mkdtempSync(join(tmpdir(), 'droplan-pw-src-'));
 process.env['DOWNLOAD_FOLDER'] = dlDir;
 
-const { createApp, attachSocketHandlers } = await import('../dist/server/server.js');
+const { createApp, attachSocketHandlers, createSocketAllowRequest } = await import(
+  '../dist/server/server.js'
+);
 const { SESSION_CODE } = await import('../dist/server/session.js');
 const { setUploadDir } = await import('../dist/server/routes/upload.js');
 const { clearPushOffers } = await import('../dist/server/store/pushStore.js');
@@ -27,11 +29,11 @@ const httpServer = createServer((req, res) => {
 });
 
 const ioServer = new SocketIOServer(httpServer, {
-  cors: { origin: '*', methods: ['GET', 'POST'] },
+  allowRequest: createSocketAllowRequest(httpServer),
 });
 const app = createApp(ioServer, httpServer);
 handler = app;
-attachSocketHandlers(ioServer);
+attachSocketHandlers(ioServer, httpServer);
 
 function shutdown() {
   ioServer.close(() => {

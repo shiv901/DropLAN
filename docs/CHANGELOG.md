@@ -4,6 +4,21 @@ All notable changes in chronological order. Most recent first.
 
 ---
 
+## [Unreleased] — Security Fix Batch 1 (`F-01`, `F-02`, `F-03`)
+
+### Security & Fixes
+
+- **Locked Down Loopback Trust, Host Allowlist & Scoped Origin/CORS Policy (`F-01`, `security/localAccess.ts`, `server.ts`, `requireAuth.ts`, `routes/*`, `main.ts`, `security.ts`, `localAuth.ts`, `scripts/dev.mjs`)**:
+  - Replaced bare loopback IP trust (`isLocalhost`) across all routes (`requireLocalAdmin` / `isAuthorizedLocalRequest`) and Socket.IO `type=renderer` handshakes with a 32-byte per-launch random secret (`DROPLAN_LOCAL_SECRET`, sent in `X-DropLAN-Token` / `auth.token` and verified via SHA-256 `crypto.timingSafeEqual`; returns generic `401` on loopback without secret and fails closed if unset).
+  - Enforced strict HTTP & Socket.IO `Host` allowlist (`IPv4`/`IPv6` literal, `localhost`, or `<os.hostname()>.local` at listening port; `421` on mismatch without reflecting Host/Origin/PIN/paths).
+  - Removed wildcard `Access-Control-Allow-Origin: *` and Socket.IO `cors: { origin: '*' }`; added `createSocketAllowRequest` + Engine.IO Host/Origin middleware so same-origin phones receive zero CORS headers, foreign origins get `403` with no CORS headers on preflight/mutations/sockets, and loopback `null`/`file://` receives `Access-Control-Allow-Origin: null` (or exact `VITE_DEV_SERVER_URL` in dev).
+  - Delivered the secret from Electron `main.ts` to `utilityProcess.fork` (or via `scripts/dev.mjs` in dev, never printed or written to files) and via `app:getLocalSecret` IPC gated by `isAuthorizedLocalSecretCaller` strictly to `mainWindow.webContents.mainFrame` at the app URL; renderer refreshes on load and Socket.IO reconnect without storing on `window.electron`.
+- **Multipart Filename Crash Guard (`F-02`, `routes/upload.ts`)**: Wrapped `decodeURIComponent(match[1])` at line 247 in `try/catch`, falling back to raw header text and `sanitizeName()` (confirmed zero other unguarded `decodeURI*` calls in `packages/`).
+- **V1 Phone UI Stored XSS Fix (`F-03`, `browser-ui/index.html`)**: Explicit V1-freeze exception replacing inline `onclick="downloadFile(...)"` and file-name HTML interpolation in `renderFiles` / `createUploadEntry` with DOM elements, `.textContent`, `.title`, `.dataset`, and `addEventListener`.
+- **Tests & Docs (`localAccess.test.ts`, `security.test.ts`, `scripts.test.ts`, `upload.test.ts`, `server.test.ts`, `e2e.test.ts`, `e2e/security-batch1.spec.ts`, `docs/AUDIT.md`, `docs/TODO.md`)**: Added unit, server integration, Socket.IO, and Playwright E2E regression coverage across all three findings and documented **Zero-CORS renderer transport (Option 2)** in `TODO.md`.
+
+---
+
 ## [0.16.1] — 2026-12-22 — Mac Transfers Row Menu & Card Cleanup (`main`)
 
 ### Added & Changed

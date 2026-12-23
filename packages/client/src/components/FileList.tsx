@@ -21,6 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import { FileTypeIcon } from './FileTypeIcon';
+import { localFetch } from '../utils/localAuth';
 
 const THUMB_EXTS = new Set([
   'png',
@@ -287,7 +288,7 @@ export function FileList({
 
   const fetchFiles = useCallback(async () => {
     try {
-      const res = await fetch(`${baseUrl}/api/files`);
+      const res = await localFetch(`${baseUrl}/api/files`);
       const data = (await res.json()) as { files: ReceivedFile[] };
       setFiles(data.files ?? []);
     } catch {
@@ -359,7 +360,7 @@ export function FileList({
       }
     }
     const qs = useTrashIpc ? '?registryOnly=1' : '';
-    const res = await fetch(`${baseUrl}/api/files/${target.id}${qs}`, { method: 'DELETE' });
+    const res = await localFetch(`${baseUrl}/api/files/${target.id}${qs}`, { method: 'DELETE' });
     if (!res.ok) {
       const body = (await res.json().catch(() => ({}))) as { error?: string };
       return { ok: false, error: body.error ?? `HTTP ${res.status}` };

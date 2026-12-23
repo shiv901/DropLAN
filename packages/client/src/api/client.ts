@@ -1,4 +1,5 @@
 import axios, { type AxiosInstance } from 'axios';
+import { getLocalSecret, LOCAL_SECRET_HEADER } from '../utils/localAuth';
 
 /**
  * API client for communicating with the backend server
@@ -14,6 +15,13 @@ class ApiClient {
         'Content-Type': 'application/json',
       },
       timeout: 30000,
+    });
+    this.client.interceptors.request.use(async (config) => {
+      const token = await getLocalSecret();
+      if (token) {
+        config.headers.set(LOCAL_SECRET_HEADER, token);
+      }
+      return config;
     });
   }
 

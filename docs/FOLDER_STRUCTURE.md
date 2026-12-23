@@ -12,7 +12,9 @@ droplan/
 │   │   │   ├── config.ts          ← port from env
 │   │   │   ├── logger.ts          ← structured console logger
 │   │   │   ├── middleware/
-│   │   │   │   └── requireAuth.ts ← cookie validation; localhost exempt
+│   │   │   │   └── requireAuth.ts ← cookie validation & per-launch local secret check
+│   │   │   ├── security/
+│   │   │   │   └── localAccess.ts ← timing-safe secret, Host allowlist & Origin/CORS validators
 │   │   │   ├── routes/
 │   │   │   │   ├── upload.ts      ← POST /api/upload (multer, progress tracking)
 │   │   │   │   ├── files.ts       ← GET /api/files, GET /api/files/:id/download, DELETE
@@ -41,6 +43,7 @@ droplan/
 │   │   │   │   └── useActivityFeed.ts      ← normalized newest-first V2 Transfers selector, grouping & filters
 │   │   │   ├── utils/
 │   │   │   │   ├── fileActions.ts          ← shared Trash delete, reveal & Finder actions
+│   │   │   │   ├── localAuth.ts            ← IPC app:getLocalSecret fetcher + X-DropLAN-Token localFetch wrapper
 │   │   │   │   ├── targetResolver.ts       ← shared device target resolution (0/1/many)
 │   │   │   │   ├── time.ts                 ← relative timestamps, ETA & day separators
 │   │   │   │   └── url.ts                  ← safe http/https URL detection for text rows
@@ -94,10 +97,11 @@ droplan/
 │   ├── client/
 │   └── electron/
 │
-├── e2e/                           ← Playwright E2E tests (mobile browsers + Electron)
+├── e2e/                           ← Playwright E2E tests (mobile browsers + Electron + security)
 │   ├── push-groups.spec.ts        ← Phone V2 push/upload grouping, clock expiry, reconnect, download flows
-│   └── mac-transfers.spec.ts      ← Mac V2 Transfers feed, alignment, groups, Composer, QR timers, IPC & restart
-├── playwright.config.ts           ← Playwright mobile Chromium/WebKit + Electron projects
+│   ├── mac-transfers.spec.ts      ← Mac V2 Transfers feed, alignment, groups, Composer, QR timers, IPC & restart
+│   └── security-batch1.spec.ts    ← Hostile cross-origin attack, F-02 bad-% upload & F-03 V1 XSS regression
+├── playwright.config.ts           ← Playwright mobile Chromium/WebKit, Electron & security projects
 ├── build/                         ← electron-builder output (.dmg, .app)
 ├── package.json                   ← workspace root; dev/build/package scripts
 └── tsconfig.json                  ← base TS config

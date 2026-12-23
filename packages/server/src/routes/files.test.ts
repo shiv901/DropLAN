@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { randomBytes } from 'crypto';
 import express, { type Express } from 'express';
 import { IncomingMessage, ServerResponse } from 'http';
 import { PassThrough } from 'stream';
@@ -17,7 +18,7 @@ import {
 
 function dispatch(
   app: Express,
-  opts: { method: string; url: string; remoteIp?: string }
+  opts: { method: string; url: string; remoteIp?: string; headers?: Record<string, string> }
 ): Promise<{ status: number; json: () => Record<string, unknown> }> {
   return new Promise((resolve) => {
     const reqSock = new PassThrough() as unknown as Socket;
@@ -29,7 +30,11 @@ function dispatch(
     const req = new IncomingMessage(reqSock);
     req.method = opts.method;
     req.url = opts.url;
-    req.headers = {};
+    const hdrs: Record<string, string> = {};
+    for (const [k, v] of Object.entries(opts.headers ?? {})) {
+      hdrs[k.toLowerCase()] = v;
+    }
+    req.headers = hdrs;
 
     const res = new ServerResponse(req);
     res.assignSocket(resSock as unknown as Socket);
@@ -50,23 +55,27 @@ function dispatch(
 describe('Files Route Attribution & Privacy', () => {
   let app: Express;
   let dir: string;
+  let localSecret: string;
 
   beforeEach(() => {
     for (const f of listFiles()) removeFile(f.id);
+    localSecret = randomBytes(32).toString('hex');
+    process.env['DROPLAN_LOCAL_SECRET'] = localSecret;
     dir = mkdtempSync(join(tmpdir(), 'droplan-files-test-'));
     app = express();
     app.use('/api', createFilesRouter());
   });
 
   afterEach(() => {
+    delete process.env['DROPLAN_LOCAL_SECRET'];
     for (const f of listFiles()) removeFile(f.id);
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it('includes deviceId/deviceName/diskPath for localhost and strips them for phones', async () => {
+  it('includes deviceId/deviceName/diskPath for authorized localhost and strips them for phones and unauthenticated loopback', async () => {
     const diskPath = join(dir, 'photo.jpg');
     writeFileSync(diskPath, 'img');
-    registerFile({
+    const reg = registerFile({
       name: 'photo.jpg',
       size: 3,
       diskPath,
@@ -78,6 +87,7 @@ describe('Files Route Attribution & Privacy', () => {
       method: 'GET',
       url: '/api/files',
       remoteIp: '127.0.0.1',
+      headers: { 'x-droplan-token': localSecret },
     });
     expect(localRes.status).toBe(200);
     const localFiles = localRes.json()['files'] as Array<Record<string, unknown>>;
@@ -88,6 +98,24 @@ describe('Files Route Attribution & Privacy', () => {
       deviceId: 'dev-iphone-1',
       deviceName: 'iPhone',
     });
+
+    // Loopback without local secret gets stripped view and 401 on DELETE
+    const bareLoopbackFiles = await dispatch(app, {
+      method: 'GET',
+      url: '/api/files',
+      remoteIp: '127.0.0.1',
+    });
+    expect(bareLoopbackFiles.status).toBe(200);
+    const stripped = bareLoopbackFiles.json()['files'] as Array<Record<string, unknown>>;
+    expect(stripped[0]?.['deviceId']).toBeUndefined();
+    expect(stripped[0]?.['diskPath']).toBeUndefined();
+
+    const bareLoopbackDelete = await dispatch(app, {
+      method: 'DELETE',
+      url: `/api/files/${reg.id}`,
+      remoteIp: '127.0.0.1',
+    });
+    expect(bareLoopbackDelete.status).toBe(401);
 
     const phoneRes = await dispatch(app, {
       method: 'GET',
@@ -111,6 +139,7 @@ describe('Files Route Attribution & Privacy', () => {
       method: 'GET',
       url: '/api/files',
       remoteIp: '127.0.0.1',
+      headers: { 'x-droplan-token': localSecret },
     });
     const files = localRes.json()['files'] as Array<Record<string, unknown>>;
     expect(files[0]?.['name']).toBe('dropped.txt');

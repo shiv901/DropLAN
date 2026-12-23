@@ -34,5 +34,12 @@ export default defineConfig({
       name: 'electron-mac',
       testMatch: /mac-transfers\.spec\.ts/,
     },
+    {
+      name: 'security',
+      testMatch: /security-batch1\.spec\.ts/,
+      use: {
+        ...devices['Desktop Chrome'],
+      },
+    },
   ],
 });

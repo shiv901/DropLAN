@@ -21,7 +21,7 @@ npm run e2e:install  # one-time Playwright browser install (chromium + webkit)
 npm run dev
 ```
 
-`npm run dev` builds `packages/types`, `packages/electron`, and `packages/server`, then runs `concurrently -k` with color-coded `[server]`, `[client]`, and `[electron]` processes (exiting cleanly kills all children):
+`npm run dev` executes `node scripts/dev.mjs`, which builds `packages/types`, `packages/electron`, and `packages/server`, generates a fresh 32-byte per-launch `DROPLAN_LOCAL_SECRET` (never printed or written to disk), and exports `DROPLAN_LOCAL_SECRET` + `VITE_DEV_SERVER_URL=http://127.0.0.1:5173` into `concurrently -k` with color-coded `[server]`, `[client]`, and `[electron]` processes (exiting cleanly kills all children):
 
 - Express file server on port `3000`
 - Vite dev server on port `5173`
@@ -83,13 +83,14 @@ xattr -cr /Applications/DropLAN.app
 
 ## Environment Variables
 
-| Variable              | Default         | Used by                                                           |
-| --------------------- | --------------- | ----------------------------------------------------------------- |
-| `SERVER_PORT`         | `3000`          | `packages/electron/src/main.ts`                                   |
-| `PORT`                | `3000`          | `packages/server/src/config.ts`                                   |
-| `DROPLAN_APP_VERSION` | (from Electron) | `packages/server/src/version.ts` (packaged `utilityProcess` env)  |
-| `DROPLAN_USER_DATA`   | (Electron app)  | `packages/electron/src/main.ts` (E2E isolated `userData` profile) |
-| `VITE_DEV_SERVER_URL` | (unset in prod) | Electron: if set, loads Vite URL instead of built bundle          |
+| Variable               | Default          | Used by                                                                                    |
+| ---------------------- | ---------------- | ------------------------------------------------------------------------------------------ |
+| `SERVER_PORT`          | `3000`           | `packages/electron/src/main.ts`                                                            |
+| `PORT`                 | `3000`           | `packages/server/src/config.ts`                                                            |
+| `DROPLAN_LOCAL_SECRET` | (32-byte random) | Per-launch secret generated in `main.ts` / `scripts/dev.mjs` (`X-DropLAN-Token`)           |
+| `DROPLAN_APP_VERSION`  | (from Electron)  | `packages/server/src/version.ts` (packaged `utilityProcess` env)                           |
+| `DROPLAN_USER_DATA`    | (Electron app)   | `packages/electron/src/main.ts` (E2E isolated `userData` profile)                          |
+| `VITE_DEV_SERVER_URL`  | (unset in prod)  | Electron + server (`dev.mjs` sets `http://127.0.0.1:5173` for dev CORS/frame allowlisting) |
 
 ## Download Folder
 

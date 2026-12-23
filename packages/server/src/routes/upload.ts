@@ -29,7 +29,7 @@ import {
 } from '../store/fileStore.js';
 import { getDevice, inferDeviceName } from '../store/deviceStore.js';
 import { AUTH_PHONES_ROOM, RENDERER_ROOM, emitToRooms } from '../utils/socketRooms.js';
-import { isLocalhost } from '../middleware/requireAuth.js';
+import { isAuthorizedLocalRequest } from '../security/localAccess.js';
 import { resolveCookieDeviceId } from '../session.js';
 import { logger } from '../logger.js';
 import type { Server as SocketIOServer } from 'socket.io';
@@ -82,7 +82,7 @@ interface ChunkSession {
 }
 
 function isChunkOwner(req: Request, session: ChunkSession): boolean {
-  if (isLocalhost(req.ip) || !session.ownerDeviceId) return true;
+  if (isAuthorizedLocalRequest(req) || !session.ownerDeviceId) return true;
   return resolveCookieDeviceId(req.headers.cookie) === session.ownerDeviceId;
 }
 
@@ -244,7 +244,15 @@ function trackProgress(
         headerParsed = true;
         const header = chunk.toString('utf8', 0, Math.min(chunk.length, 512));
         const match = /filename="([^"]+)"/.exec(header);
-        if (match?.[1]) filename = decodeURIComponent(match[1]);
+        if (match?.[1]) {
+          let decoded = match[1];
+          try {
+            decoded = decodeURIComponent(match[1]);
+          } catch {
+            decoded = match[1];
+          }
+          filename = sanitizeName(decoded);
+        }
       }
 
       const now = Date.now();

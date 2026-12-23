@@ -1,3 +1,5 @@
+import { localFetch } from './localAuth';
+
 export interface FileDeleteTarget {
   id: string;
   name: string;
@@ -37,7 +39,7 @@ export async function trashAndRemoveOne(
 
   try {
     const qs = useTrashIpc ? '?registryOnly=1' : '';
-    const res = await fetch(`${baseUrl}/api/files/${target.id}${qs}`, { method: 'DELETE' });
+    const res = await localFetch(`${baseUrl}/api/files/${target.id}${qs}`, { method: 'DELETE' });
     if (!res.ok) {
       const body = (await res.json().catch(() => ({}))) as { error?: string };
       return { ok: false, error: body.error ?? `HTTP ${res.status}` };

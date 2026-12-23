@@ -24,6 +24,8 @@ export interface IpcInvokeChannels {
   'app:getVersion': void;
   'app:openDevTools': void;
   'app:getServerInfo': void;
+  /** Retrieve per-launch local API/socket secret (strictly restricted to main window main frame) */
+  'app:getLocalSecret': void;
   /** Reveal a file in macOS Finder — arg is the absolute disk path */
   'app:revealFile': string;
   /** Open ~/Downloads/DropLAN in Finder */

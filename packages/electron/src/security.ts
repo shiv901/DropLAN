@@ -14,6 +14,7 @@ const ALLOWED_INVOKE_CHANNELS: Set<keyof IpcInvokeChannels> = new Set([
   'app:getVersion',
   'app:openDevTools',
   'app:getServerInfo',
+  'app:getLocalSecret',
   'app:revealFile',
   'app:openDownloadFolder',
   'app:notify',
@@ -72,4 +73,68 @@ export function getAllowedChannels(): {
     invoke: Array.from(ALLOWED_INVOKE_CHANNELS),
     send: Array.from(ALLOWED_SEND_CHANNELS),
   };
+}
+
+export interface LocalSecretCallerCheck {
+  hasMainWindow: boolean;
+  mainWindowDestroyed: boolean;
+  senderId: number | undefined;
+  mainWebContentsId: number | undefined;
+  hasSenderFrame: boolean;
+  senderFrameEqualsMainFrame: boolean;
+  senderFrameUrl: string | undefined;
+  devOrigin?: string;
+  expectedClientFileUrl?: string;
+}
+
+/**
+ * Authorize callers of `app:getLocalSecret`:
+ * restricts access exclusively to the main window's active main frame at the app's own URL.
+ * Rejects child windows, subframes/iframes, and unexpected origins or file paths.
+ */
+export function isAuthorizedLocalSecretCaller(input: LocalSecretCallerCheck): boolean {
+  if (!input.hasMainWindow || input.mainWindowDestroyed) {
+    return false;
+  }
+  if (input.senderId === undefined || input.senderId !== input.mainWebContentsId) {
+    return false;
+  }
+  if (!input.hasSenderFrame || !input.senderFrameEqualsMainFrame || !input.senderFrameUrl) {
+    return false;
+  }
+
+  let frameUrl: URL;
+  try {
+    frameUrl = new URL(input.senderFrameUrl);
+  } catch {
+    return false;
+  }
+
+  if (input.devOrigin) {
+    try {
+      const expectedDev = new URL(input.devOrigin);
+      return (
+        (frameUrl.protocol === 'http:' || frameUrl.protocol === 'https:') &&
+        frameUrl.origin.toLowerCase() === expectedDev.origin.toLowerCase()
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  if (input.expectedClientFileUrl) {
+    try {
+      const expectedFile = new URL(input.expectedClientFileUrl);
+      return (
+        frameUrl.protocol === 'file:' &&
+        expectedFile.protocol === 'file:' &&
+        frameUrl.pathname === expectedFile.pathname &&
+        frameUrl.search === ''
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  return false;
 }

@@ -2,7 +2,7 @@ import { Router, type Request, type Response } from 'express';
 import { existsSync } from 'fs';
 import type { Server as SocketIOServer } from 'socket.io';
 import type { PushProgressEvent, PushStatusEvent } from '@droplan/types';
-import { isLocalhost } from '../middleware/requireAuth.js';
+import { isAuthorizedLocalRequest, requireLocalAdmin } from '../security/localAccess.js';
 import { resolveCookieDeviceId } from '../session.js';
 import { getDevice, getDeviceSockets, listDevices } from '../store/deviceStore.js';
 import {
@@ -42,8 +42,7 @@ export function createPushRouter(io: SocketIOServer): Router {
   const router = Router();
 
   router.post('/push', (req: Request, res: Response) => {
-    if (!isLocalhost(req.ip)) {
-      res.status(403).json({ error: 'Forbidden' });
+    if (!requireLocalAdmin(req, res)) {
       return;
     }
 
@@ -88,8 +87,7 @@ export function createPushRouter(io: SocketIOServer): Router {
   });
 
   router.get('/pushes', (req: Request, res: Response) => {
-    if (!isLocalhost(req.ip)) {
-      res.status(403).json({ error: 'Forbidden' });
+    if (!requireLocalAdmin(req, res)) {
       return;
     }
     res.json({ pushes: listActivePushes() });
@@ -116,7 +114,7 @@ export function createPushRouter(io: SocketIOServer): Router {
 
     const deviceId = resolveCookieDeviceId(req.headers.cookie);
     if (
-      !isLocalhost(req.ip) &&
+      !isAuthorizedLocalRequest(req) &&
       offer.targetDeviceId !== 'all' &&
       deviceId !== offer.targetDeviceId
     ) {
@@ -171,8 +169,7 @@ export function createPushRouter(io: SocketIOServer): Router {
   });
 
   router.delete('/push/:token', (req: Request, res: Response) => {
-    if (!isLocalhost(req.ip)) {
-      res.status(403).json({ error: 'Forbidden' });
+    if (!requireLocalAdmin(req, res)) {
       return;
     }
     const token = req.params['token'] ?? '';

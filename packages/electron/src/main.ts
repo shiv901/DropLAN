@@ -21,11 +21,14 @@ import {
 } from 'electron';
 import { basename, extname, join } from 'path';
 import { get as httpGet } from 'http';
+import { randomBytes } from 'crypto';
 import { networkInterfaces, hostname, homedir } from 'os';
 import { readFileSync, writeFileSync, mkdirSync, realpathSync, statSync, existsSync } from 'fs';
+import { pathToFileURL } from 'url';
 import QRCode from 'qrcode';
 import type { ServerStatusMessage, ServerInfo, AppSettings } from '@droplan/types';
 import { openSafeExternalUrl } from './externalUrl';
+import { isAuthorizedLocalSecretCaller } from './security';
 
 let mainWindow: BrowserWindow | null = null;
 let powerSaveId: number | null = null;
@@ -79,6 +82,26 @@ function setPowerSaveMode(mode: 'off' | 'sharing' | 'transfer'): void {
 
 /** Port where the Express server is running (set via env or default 3000) */
 const SERVER_PORT = parseInt(process.env['SERVER_PORT'] ?? '3000', 10);
+
+/**
+ * Per-app-launch local authentication secret shared with the server subprocess
+ * and the main renderer window only. Rotates strictly on app restart; never logged.
+ */
+const LOCAL_SECRET =
+  process.env['DROPLAN_LOCAL_SECRET'] && process.env['DROPLAN_LOCAL_SECRET'].length > 0
+    ? process.env['DROPLAN_LOCAL_SECRET']
+    : randomBytes(32).toString('hex');
+
+function getExpectedClientFilePath(): string {
+  const candidate = app.isPackaged
+    ? join(process.resourcesPath, 'client', 'index.html')
+    : join(__dirname, '..', '..', 'packages', 'client', 'dist', 'index.html');
+  try {
+    return existsSync(candidate) ? realpathSync(candidate) : candidate;
+  } catch {
+    return candidate;
+  }
+}
 
 /* ------------------------------------------------------------------ */
 /*  Settings persistence                                                 */
@@ -175,20 +198,24 @@ async function fetchSessionCode(): Promise<string> {
     new Promise((resolve) => {
       // Use 127.0.0.1 explicitly — 'localhost' on macOS resolves to ::1 (IPv6)
       // but the server binds to 0.0.0.0 (IPv4 only), causing ECONNREFUSED.
-      const req = httpGet(`http://127.0.0.1:${SERVER_PORT}/api/session-code`, (res) => {
-        let data = '';
-        res.on('data', (chunk: Buffer) => {
-          data += chunk.toString();
-        });
-        res.on('end', () => {
-          try {
-            const parsed = JSON.parse(data) as { code?: string };
-            resolve(/^\d{4,6}$/.test(parsed.code ?? '') ? (parsed.code as string) : '');
-          } catch {
-            resolve('');
-          }
-        });
-      });
+      const req = httpGet(
+        `http://127.0.0.1:${SERVER_PORT}/api/session-code`,
+        { headers: { 'x-droplan-token': LOCAL_SECRET } },
+        (res) => {
+          let data = '';
+          res.on('data', (chunk: Buffer) => {
+            data += chunk.toString();
+          });
+          res.on('end', () => {
+            try {
+              const parsed = JSON.parse(data) as { code?: string };
+              resolve(/^\d{4,6}$/.test(parsed.code ?? '') ? (parsed.code as string) : '');
+            } catch {
+              resolve('');
+            }
+          });
+        }
+      );
       req.on('error', () => resolve(''));
       req.setTimeout(800, () => {
         req.destroy();
@@ -250,10 +277,7 @@ async function createWindow(): Promise<void> {
     mainWindow.webContents.openDevTools({ mode: 'detach' });
   } else {
     // extraResources puts the client build at Resources/client/
-    const clientIndex = app.isPackaged
-      ? join(process.resourcesPath, 'client', 'index.html')
-      : join(__dirname, '..', '..', 'packages', 'client', 'dist', 'index.html');
-    void mainWindow.loadFile(clientIndex);
+    void mainWindow.loadFile(getExpectedClientFilePath());
   }
 
   mainWindow.on('closed', () => {
@@ -307,6 +331,27 @@ function setupIpcHandlers(): void {
 
   ipcMain.handle('app:getVersion', () => {
     return app.getVersion();
+  });
+
+  ipcMain.handle('app:getLocalSecret', (event): string => {
+    const win = mainWindow;
+    const devUrl = process.env['VITE_DEV_SERVER_URL'];
+    const expectedFileUrl = devUrl ? undefined : pathToFileURL(getExpectedClientFilePath()).href;
+    const authorized = isAuthorizedLocalSecretCaller({
+      hasMainWindow: Boolean(win),
+      mainWindowDestroyed: Boolean(win?.isDestroyed()),
+      senderId: event.sender?.id,
+      mainWebContentsId: win?.webContents?.id,
+      hasSenderFrame: Boolean(event.senderFrame),
+      senderFrameEqualsMainFrame: Boolean(win && event.senderFrame === win.webContents.mainFrame),
+      senderFrameUrl: event.senderFrame?.url,
+      devOrigin: devUrl,
+      expectedClientFileUrl: expectedFileUrl,
+    });
+    if (!authorized) {
+      throw new Error('Unauthorized IPC caller');
+    }
+    return LOCAL_SECRET;
   });
 
   ipcMain.handle('app:openDevTools', () => {
@@ -579,7 +624,10 @@ function setupIpcHandlers(): void {
         try {
           await fetch(`http://127.0.0.1:${SERVER_PORT}/api/admin/set-download-folder`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+              'Content-Type': 'application/json',
+              'x-droplan-token': LOCAL_SECRET,
+            },
             body: JSON.stringify({ folder: patch.downloadFolder }),
           });
         } catch {
@@ -592,7 +640,10 @@ function setupIpcHandlers(): void {
         try {
           await fetch(`http://127.0.0.1:${SERVER_PORT}/api/admin/set-ui-version`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+              'Content-Type': 'application/json',
+              'x-droplan-token': LOCAL_SECRET,
+            },
             body: JSON.stringify({ uiVersion: patch.uiVersion }),
           });
         } catch {
@@ -660,6 +711,7 @@ async function startProductionServer(): Promise<void> {
       PIN_LENGTH: String(settings.pinLength),
       UI_VERSION: settings.uiVersion,
       DROPLAN_APP_VERSION: app.getVersion(),
+      DROPLAN_LOCAL_SECRET: LOCAL_SECRET,
     },
     stdio: 'pipe',
   });

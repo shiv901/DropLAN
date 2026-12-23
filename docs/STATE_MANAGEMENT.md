@@ -117,6 +117,7 @@ All V2 phone state lives in memory for the lifetime of the browser tab (closing 
 
 ```ts
 'app:getServerInfo'      → ServerInfo
+'app:getLocalSecret'     → string   (per-launch loopback auth token; strictly main window main frame only)
 'app:revealFile'         → void     (opens file in default app via shell.openPath)
 'app:showItemInFolder'   → void     (highlights file in macOS Finder)
 'app:openDownloadFolder' → void

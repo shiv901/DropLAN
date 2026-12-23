@@ -1090,19 +1090,43 @@
         }
 
         const dlSvg = svgEl('<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>', 17);
-        container.innerHTML = files
-          .map(
-            (f) => `
-          <div class="file-item" onclick="downloadFile('${f.id}', '${escHtml(f.name)}')">
-            <span class="file-icon">${fileIcon(f.name)}</span>
-            <div class="file-info">
-              <div class="file-name">${escHtml(f.name)}</div>
-              <div class="file-meta">${formatBytes(f.size)} · ${formatDate(f.receivedAt)}</div>
-            </div>
-            <span class="download-icon">${dlSvg}</span>
-          </div>`
-          )
-          .join('');
+        container.textContent = '';
+        for (const f of files) {
+          const item = document.createElement('div');
+          item.className = 'file-item';
+          item.dataset.fileId = String(f.id || '');
+          item.dataset.fileName = String(f.name || '');
+
+          const iconWrap = document.createElement('span');
+          iconWrap.className = 'file-icon';
+          iconWrap.innerHTML = fileIcon(String(f.name || ''));
+
+          const info = document.createElement('div');
+          info.className = 'file-info';
+
+          const nameEl = document.createElement('div');
+          nameEl.className = 'file-name';
+          nameEl.textContent = String(f.name || '');
+
+          const metaEl = document.createElement('div');
+          metaEl.className = 'file-meta';
+          metaEl.textContent = `${formatBytes(f.size)} \u00B7 ${formatDate(f.receivedAt)}`;
+
+          info.appendChild(nameEl);
+          info.appendChild(metaEl);
+
+          const dlWrap = document.createElement('span');
+          dlWrap.className = 'download-icon';
+          dlWrap.innerHTML = dlSvg;
+
+          item.appendChild(iconWrap);
+          item.appendChild(info);
+          item.appendChild(dlWrap);
+          item.addEventListener('click', () => {
+            downloadFile(item.dataset.fileId || '', item.dataset.fileName || '');
+          });
+          container.appendChild(item);
+        }
       }
 
       function escHtml(str) {
@@ -1921,19 +1945,53 @@
         const item = document.createElement('div');
         item.className = 'upload-item';
         item.id = itemId;
-        item.innerHTML = `
-          <div class="upload-item-header">
-            <span class="file-icon">${fileIcon(file.name)}</span>
-            <span class="upload-item-name" title="${escHtml(file.name)}">${escHtml(file.name)}</span>
-            <span class="upload-item-size">${formatBytes(file.size)}</span>
-          </div>
-          <div class="upload-item-meta">
-            <span class="upload-item-status uploading" id="${itemId}-status">Queued…</span>
-            <span class="upload-item-speed" id="${itemId}-speed"></span>
-          </div>
-          <div class="progress-bar">
-            <div class="progress-fill" id="${itemId}-fill"></div>
-          </div>`;
+
+        const headerEl = document.createElement('div');
+        headerEl.className = 'upload-item-header';
+
+        const iconEl = document.createElement('span');
+        iconEl.className = 'file-icon';
+        iconEl.innerHTML = fileIcon(file.name);
+
+        const nameEl = document.createElement('span');
+        nameEl.className = 'upload-item-name';
+        nameEl.title = file.name;
+        nameEl.textContent = file.name;
+
+        const sizeEl = document.createElement('span');
+        sizeEl.className = 'upload-item-size';
+        sizeEl.textContent = formatBytes(file.size);
+
+        headerEl.appendChild(iconEl);
+        headerEl.appendChild(nameEl);
+        headerEl.appendChild(sizeEl);
+
+        const metaEl = document.createElement('div');
+        metaEl.className = 'upload-item-meta';
+
+        const statusEl = document.createElement('span');
+        statusEl.className = 'upload-item-status uploading';
+        statusEl.id = `${itemId}-status`;
+        statusEl.textContent = 'Queued…';
+
+        const speedEl = document.createElement('span');
+        speedEl.className = 'upload-item-speed';
+        speedEl.id = `${itemId}-speed`;
+
+        metaEl.appendChild(statusEl);
+        metaEl.appendChild(speedEl);
+
+        const barEl = document.createElement('div');
+        barEl.className = 'progress-bar';
+
+        const fillEl = document.createElement('div');
+        fillEl.className = 'progress-fill';
+        fillEl.id = `${itemId}-fill`;
+        barEl.appendChild(fillEl);
+
+        item.appendChild(headerEl);
+        item.appendChild(metaEl);
+        item.appendChild(barEl);
         uploadQueue.prepend(item);
 
         const state = {

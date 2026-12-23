@@ -2,8 +2,8 @@
 
 Base URL: `http://{lanIp}:3000`
 
-All routes marked 🔒 require a valid session cookie (`droplan_sess`).  
-Requests from `127.0.0.1` / `::1` (Electron renderer) are always trusted — no cookie needed.
+All routes marked 🔒 require a valid session cookie (`droplan_sess`) **or** loopback + valid per-launch `X-DropLAN-Token` header (`isAuthorizedLocalRequest`).  
+Loopback requests (`127.0.0.1` / `::1`) without a valid `X-DropLAN-Token` receive `401 Unauthorized` (generic JSON body; fail-closed if `DROPLAN_LOCAL_SECRET` is unset). All HTTP requests must also carry an allowlisted `Host` header (IPv4/IPv6 literal, `localhost`, or `<os.hostname()>.local` at the listening port → `421` otherwise), and non-GET/preflight requests must match same-origin or a loopback Electron renderer origin (`403` otherwise, zero wildcard CORS).
 
 ---
 
@@ -25,7 +25,7 @@ Health check. Returns 200 when server is ready.
 
 ### `GET /api/session-code`
 
-Returns the session PIN. **Localhost-only** — returns 403 for all other origins.
+Returns the session PIN. **Localhost + `X-DropLAN-Token` only** — returns `401` on loopback without the secret, `403` off-loopback.
 
 ```json
 { "code": "4753" }
@@ -89,7 +89,7 @@ List all received files.
 }
 ```
 
-> `diskPath`, `deviceId`, and `deviceName` are returned **only to localhost callers** (`isLocalhost(req.ip)`) and stripped from remote phone responses. Disk-seeded files (startup or `fs.watch`) omit `deviceId`/`deviceName`.
+> `diskPath`, `deviceId`, and `deviceName` are returned **only to authorized localhost callers** (`isAuthorizedLocalRequest(req)`) and stripped from remote phone and unauthenticated loopback responses. Disk-seeded files (startup or `fs.watch`) omit `deviceId`/`deviceName`.
 
 ### `GET /api/files/:id/download`
 
@@ -99,7 +99,7 @@ Headers set: `Content-Disposition: attachment`, `Accept-Ranges: bytes`
 
 ### `DELETE /api/files/:id`
 
-Remove file from registry and disk (**localhost-only**, `403` otherwise). Pass `?registryOnly=1` when Electron main process already moved the file to macOS Trash via `shell.trashItem`.
+Remove file from registry and disk (**localhost + `X-DropLAN-Token` only** — `401` without secret on loopback, `403` off-loopback). Pass `?registryOnly=1` when Electron main process already moved the file to macOS Trash via `shell.trashItem`.
 
 ```json
 { "success": true }
@@ -119,7 +119,7 @@ Upload one or more files. Field name: `files` (multipart/form-data). Max 50 file
 
 ### `GET /api/devices`
 
-List currently connected phone clients. Localhost-only (Electron use).
+List currently connected phone clients. **Localhost + `X-DropLAN-Token` only** (`401` without secret, `403` off-loopback).
 
 ```json
 {
@@ -129,7 +129,7 @@ List currently connected phone clients. Localhost-only (Electron use).
 
 ### `POST /api/shutdown`
 
-Gracefully stop the server (**localhost-only**, `403` otherwise). Emits `server:stopping` to all sockets before closing.
+Gracefully stop the server (**localhost + `X-DropLAN-Token` only** — `401` without secret, `403` off-loopback). Emits `server:stopping` to all sockets before closing.
 
 ```json
 { "ok": true }
@@ -164,7 +164,7 @@ Stream a pushed file from Mac to the target phone. Supports HTTP `Range` request
 
 ### `GET /api/messages`
 
-Return newest-first message history (bounded to 100 items, cleared on restart). Localhost receives all messages; authenticated phones only receive messages sent by them, targeted at them, or broadcast to `'all'`.
+Return newest-first message history (bounded to 100 items, cleared on restart). Authorized localhost (`isAuthorizedLocalRequest` without phone cookie) receives all messages; authenticated phones and unauthenticated loopback callers receive device-scoped messages.
 
 ### `POST /api/messages`
 
@@ -176,12 +176,12 @@ Send a text or clipboard message (max 64 KB UTF-8, non-empty).
 { "id": "optional-uuid", "text": "Hello from Mac", "targetDeviceId": "device-uuid-or-all" }
 ```
 
-- When called from localhost (Mac → Phone): requires at least one connected phone (`409` if none), validates `targetDeviceId` if specified (`404` if offline), emits `message:received` to target device sockets + `'renderer'`.
+- When called from authorized localhost (`X-DropLAN-Token`, Mac → Phone): requires at least one connected phone (`409` if none), validates `targetDeviceId` if specified (`404` if offline), emits `message:received` to target device sockets + `'renderer'`.
 - When called from an authenticated phone (Phone → Mac): derives `deviceId` / `deviceName` from session + `deviceStore`, emits `message:received` to `'renderer'` + sender's sockets.
 
 ### `DELETE /api/messages`
 
-Clear in-memory message history (localhost-only, returns `403` for non-loopback callers). Emits `messages:cleared` to `'renderer'` and `'phones-auth'`.
+Clear in-memory message history (**localhost + `X-DropLAN-Token` only** — `401` without secret, `403` for phones / off-loopback). Emits `messages:cleared` to `'renderer'` and `'phones-auth'`.
 
 ---
 
@@ -195,11 +195,11 @@ Clear in-memory message history (localhost-only, returns `403` for non-loopback 
 
 ---
 
-## Admin Endpoints (Localhost-Only)
+## Admin Endpoints (Localhost + `X-DropLAN-Token` Only)
 
 ### `POST /api/push`
 
-Create push offer(s) for selected Mac file(s) and notify target connected phone(s) via `file:push`. Returns 403 for non-localhost callers.
+Create push offer(s) for selected Mac file(s) and notify target connected phone(s) via `file:push`. Returns `401` on loopback without valid `X-DropLAN-Token`, `403` off-loopback.
 
 **Request body:**
 
@@ -227,15 +227,15 @@ Create push offer(s) for selected Mac file(s) and notify target connected phone(
 
 ### `GET /api/pushes`
 
-List active push offers (localhost-only, Electron dashboard sync).
+List active push offers (localhost + `X-DropLAN-Token` only, Electron dashboard sync).
 
 ### `DELETE /api/push/:token`
 
-Cancel/revoke an active push offer (localhost-only). Emits `push:cancelled` to target phone(s).
+Cancel/revoke an active push offer (localhost + `X-DropLAN-Token` only). Emits `push:cancelled` to target phone(s).
 
 ### `POST /api/admin/set-download-folder`
 
-Change the download folder at runtime — no server restart needed. Called by Electron after the user picks a new folder in Settings.
+Change the download folder at runtime — no server restart needed. Called by Electron after the user picks a new folder in Settings. Requires `X-DropLAN-Token` (`401` missing, `403` off-loopback).
 
 **Request body:**
 
@@ -249,11 +249,9 @@ Change the download folder at runtime — no server restart needed. Called by El
 { "ok": true, "folder": "/Users/user/Documents/Drops" }
 ```
 
-Returns 403 for non-localhost callers.
-
 ### `GET /api/admin/ui-version` & `POST /api/admin/set-ui-version`
 
-Read or switch active phone browser interface (`'v1'` → `index.html`, `'v2'` → `v2.html`) at runtime without restarting the server or invalidating sessions. Returns 403 for non-localhost callers; `POST` body `{ "uiVersion": "v1" | "v2" }`.
+Read or switch active phone browser interface (`'v1'` → `index.html`, `'v2'` → `v2.html`) at runtime without restarting the server or invalidating sessions. Requires loopback + `X-DropLAN-Token` (`401` missing, `403` off-loopback); `POST` body `{ "uiVersion": "v1" | "v2" }`.
 
 ---
 
@@ -277,4 +275,4 @@ Read or switch active phone browser interface (`'v1'` → `index.html`, `'v2'` �
 
 ### Auth
 
-Phone sockets must have a valid `droplan_sess` cookie in the WebSocket upgrade request headers. Renderer sockets must send `query: { type: 'renderer' }`.
+All Socket.IO handshakes enforce `Host` and `Origin` validation via `createSocketAllowRequest`. Phone sockets must have a valid `droplan_sess` cookie in the WebSocket upgrade request headers. Renderer sockets must send `query: { type: 'renderer' }`, connect from loopback, and pass `auth: { token }` matching `DROPLAN_LOCAL_SECRET`.

@@ -5,6 +5,7 @@ import {
   type ElectronApplication,
   type Page,
 } from '@playwright/test';
+import { randomBytes } from 'crypto';
 import { createServer } from 'net';
 import { createRequire } from 'module';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'fs';
@@ -154,6 +155,7 @@ async function launchDesktopApp(
   pin: string;
   baseUrl: string;
 }> {
+  const localSecret = randomBytes(32).toString('hex');
   const cleanEnv = { ...process.env };
   delete cleanEnv['VITE_DEV_SERVER_URL'];
   const app = await electron.launch({
@@ -163,6 +165,7 @@ async function launchDesktopApp(
       ...cleanEnv,
       SERVER_PORT: String(port),
       DROPLAN_USER_DATA: userDataDir,
+      DROPLAN_LOCAL_SECRET: localSecret,
     },
   });
 
@@ -173,7 +176,9 @@ async function launchDesktopApp(
   await expect
     .poll(async () => {
       try {
-        const res = await fetch(`${baseUrl}/api/session-code`);
+        const res = await fetch(`${baseUrl}/api/session-code`, {
+          headers: { 'x-droplan-token': localSecret },
+        });
         if (!res.ok) return '';
         const d = (await res.json()) as { code?: string };
         return d.code ?? '';
@@ -183,7 +188,9 @@ async function launchDesktopApp(
     })
     .toMatch(/^\d{4,6}$/);
 
-  const codeRes = await fetch(`${baseUrl}/api/session-code`);
+  const codeRes = await fetch(`${baseUrl}/api/session-code`, {
+    headers: { 'x-droplan-token': localSecret },
+  });
   const codeData = (await codeRes.json()) as { code: string };
   await expect(win.locator('.v2-pin-digits')).toBeVisible();
 

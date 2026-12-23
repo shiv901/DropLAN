@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { randomBytes } from 'crypto';
 import { spawn, type ChildProcess } from 'child_process';
 import { rmSync, writeFileSync } from 'fs';
 import { join } from 'path';
@@ -6,6 +7,7 @@ import { join } from 'path';
 interface ServerHarness {
   baseUrl: string;
   pin: string;
+  localSecret: string;
   dlDir: string;
   srcDir: string;
   clearPushOffers: () => Promise<void>;
@@ -15,9 +17,11 @@ interface ServerHarness {
 let harness: ServerHarness | undefined;
 
 async function startHarness(): Promise<ServerHarness> {
+  const localSecret = randomBytes(32).toString('hex');
   const serverScript = join(process.cwd(), 'e2e', 'test-server.mjs');
   const child: ChildProcess = spawn(process.execPath, [serverScript], {
     stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, DROPLAN_LOCAL_SECRET: localSecret },
   });
 
   const bootInfo = await new Promise<{
@@ -58,6 +62,7 @@ async function startHarness(): Promise<ServerHarness> {
 
   return {
     ...bootInfo,
+    localSecret,
     clearPushOffers: async () => {
       const res = await fetch(`${bootInfo.baseUrl}/__e2e/clear-pushes`, { method: 'POST' });
       expect(res.status).toBe(200);
@@ -103,7 +108,7 @@ async function pushFilesFromMac(
   const h = getHarness();
   const res = await fetch(`${h.baseUrl}/api/push`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'x-droplan-token': h.localSecret },
     body: JSON.stringify({ filePaths, targetDeviceId }),
   });
   expect(res.status).toBe(200);
@@ -239,6 +244,7 @@ test.describe('Phone v2.html Push & Upload Collapsible Groups', () => {
 
     const delRes = await fetch(`${getHarness().baseUrl}/api/push/${pushes[1]!.token}`, {
       method: 'DELETE',
+      headers: { 'x-droplan-token': getHarness().localSecret },
     });
     expect(delRes.status).toBe(200);
 

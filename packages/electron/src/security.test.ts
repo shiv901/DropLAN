@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { getAllowedChannels, isAllowedInvokeChannel, isAllowedSendChannel } from './security';
+import {
+  getAllowedChannels,
+  isAllowedInvokeChannel,
+  isAllowedSendChannel,
+  isAuthorizedLocalSecretCaller,
+} from './security';
 
 const EXPECTED_INVOKE_CHANNELS = [
   'server:status',
@@ -7,6 +12,7 @@ const EXPECTED_INVOKE_CHANNELS = [
   'app:getVersion',
   'app:openDevTools',
   'app:getServerInfo',
+  'app:getLocalSecret',
   'app:revealFile',
   'app:openDownloadFolder',
   'app:notify',
@@ -78,6 +84,74 @@ describe('Electron IPC Security', () => {
       for (const ch of EXPECTED_SEND_CHANNELS) {
         expect(channels.send).toContain(ch);
       }
+    });
+  });
+
+  describe('isAuthorizedLocalSecretCaller', () => {
+    const devBase = {
+      hasMainWindow: true,
+      mainWindowDestroyed: false,
+      senderId: 1,
+      mainWebContentsId: 1,
+      hasSenderFrame: true,
+      senderFrameEqualsMainFrame: true,
+      senderFrameUrl: 'http://127.0.0.1:5173/',
+      devOrigin: 'http://127.0.0.1:5173',
+      expectedClientFileUrl: undefined,
+    };
+
+    const packagedBase = {
+      hasMainWindow: true,
+      mainWindowDestroyed: false,
+      senderId: 1,
+      mainWebContentsId: 1,
+      hasSenderFrame: true,
+      senderFrameEqualsMainFrame: true,
+      senderFrameUrl: 'file:///Applications/DropLAN.app/Contents/Resources/client/index.html',
+      devOrigin: undefined,
+      expectedClientFileUrl:
+        'file:///Applications/DropLAN.app/Contents/Resources/client/index.html',
+    };
+
+    it('authorizes main window main frame at dev origin or packaged file URL', () => {
+      expect(isAuthorizedLocalSecretCaller(devBase)).toBe(true);
+      expect(isAuthorizedLocalSecretCaller(packagedBase)).toBe(true);
+    });
+
+    it('rejects missing or destroyed main window', () => {
+      expect(isAuthorizedLocalSecretCaller({ ...devBase, hasMainWindow: false })).toBe(false);
+      expect(isAuthorizedLocalSecretCaller({ ...devBase, mainWindowDestroyed: true })).toBe(false);
+    });
+
+    it('rejects child windows or other webContents', () => {
+      expect(isAuthorizedLocalSecretCaller({ ...devBase, senderId: 2 })).toBe(false);
+      expect(isAuthorizedLocalSecretCaller({ ...packagedBase, senderId: undefined })).toBe(false);
+    });
+
+    it('rejects iframes / subframes even from matching window', () => {
+      expect(isAuthorizedLocalSecretCaller({ ...devBase, senderFrameEqualsMainFrame: false })).toBe(
+        false
+      );
+      expect(isAuthorizedLocalSecretCaller({ ...packagedBase, hasSenderFrame: false })).toBe(false);
+    });
+
+    it('rejects foreign origins, arbitrary file:// URLs, and query tampering', () => {
+      expect(
+        isAuthorizedLocalSecretCaller({ ...devBase, senderFrameUrl: 'https://evil.example/' })
+      ).toBe(false);
+      expect(
+        isAuthorizedLocalSecretCaller({ ...devBase, senderFrameUrl: 'http://127.0.0.1:5174/' })
+      ).toBe(false);
+      expect(
+        isAuthorizedLocalSecretCaller({ ...packagedBase, senderFrameUrl: 'file:///tmp/evil.html' })
+      ).toBe(false);
+      expect(
+        isAuthorizedLocalSecretCaller({
+          ...packagedBase,
+          senderFrameUrl:
+            'file:///Applications/DropLAN.app/Contents/Resources/client/index.html?evil=1',
+        })
+      ).toBe(false);
     });
   });
 });
