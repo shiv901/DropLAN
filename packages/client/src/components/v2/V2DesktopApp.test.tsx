@@ -562,7 +562,8 @@ describe('V1 and V2 Desktop Shells', () => {
           onRequestTrash={vi.fn()}
           onCancelPush={vi.fn()}
           onCancelBatch={vi.fn()}
-          onRevealDefaultApp={vi.fn()}
+          onPreview={vi.fn()}
+          onOpenFile={vi.fn()}
           onShowInFinder={vi.fn()}
         />
       );

@@ -26,8 +26,10 @@ export interface IpcInvokeChannels {
   'app:getServerInfo': void;
   /** Retrieve per-launch local API/socket secret (strictly restricted to main window main frame) */
   'app:getLocalSecret': void;
-  /** Reveal a file in macOS Finder — arg is the absolute disk path */
-  'app:revealFile': string;
+  /** Open a received file from the download folder by file ID (prompts if dangerous executable/script type) */
+  'app:openFile': string;
+  /** Preview a received file from the download folder by file ID via macOS Quick Look (no execution prompt) */
+  'app:previewFile': string;
   /** Open ~/Downloads/DropLAN in Finder */
   'app:openDownloadFolder': void;
   /** Show a native macOS notification */
@@ -50,20 +52,20 @@ export interface IpcInvokeChannels {
   'app:writeClipboard': string;
   /** Returns whether "Open at Login" is currently enabled */
   'app:getLoginItemEnabled': void;
-  /** Open a native right-click context menu for a single file or multi-file selection */
+  /** Open a native right-click context menu for a received file (or batch selection) using fileId */
   'app:showFileContextMenu': {
-    name: string;
-    diskPath: string;
-    canSendToPhone: boolean;
+    fileId: string;
+    name?: string;
+    canSendToPhone?: boolean;
     selectedCount?: number;
   };
-  /** Generate or fetch a small cached thumbnail data URL for image/video files */
+  /** Generate or fetch a small cached thumbnail data URL for an image/video fileId */
   'app:getFileThumbnail': string;
-  /** Validate dropped filesystem paths, separating regular files from directories/invalid items */
+  /** Validate dropped filesystem paths from user drag-and-drop (exempt: Send to Phone source files) */
   'app:validateDropPaths': string[];
-  /** Move a received file to macOS Trash (recoverable) instead of permanent unlink */
+  /** Move a received file to macOS Trash by file ID */
   'app:trashFile': string;
-  /** Highlight a file in macOS Finder */
+  /** Highlight a received file in macOS Finder by file ID */
   'app:showItemInFolder': string;
   /** Safely open an http/https external URL after main-process scheme & prompt validation */
   'app:openExternal': string;

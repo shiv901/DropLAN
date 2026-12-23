@@ -17,6 +17,28 @@ export function parseLsofPids(stdout) {
   return Array.from(pids);
 }
 
+/** True strictly when `text` references `root` on a valid path boundary (never matching sibling prefixes like `DropLAN-old`). */
+function containsRepoPathBoundary(text, root) {
+  if (!text || !root) return false;
+  let idx = text.indexOf(root);
+  while (idx !== -1) {
+    const before = idx === 0 ? '' : text[idx - 1];
+    const afterIdx = idx + root.length;
+    const after = afterIdx >= text.length ? '' : text[afterIdx];
+    const beforeOk = before === '' || /[\s"'=:,]/.test(before);
+    const afterOk = after === '' || after === '/' || after === '\\' || /[\s"'`:,;)]/.test(after);
+    if (beforeOk && afterOk) return true;
+    idx = text.indexOf(root, idx + 1);
+  }
+  return false;
+}
+
+/** True when `dirPath` equals `root` or sits inside `root/` on a path boundary. */
+function isInsideOrEqualRepo(dirPath, root) {
+  if (!dirPath || !root) return false;
+  return dirPath === root || dirPath.startsWith(`${root}/`) || dirPath.startsWith(`${root}\\`);
+}
+
 /**
  * True strictly when `commandLine` (or a resolved argument relative to `cwd`) belongs
  * to this DropLAN checkout or packaged `DropLAN.app`. Never uses hardcoded folder names.
@@ -24,22 +46,20 @@ export function parseLsofPids(stdout) {
 export function isDropLanProcess(commandLine, repoRoot, realRepoRoot = repoRoot, cwd = '') {
   const cmd = String(commandLine ?? '').trim();
   if (!cmd) return false;
-  if (repoRoot && cmd.includes(repoRoot)) return true;
-  if (realRepoRoot && cmd.includes(realRepoRoot)) return true;
+  if (containsRepoPathBoundary(cmd, repoRoot)) return true;
+  if (containsRepoPathBoundary(cmd, realRepoRoot)) return true;
   if (/(?:^|[\\/])DropLAN\.app(?:[\\/]|$)/.test(cmd)) return true;
 
   if (cwd) {
-    const insideRepo =
-      (repoRoot && (cwd === repoRoot || cwd.startsWith(`${repoRoot}/`))) ||
-      (realRepoRoot && (cwd === realRepoRoot || cwd.startsWith(`${realRepoRoot}/`)));
+    const insideRepo = isInsideOrEqualRepo(cwd, repoRoot) || isInsideOrEqualRepo(cwd, realRepoRoot);
     if (insideRepo) {
       for (const token of cmd.split(/\s+/)) {
         if (!token || token.startsWith('-')) continue;
         if (!token.includes('/') && !token.includes('\\')) continue;
         const resolved = resolve(cwd, token);
         if (
-          (repoRoot && (resolved === repoRoot || resolved.startsWith(`${repoRoot}/`))) ||
-          (realRepoRoot && (resolved === realRepoRoot || resolved.startsWith(`${realRepoRoot}/`)))
+          isInsideOrEqualRepo(resolved, repoRoot) ||
+          isInsideOrEqualRepo(resolved, realRepoRoot)
         ) {
           return true;
         }

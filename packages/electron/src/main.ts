@@ -29,6 +29,14 @@ import QRCode from 'qrcode';
 import type { ServerStatusMessage, ServerInfo, AppSettings } from '@droplan/types';
 import { openSafeExternalUrl } from './externalUrl';
 import { isAuthorizedLocalSecretCaller } from './security';
+import {
+  openValidatedFileById,
+  previewValidatedFileById,
+  resolveAndValidateDownloadFile,
+  showValidatedFileInFolderById,
+  trashValidatedFileById,
+  type FileIpcDeps,
+} from './fileIpc';
 
 let mainWindow: BrowserWindow | null = null;
 let powerSaveId: number | null = null;
@@ -36,6 +44,7 @@ let powerSaveMode: 'off' | 'sharing' | 'transfer' = 'off';
 
 interface E2ENativeBridge {
   openPath: (targetPath: string) => Promise<string>;
+  previewFile: (filePath: string, displayName: string) => void;
   showItemInFolder: (filePath: string) => void;
   openExternal: (url: string) => Promise<void>;
   showOpenDialog: (
@@ -53,6 +62,7 @@ interface E2ENativeBridge {
 const e2eNativeBridge: E2ENativeBridge | null = process.env['DROPLAN_USER_DATA']
   ? {
       openPath: (targetPath) => shell.openPath(targetPath),
+      previewFile: (filePath, displayName) => mainWindow?.previewFile?.(filePath, displayName),
       showItemInFolder: (filePath) => shell.showItemInFolder(filePath),
       openExternal: (url) => shell.openExternal(url),
       showOpenDialog: (win, options) => dialog.showOpenDialog(win, options),
@@ -380,28 +390,100 @@ function setupIpcHandlers(): void {
   ]);
   const thumbnailCache = new Map<string, string>();
 
-  // Open a specific file with its default application (Preview, Photos, etc.)
-  ipcMain.handle('app:revealFile', (_event, filePath: string) => {
-    void (e2eNativeBridge ? e2eNativeBridge.openPath(filePath) : shell.openPath(filePath));
-  });
+  const fileIpcDeps: FileIpcDeps = {
+    fetchFileLocation: (fileId) =>
+      new Promise((resolve) => {
+        const req = httpGet(
+          `http://127.0.0.1:${SERVER_PORT}/api/files/${encodeURIComponent(fileId)}/location`,
+          { headers: { 'x-droplan-token': LOCAL_SECRET } },
+          (res) => {
+            if (res.statusCode !== 200) {
+              res.resume();
+              resolve(null);
+              return;
+            }
+            let data = '';
+            res.on('data', (chunk: Buffer) => {
+              data += chunk.toString();
+            });
+            res.on('end', () => {
+              try {
+                resolve(JSON.parse(data) as { id?: string; diskPath?: string });
+              } catch {
+                resolve(null);
+              }
+            });
+          }
+        );
+        req.on('error', () => resolve(null));
+        req.setTimeout(1500, () => {
+          req.destroy();
+          resolve(null);
+        });
+      }),
+    getDownloadFolder: () => loadSettings().downloadFolder,
+    openPath: (realPath) =>
+      e2eNativeBridge ? e2eNativeBridge.openPath(realPath) : shell.openPath(realPath),
+    previewFile: (realPath, displayName) => {
+      if (e2eNativeBridge) {
+        e2eNativeBridge.previewFile(realPath, displayName);
+      } else if (typeof mainWindow?.previewFile === 'function') {
+        mainWindow.previewFile(realPath, displayName);
+      } else {
+        void shell.openPath(realPath);
+      }
+    },
+    showItemInFolder: (realPath) => {
+      if (e2eNativeBridge) e2eNativeBridge.showItemInFolder(realPath);
+      else shell.showItemInFolder(realPath);
+    },
+    trashItem: (realPath) => shell.trashItem(realPath),
+    confirmDangerousOpen: async (fileName) => {
+      if (!mainWindow) return false;
+      const boxOpts: Electron.MessageBoxOptions = {
+        type: 'warning',
+        title: 'This file can run code',
+        message: 'This file can run code',
+        detail: `${fileName}\n\nOpening this file may run code on your Mac. Use Reveal in Finder instead to inspect it safely.`,
+        buttons: ['Cancel', 'Open anyway'],
+        defaultId: 0,
+        cancelId: 0,
+      };
+      const result = await (e2eNativeBridge
+        ? e2eNativeBridge.showMessageBox(mainWindow, boxOpts)
+        : dialog.showMessageBox(mainWindow, boxOpts));
+      return result.response === 1;
+    },
+  };
 
-  // Highlight a specific file inside macOS Finder
-  ipcMain.handle('app:showItemInFolder', (_event, filePath: string) => {
-    if (typeof filePath === 'string' && filePath) {
-      if (e2eNativeBridge) e2eNativeBridge.showItemInFolder(filePath);
-      else shell.showItemInFolder(filePath);
-    }
-  });
+  // Open a received file in its default OS app (resolved by ID, prompt if dangerous)
+  ipcMain.handle('app:openFile', (_event, fileId: string) =>
+    openValidatedFileById(fileId, fileIpcDeps)
+  );
+
+  // Preview a received file via macOS Quick Look (resolved by ID, no execution prompt)
+  ipcMain.handle('app:previewFile', (_event, fileId: string) =>
+    previewValidatedFileById(fileId, fileIpcDeps)
+  );
+
+  // Highlight a specific file inside macOS Finder (resolved by ID)
+  ipcMain.handle('app:showItemInFolder', (_event, fileId: string) =>
+    showValidatedFileInFolderById(fileId, fileIpcDeps)
+  );
 
   ipcMain.handle(
     'app:showFileContextMenu',
-    (
+    async (
       _event,
-      args: { name: string; diskPath: string; canSendToPhone: boolean; selectedCount?: number }
+      args: { fileId: string; name?: string; canSendToPhone?: boolean; selectedCount?: number }
     ) => {
-      if (!mainWindow || !args?.diskPath) return null;
+      if (!mainWindow || !args?.fileId) return null;
+      const resolved = await resolveAndValidateDownloadFile(args.fileId, fileIpcDeps);
+      if (!resolved.ok) return null;
       const win = mainWindow;
-      const count = args.selectedCount ?? 1;
+      const count =
+        typeof args.selectedCount === 'number' && args.selectedCount > 1 ? args.selectedCount : 1;
+      const canSend = Boolean(args.canSendToPhone);
       return new Promise<'send' | 'delete' | null>((resolve) => {
         let settled = false;
         const settle = (val: 'send' | 'delete' | null) => {
@@ -415,7 +497,7 @@ function setupIpcHandlers(): void {
             ? [
                 {
                   label: `Send ${count} Files to Phone`,
-                  enabled: args.canSendToPhone,
+                  enabled: canSend,
                   click: () => settle('send'),
                 },
                 { type: 'separator' },
@@ -428,21 +510,18 @@ function setupIpcHandlers(): void {
                 {
                   label: 'Open',
                   click: () => {
-                    void (e2eNativeBridge
-                      ? e2eNativeBridge.openPath(args.diskPath)
-                      : shell.openPath(args.diskPath));
+                    void openValidatedFileById(resolved.id, fileIpcDeps);
                     settle(null);
                   },
                 },
                 {
                   label: 'Reveal in Finder',
                   click: () => {
-                    if (e2eNativeBridge) e2eNativeBridge.showItemInFolder(args.diskPath);
-                    else shell.showItemInFolder(args.diskPath);
+                    fileIpcDeps.showItemInFolder(resolved.realPath);
                     settle(null);
                   },
                 },
-                ...(args.canSendToPhone
+                ...(canSend
                   ? ([
                       { type: 'separator' },
                       {
@@ -468,53 +547,38 @@ function setupIpcHandlers(): void {
     }
   );
 
-  ipcMain.handle(
-    'app:trashFile',
-    async (_event, filePath: string): Promise<{ ok: boolean; error?: string }> => {
-      if (typeof filePath !== 'string' || !filePath || filePath === '/' || filePath === homedir()) {
-        return { ok: false, error: 'Invalid file path' };
-      }
-      if (!existsSync(filePath)) {
-        return { ok: true };
-      }
-      try {
-        await shell.trashItem(filePath);
-        return { ok: true };
-      } catch (err) {
-        return { ok: false, error: err instanceof Error ? err.message : 'Failed to move to Trash' };
-      }
-    }
+  ipcMain.handle('app:trashFile', (_event, fileId: string) =>
+    trashValidatedFileById(fileId, fileIpcDeps)
   );
 
-  ipcMain.handle(
-    'app:getFileThumbnail',
-    async (_event, filePath: string): Promise<string | null> => {
-      if (typeof filePath !== 'string' || !filePath) return null;
-      const ext = extname(filePath).toLowerCase();
-      if (!THUMBNAIL_EXTS.has(ext)) return null;
+  ipcMain.handle('app:getFileThumbnail', async (_event, fileId: string): Promise<string | null> => {
+    const resolved = await resolveAndValidateDownloadFile(fileId, fileIpcDeps);
+    if (!resolved.ok) return null;
+    const ext = extname(resolved.realPath).toLowerCase();
+    if (!THUMBNAIL_EXTS.has(ext)) return null;
 
-      const cached = thumbnailCache.get(filePath);
-      if (cached) return cached;
+    const cached = thumbnailCache.get(resolved.realPath);
+    if (cached) return cached;
 
-      try {
-        const thumb = await nativeImage.createThumbnailFromPath(filePath, {
-          width: 72,
-          height: 72,
-        });
-        if (thumb.isEmpty()) return null;
-        const dataUrl = thumb.toDataURL();
-        if (thumbnailCache.size >= THUMB_CACHE_LIMIT) {
-          const oldestKey = thumbnailCache.keys().next().value;
-          if (oldestKey) thumbnailCache.delete(oldestKey);
-        }
-        thumbnailCache.set(filePath, dataUrl);
-        return dataUrl;
-      } catch {
-        return null;
+    try {
+      const thumb = await nativeImage.createThumbnailFromPath(resolved.realPath, {
+        width: 72,
+        height: 72,
+      });
+      if (thumb.isEmpty()) return null;
+      const dataUrl = thumb.toDataURL();
+      if (thumbnailCache.size >= THUMB_CACHE_LIMIT) {
+        const oldestKey = thumbnailCache.keys().next().value;
+        if (oldestKey) thumbnailCache.delete(oldestKey);
       }
+      thumbnailCache.set(resolved.realPath, dataUrl);
+      return dataUrl;
+    } catch {
+      return null;
     }
-  );
+  });
 
+  // Exempt from download-folder containment: validates explicit user-dropped Send to Phone sources are real regular files.
   ipcMain.handle(
     'app:validateDropPaths',
     (_event, rawPaths: string[]): { validPaths: string[]; rejectedNames: string[] } => {

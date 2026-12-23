@@ -57,6 +57,8 @@ describe('IPC Types', () => {
       'app:quit',
       'app:getVersion',
       'app:openDevTools',
+      'app:openFile',
+      'app:previewFile',
       'app:selectFiles',
       'app:readClipboard',
       'app:writeClipboard',
@@ -67,7 +69,7 @@ describe('IPC Types', () => {
       'app:showItemInFolder',
       'app:openExternal',
     ];
-    expect(channels).toHaveLength(13);
+    expect(channels).toHaveLength(15);
   });
 
   it('should have correct IPC send channels', () => {

@@ -1,6 +1,10 @@
 /**
  * Upload route — receives files from browser clients and streams them to disk
  * POST /api/upload
+ * GET  /api/upload/chunk/:uploadId
+ * POST /api/upload/chunk
+ * POST /api/upload/complete
+ * DELETE /api/upload/chunk/:uploadId
  */
 
 import { Router, type Request, type Response, type NextFunction } from 'express';
@@ -10,10 +14,10 @@ import { homedir } from 'os';
 import {
   mkdirSync,
   existsSync,
-  unlink,
   unlinkSync,
   rmSync,
   statSync,
+  statfsSync,
   writeFileSync,
   truncateSync,
   renameSync,
@@ -21,6 +25,7 @@ import {
 } from 'fs';
 import { open as fsOpen } from 'fs/promises';
 import { randomUUID } from 'crypto';
+import { sanitizeFileName } from '@droplan/types';
 import {
   registerFile,
   markUploading,
@@ -31,8 +36,34 @@ import { getDevice, inferDeviceName } from '../store/deviceStore.js';
 import { AUTH_PHONES_ROOM, RENDERER_ROOM, emitToRooms } from '../utils/socketRooms.js';
 import { isAuthorizedLocalRequest } from '../security/localAccess.js';
 import { resolveCookieDeviceId } from '../session.js';
+import { applyMacQuarantine } from '../utils/quarantine.js';
 import { logger } from '../logger.js';
 import type { Server as SocketIOServer } from 'socket.io';
+
+/** Named upload bounds & quota constants */
+export const MAX_FILE_SIZE = 500 * 1024 * 1024 * 1024; // 500 GiB
+export const MAX_CHUNK_BYTES = 16 * 1024 * 1024; // 16 MiB per chunk request
+export const DISK_SAFETY_MARGIN_MIN_BYTES = 1024 * 1024 * 1024; // 1 GiB
+export const DISK_SAFETY_MARGIN_RATIO = 0.05; // 5% of volume capacity
+export const MAX_CONCURRENT_CHUNK_SESSIONS_PER_DEVICE = 8;
+export const MAX_PENDING_BYTES_PER_DEVICE = 64 * 1024 * 1024 * 1024; // 64 GiB
+export const MAX_CHUNK_SESSIONS_TOTAL = 32;
+export const CHUNK_IDLE_TTL_MS = 30 * 60 * 1000; // 30 minutes
+export const CHUNK_SWEEP_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
+export const INSUFFICIENT_STORAGE_MESSAGE = 'Not enough free space on the Mac';
+
+export interface StatfsLike {
+  bavail: number | bigint;
+  blocks: number | bigint;
+  bsize: number | bigint;
+}
+
+export interface UploadRouterOptions {
+  statfs?: (path: string) => StatfsLike;
+  now?: () => number;
+  quarantineFn?: (filePath: string) => Promise<boolean>;
+  sweepIntervalMs?: number;
+}
 
 function resolveUploadAttribution(req: Request): { deviceId?: string; deviceName?: string } {
   const deviceId = resolveCookieDeviceId(req.headers.cookie);
@@ -67,9 +98,8 @@ function emitFileReceived(io: SocketIOServer, stored: StoredFile): void {
 /** Where received files land on disk — configurable via env, defaults to ~/Downloads/DropLAN */
 export let UPLOAD_DIR = process.env['DOWNLOAD_FOLDER'] ?? join(homedir(), 'Downloads', 'DropLAN');
 
-const MAX_FILE_SIZE = 500 * 1024 * 1024 * 1024; // 500 GB
 const UPLOAD_ID_RE = /^[a-zA-Z0-9_-]{8,64}$/;
-const CHUNK_IDLE_TTL_MS = 30 * 60 * 1000;
+const NON_NEGATIVE_INT_RE = /^\d+$/;
 
 interface ChunkSession {
   fileName: string;
@@ -90,7 +120,18 @@ const chunkSessions = new Map<string, ChunkSession>();
 const requestInFlight = new WeakMap<Request, Set<string>>();
 const requestUploadIds = new WeakMap<Request, string>();
 
-function pruneIdleChunkSessions(now = Date.now()): void {
+/** Sum reserved un-written bytes across active chunk sessions. */
+export function getTotalReservedChunkBytes(excludingUploadId?: string): number {
+  let total = 0;
+  for (const [id, sess] of chunkSessions) {
+    if (id === excludingUploadId) continue;
+    total += Math.max(0, sess.totalSize - sess.receivedBytes);
+  }
+  return total;
+}
+
+/** Prune abandoned chunk sessions past CHUNK_IDLE_TTL_MS and unlink their temp files. */
+export function pruneIdleChunkSessions(now = Date.now()): void {
   for (const [id, sess] of chunkSessions) {
     if (now - sess.lastActivityAt > CHUNK_IDLE_TTL_MS) {
       try {
@@ -117,25 +158,61 @@ export function cleanupTempDir(): void {
   }
 }
 
-function mapDiskError(err: Error & { code?: string }): { message: string; code: string } {
+function mapDiskError(err: Error & { code?: string }): {
+  status: number;
+  message: string;
+  code: string;
+} {
   const code = (err as NodeJS.ErrnoException).code ?? err.code ?? '';
+  if (code === 'ENOSPC') {
+    return { status: 507, message: INSUFFICIENT_STORAGE_MESSAGE, code: 'INSUFFICIENT_STORAGE' };
+  }
+  if (code === 'LIMIT_FILE_SIZE') {
+    return { status: 413, message: 'File is too large to upload', code: 'LIMIT_FILE_SIZE' };
+  }
   const messages: Record<string, string> = {
-    LIMIT_FILE_SIZE: 'File is too large to upload',
-    ENOSPC: 'Upload failed — disk is full on the host machine',
     EACCES: 'Upload failed — permission denied writing to download folder',
     EPERM: 'Upload failed — permission denied writing to download folder',
     EROFS: 'Upload failed — download folder is on a read-only volume',
   };
-  if (messages[code]) return { message: messages[code], code };
-  if (err.name === 'MulterError') return { message: `Upload failed — ${err.message}`, code };
-  return { message: 'Upload failed — please try again', code };
+  if (messages[code]) return { status: 500, message: messages[code], code };
+  if (err.name === 'MulterError') {
+    return { status: 400, message: `Upload failed — ${err.message}`, code };
+  }
+  return { status: 500, message: 'Upload failed — please try again', code };
 }
 
 function cleanupPaths(paths: Iterable<string>): void {
   for (const p of paths) {
     unmarkUploading(p);
-    unlink(p, () => {});
+    try {
+      if (existsSync(p)) unlinkSync(p);
+    } catch {
+      // Ignore cleanup errors on partial files
+    }
   }
+}
+
+function checkFreeDiskSpace(
+  statfsFn: (path: string) => StatfsLike,
+  neededBytes: number,
+  excludingUploadId?: string
+): { ok: true } | { ok: false; available: number; required: number } {
+  ensureUploadDir();
+  const stats = statfsFn(UPLOAD_DIR);
+  const blockSize = Number(stats.bsize);
+  const freeBytes = Number(stats.bavail) * blockSize;
+  const capacityBytes = Number(stats.blocks) * blockSize;
+  const safetyMargin = Math.max(
+    DISK_SAFETY_MARGIN_MIN_BYTES,
+    Math.ceil(capacityBytes * DISK_SAFETY_MARGIN_RATIO)
+  );
+  const reservedBytes = getTotalReservedChunkBytes(excludingUploadId);
+  const required = neededBytes + safetyMargin + reservedBytes;
+  if (!Number.isFinite(freeBytes) || freeBytes < required) {
+    return { ok: false, available: freeBytes, required };
+  }
+  return { ok: true };
 }
 
 /** Update the active upload directory at runtime (called when user changes folder in settings) */
@@ -149,23 +226,8 @@ export function ensureUploadDir(): void {
   mkdirSync(UPLOAD_DIR, { recursive: true });
 }
 
-/**
- * Build a safe, human-readable filename for a given destination directory.
- *
- * Strategy (mirrors macOS Finder behaviour):
- *   1. Sanitise the original name (strip path separators & control chars)
- *   2. Use it as-is if the file does not already exist
- *   3. If it does exist, append ` (2)`, ` (3)` … before the extension
- *   4. Fall back to a UUID prefix only if the sanitised name is empty
- */
 function sanitizeName(originalname: string): string {
-  const safe = Array.from(originalname, (ch) =>
-    ch.charCodeAt(0) < 32 || ch === '/' || ch === '\\' ? '_' : ch
-  )
-    .join('')
-    .trim();
-  if (!safe || safe === '.' || safe === '..') return randomUUID();
-  return safe;
+  return sanitizeFileName(originalname, randomUUID());
 }
 
 function uniqueFilename(dir: string, originalname: string): string {
@@ -186,7 +248,7 @@ function uniqueFilename(dir: string, originalname: string): string {
 
 /**
  * Create multer storage that streams directly to disk.
- * Filenames preserve the original name; duplicates get a " (2)" suffix.
+ * Filenames preserve the sanitized original name; duplicates get a " (2)" suffix.
  * Also calls markUploading() so the fs.watch watcher skips the partial write.
  */
 function createStorage(): multer.StorageEngine {
@@ -197,7 +259,6 @@ function createStorage(): multer.StorageEngine {
     filename: (req, file, cb) => {
       const name = uniqueFilename(UPLOAD_DIR, file.originalname);
       const fullPath = join(UPLOAD_DIR, name);
-      // Mark as in-progress BEFORE multer opens the write stream
       markUploading(fullPath);
       let paths = requestInFlight.get(req);
       if (!paths) {
@@ -214,7 +275,8 @@ function createStorage(): multer.StorageEngine {
  * Middleware: track raw bytes received and emit upload:progress via Socket.IO.
  */
 function trackProgress(
-  io: SocketIOServer
+  io: SocketIOServer,
+  nowFn: () => number
 ): (req: Request, _res: Response, next: NextFunction) => void {
   return (req, _res, next) => {
     const totalStr = req.headers['content-length'];
@@ -255,7 +317,7 @@ function trackProgress(
         }
       }
 
-      const now = Date.now();
+      const now = nowFn();
       if (now - lastEmitAt >= 1000) {
         lastEmitAt = now;
         emitToRooms(io, [RENDERER_ROOM, AUTH_PHONES_ROOM], 'upload:progress', {
@@ -283,11 +345,20 @@ function trackProgress(
 }
 
 /**
- * Create and return upload router
- * @param io - Socket.IO server instance for real-time notifications
+ * Create and return upload router with injectable disk statfs, clock, and quarantine helpers.
  */
-export function createUploadRouter(io: SocketIOServer): Router {
+export function createUploadRouter(io: SocketIOServer, options: UploadRouterOptions = {}): Router {
   const router = Router();
+  const statfsFn = options.statfs ?? ((p: string) => statfsSync(p));
+  const nowFn = options.now ?? (() => Date.now());
+  const quarantineFn = options.quarantineFn ?? ((p: string) => applyMacQuarantine(p));
+
+  const sweepTimer = setInterval(
+    () => pruneIdleChunkSessions(nowFn()),
+    options.sweepIntervalMs ?? CHUNK_SWEEP_INTERVAL_MS
+  );
+  sweepTimer.unref?.();
+
   const upload = multer({
     storage: createStorage(),
     limits: {
@@ -299,82 +370,112 @@ export function createUploadRouter(io: SocketIOServer): Router {
    * POST /api/upload
    * Accepts single or multiple files as multipart/form-data field "files".
    */
-  router.post('/upload', trackProgress(io), (req: Request, res: Response, next: NextFunction) => {
-    let aborted = false;
-
-    const onClose = () => {
-      if (!req.complete && !res.writableEnded) aborted = true;
-    };
-    req.on('close', onClose);
-
-    upload.array('files', 50)(req, res, (err) => {
-      req.off('close', onClose);
-
-      const uploadedFiles = (req.files as Express.Multer.File[]) ?? [];
-      const inFlight = requestInFlight.get(req);
-      const uploadId = requestUploadIds.get(req);
-
-      if (err || (aborted && uploadedFiles.length === 0)) {
-        // Clean up any partial files and activeUploads markers for this failed request
-        if (inFlight) {
-          cleanupPaths(inFlight);
-          requestInFlight.delete(req);
+  router.post(
+    '/upload',
+    (req: Request, res: Response, next: NextFunction) => {
+      pruneIdleChunkSessions(nowFn());
+      const contentLenHeader = req.headers['content-length'];
+      if (contentLenHeader !== undefined) {
+        const lenStr = Array.isArray(contentLenHeader) ? contentLenHeader[0] : contentLenHeader;
+        const declaredLen =
+          lenStr && NON_NEGATIVE_INT_RE.test(lenStr.trim()) ? Number(lenStr) : NaN;
+        if (Number.isFinite(declaredLen) && declaredLen > 0) {
+          try {
+            const spaceCheck = checkFreeDiskSpace(statfsFn, declaredLen);
+            if (!spaceCheck.ok) {
+              res.status(507).json({
+                error: INSUFFICIENT_STORAGE_MESSAGE,
+                code: 'INSUFFICIENT_STORAGE',
+              });
+              return;
+            }
+          } catch {
+            // Fall back to runtime write/ENOSPC check if statfs throws unexpectedly
+          }
         }
-        if (uploadedFiles.length > 0) {
-          cleanupPaths(uploadedFiles.map((f) => f.path));
-        }
+      }
+      next();
+    },
+    trackProgress(io, nowFn),
+    (req: Request, res: Response, next: NextFunction) => {
+      let aborted = false;
 
-        if (err) {
-          next(err);
+      const onClose = () => {
+        if (!req.complete && !res.writableEnded) aborted = true;
+      };
+      req.on('close', onClose);
+
+      upload.array('files', 50)(req, res, (err) => {
+        req.off('close', onClose);
+
+        const uploadedFiles = (req.files as Express.Multer.File[]) ?? [];
+        const inFlight = requestInFlight.get(req);
+        const uploadId = requestUploadIds.get(req);
+
+        if (err || (aborted && uploadedFiles.length === 0)) {
+          if (inFlight) {
+            cleanupPaths(inFlight);
+            requestInFlight.delete(req);
+          }
+          if (uploadedFiles.length > 0) {
+            cleanupPaths(uploadedFiles.map((f) => f.path));
+          }
+
+          if (err) {
+            next(err);
+            return;
+          }
+
+          logger.warn('Upload aborted mid-transfer — cleaned up partial files');
+          emitToRooms(io, [RENDERER_ROOM, AUTH_PHONES_ROOM], 'upload:error', {
+            uploadId,
+            message: 'Upload interrupted — connection was lost',
+            code: 'ECONNABORTED',
+          });
           return;
         }
 
-        logger.warn('Upload aborted mid-transfer — cleaned up partial files');
-        emitToRooms(io, [RENDERER_ROOM, AUTH_PHONES_ROOM], 'upload:error', {
-          uploadId,
-          message: 'Upload interrupted — connection was lost',
-          code: 'ECONNABORTED',
-        });
-        return;
-      }
+        if (aborted && uploadedFiles.length > 0) {
+          logger.info('req closed before response (iOS behaviour) — upload complete, continuing');
+        }
 
-      if (aborted && uploadedFiles.length > 0) {
-        // iOS closes the request stream right after sending the last byte
-        logger.info('req closed before response (iOS behaviour) — upload complete, continuing');
-      }
+        if (!uploadedFiles.length) {
+          res.status(400).json({ error: 'No files received' });
+          return;
+        }
 
-      if (!uploadedFiles.length) {
-        res.status(400).json({ error: 'No files received' });
-        return;
-      }
+        requestInFlight.delete(req);
 
-      requestInFlight.delete(req);
+        void (async () => {
+          const attribution = resolveUploadAttribution(req);
+          const received = [];
+          for (const f of uploadedFiles) {
+            unmarkUploading(f.path);
+            await quarantineFn(f.path);
+            const safeDisplayName = sanitizeName(f.originalname);
+            const stored = registerFile({
+              name: safeDisplayName,
+              size: f.size,
+              diskPath: f.path,
+              ...attribution,
+            });
 
-      const attribution = resolveUploadAttribution(req);
-      const received = uploadedFiles.map((f) => {
-        unmarkUploading(f.path);
-        const stored = registerFile({
-          name: f.originalname,
-          size: f.size,
-          diskPath: f.path,
-          ...attribution,
-        });
+            logger.info(`File received: ${stored.name} (${stored.size} bytes) → ${f.path}`);
+            emitFileReceived(io, stored);
 
-        logger.info(`File received: ${stored.name} (${stored.size} bytes) → ${f.path}`);
+            received.push({
+              id: stored.id,
+              name: stored.name,
+              size: stored.size,
+              receivedAt: stored.receivedAt,
+            });
+          }
 
-        emitFileReceived(io, stored);
-
-        return {
-          id: stored.id,
-          name: stored.name,
-          size: stored.size,
-          receivedAt: stored.receivedAt,
-        };
+          res.json({ uploaded: received });
+        })();
       });
-
-      res.json({ uploaded: received });
-    });
-  });
+    }
+  );
 
   /**
    * GET /api/upload/chunk/:uploadId
@@ -387,6 +488,7 @@ export function createUploadRouter(io: SocketIOServer): Router {
       return;
     }
 
+    pruneIdleChunkSessions(nowFn());
     const session = chunkSessions.get(uploadId);
     if (session && !isChunkOwner(req, session)) {
       res.status(403).json({ error: 'Forbidden — upload belongs to another device' });
@@ -406,15 +508,14 @@ export function createUploadRouter(io: SocketIOServer): Router {
 
   /**
    * POST /api/upload/chunk
-   * Stream a raw binary slice of a large file into .droplan-tmp/<uploadId>.part.
+   * Stream a bounded binary slice into .droplan-tmp/<uploadId>.part.
    */
   router.post('/upload/chunk', async (req: Request, res: Response) => {
     const uploadId = String(req.headers['x-upload-id'] ?? '');
     const rawName = String(req.headers['x-file-name'] ?? '');
-    const totalSize = Number(req.headers['x-file-size']);
-    const offset = Number(req.headers['x-chunk-offset']);
+    const rawSizeStr = String(req.headers['x-file-size'] ?? '').trim();
+    const rawOffsetStr = String(req.headers['x-chunk-offset'] ?? '').trim();
     const lenHeader = req.headers['content-length'];
-    const expectedLen = lenHeader ? Number(lenHeader) : null;
 
     if (!UPLOAD_ID_RE.test(uploadId) || !rawName) {
       logger.warn(`Chunk rejected (bad headers): id=${uploadId}`);
@@ -429,33 +530,107 @@ export function createUploadRouter(io: SocketIOServer): Router {
       fileName = sanitizeName(rawName);
     }
 
-    if (
-      !Number.isFinite(totalSize) ||
-      totalSize <= 0 ||
-      totalSize > MAX_FILE_SIZE ||
-      !Number.isFinite(offset) ||
-      offset < 0 ||
-      offset >= totalSize
-    ) {
+    const totalSize = NON_NEGATIVE_INT_RE.test(rawSizeStr) ? Number(rawSizeStr) : NaN;
+    const offset = NON_NEGATIVE_INT_RE.test(rawOffsetStr) ? Number(rawOffsetStr) : NaN;
+
+    const validBounds =
+      Number.isSafeInteger(totalSize) &&
+      totalSize >= 0 &&
+      totalSize <= MAX_FILE_SIZE &&
+      Number.isSafeInteger(offset) &&
+      offset >= 0 &&
+      (totalSize === 0 ? offset === 0 : offset < totalSize);
+
+    if (!validBounds) {
       logger.warn(
-        `Chunk rejected (bad size/offset): ${fileName} size=${totalSize} offset=${offset}`
+        `Chunk rejected (bad size/offset): ${fileName} size=${rawSizeStr} offset=${rawOffsetStr}`
       );
       res.status(400).json({ error: 'Invalid file size or chunk offset' });
       return;
     }
 
-    pruneIdleChunkSessions();
+    const remainingInFile = totalSize - offset;
+    const requestCap = Math.min(remainingInFile, MAX_CHUNK_BYTES);
+
+    let expectedLen: number | null = null;
+    if (lenHeader !== undefined) {
+      const lenStr = String(lenHeader).trim();
+      expectedLen = NON_NEGATIVE_INT_RE.test(lenStr) ? Number(lenStr) : NaN;
+      if (!Number.isSafeInteger(expectedLen) || expectedLen < 0) {
+        res.status(400).json({ error: 'Invalid Content-Length header' });
+        return;
+      }
+    }
+
+    pruneIdleChunkSessions(nowFn());
     let session = chunkSessions.get(uploadId);
     if (!session) {
       if (offset !== 0) {
         logger.warn(`Chunk 409 (session missing): ${fileName} offset=${offset}`);
         res.status(409).json({
-          error: 'Upload session not found — restarting from 0',
+          error: 'Upload session expired or not found — retry from the start',
           code: 'SESSION_NOT_FOUND',
           expectedOffset: 0,
         });
         return;
       }
+
+      if (expectedLen !== null && expectedLen > requestCap) {
+        res.status(413).json({
+          error: 'Chunk exceeds declared file size or 16 MiB chunk limit',
+          code: 'CHUNK_TOO_LARGE',
+        });
+        req.destroy();
+        return;
+      }
+
+      if (chunkSessions.size >= MAX_CHUNK_SESSIONS_TOTAL) {
+        res.status(429).json({
+          error: 'Too many active uploads on Mac — try again shortly',
+          code: 'TOO_MANY_UPLOADS',
+        });
+        return;
+      }
+
+      const callerDeviceId = resolveCookieDeviceId(req.headers.cookie);
+      if (callerDeviceId) {
+        let devCount = 0;
+        let devPendingBytes = 0;
+        for (const existing of chunkSessions.values()) {
+          if (existing.ownerDeviceId === callerDeviceId) {
+            devCount += 1;
+            devPendingBytes += existing.totalSize;
+          }
+        }
+        if (devCount >= MAX_CONCURRENT_CHUNK_SESSIONS_PER_DEVICE) {
+          res.status(429).json({
+            error: `Too many concurrent uploads (max ${MAX_CONCURRENT_CHUNK_SESSIONS_PER_DEVICE} per device)`,
+            code: 'DEVICE_UPLOAD_QUOTA',
+          });
+          return;
+        }
+        if (devPendingBytes + totalSize > MAX_PENDING_BYTES_PER_DEVICE) {
+          res.status(429).json({
+            error: 'Pending upload size limit reached for this device (64 GiB max)',
+            code: 'DEVICE_UPLOAD_QUOTA',
+          });
+          return;
+        }
+      }
+
+      try {
+        const spaceCheck = checkFreeDiskSpace(statfsFn, totalSize);
+        if (!spaceCheck.ok) {
+          res.status(507).json({
+            error: INSUFFICIENT_STORAGE_MESSAGE,
+            code: 'INSUFFICIENT_STORAGE',
+          });
+          return;
+        }
+      } catch {
+        // Proceed if statfs unavailable; write handler still catches ENOSPC
+      }
+
       const tmpDir = getTmpDir();
       mkdirSync(tmpDir, { recursive: true });
       const partPath = join(tmpDir, `${uploadId}.part`);
@@ -465,9 +640,9 @@ export function createUploadRouter(io: SocketIOServer): Router {
         totalSize,
         receivedBytes: 0,
         partPath,
-        ownerDeviceId: resolveCookieDeviceId(req.headers.cookie),
+        ownerDeviceId: callerDeviceId,
         lastProgressAt: 0,
-        lastActivityAt: Date.now(),
+        lastActivityAt: nowFn(),
       };
       chunkSessions.set(uploadId, session);
     } else {
@@ -475,12 +650,16 @@ export function createUploadRouter(io: SocketIOServer): Router {
         res.status(403).json({ error: 'Forbidden — upload belongs to another device' });
         return;
       }
-      session.lastActivityAt = Date.now();
+      if (session.totalSize !== totalSize) {
+        res.status(400).json({ error: 'Declared file size does not match upload session' });
+        return;
+      }
+      session.lastActivityAt = nowFn();
       if (!existsSync(session.partPath)) {
         chunkSessions.delete(uploadId);
         logger.warn(`Chunk 409 (part missing): ${fileName}`);
         res.status(409).json({
-          error: 'Temp file missing — restarting from 0',
+          error: 'Upload session expired or not found — retry from the start',
           code: 'SESSION_NOT_FOUND',
           expectedOffset: 0,
         });
@@ -497,9 +676,19 @@ export function createUploadRouter(io: SocketIOServer): Router {
         });
         return;
       }
+      if (expectedLen !== null && expectedLen > requestCap) {
+        res.status(413).json({
+          error: 'Chunk exceeds declared file size or 16 MiB chunk limit',
+          code: 'CHUNK_TOO_LARGE',
+        });
+        req.destroy();
+        return;
+      }
     }
 
+    const priorReceivedBytes = session.receivedBytes;
     let aborted = false;
+    let limitExceeded = false;
     const onAborted = () => {
       aborted = true;
     };
@@ -513,21 +702,46 @@ export function createUploadRouter(io: SocketIOServer): Router {
         if (aborted) break;
         const buf = Buffer.isBuffer(raw) ? raw : Buffer.from(raw as Uint8Array);
         if (buf.length === 0) continue;
+
+        if (chunkBytes + buf.length > requestCap) {
+          limitExceeded = true;
+          break;
+        }
+
         await fh.write(buf, 0, buf.length, offset + chunkBytes);
         chunkBytes += buf.length;
 
-        const now = Date.now();
+        const now = nowFn();
         if (now - session.lastProgressAt >= 1000) {
           session.lastProgressAt = now;
           const current = Math.min(session.totalSize, offset + chunkBytes);
           emitToRooms(io, [RENDERER_ROOM, AUTH_PHONES_ROOM], 'upload:progress', {
             uploadId,
             filename: session.fileName,
-            pct: Math.min(99, Math.round((current / session.totalSize) * 100)),
+            pct:
+              session.totalSize === 0
+                ? 99
+                : Math.min(99, Math.round((current / session.totalSize) * 100)),
             received: current,
             total: session.totalSize,
           });
         }
+      }
+
+      if (limitExceeded) {
+        // Restore prior verified bytes cleanly without deleting earlier valid chunks
+        if (offset + chunkBytes > priorReceivedBytes) {
+          await fh.truncate(priorReceivedBytes).catch(() => {});
+        }
+        session.receivedBytes = priorReceivedBytes;
+        req.destroy();
+        if (!res.headersSent) {
+          res.status(413).json({
+            error: 'Chunk exceeds declared file size or 16 MiB chunk limit',
+            code: 'CHUNK_TOO_LARGE',
+          });
+        }
+        return;
       }
 
       if (aborted || !req.complete || (expectedLen !== null && chunkBytes !== expectedLen)) {
@@ -543,11 +757,14 @@ export function createUploadRouter(io: SocketIOServer): Router {
       }
 
       session.receivedBytes = Math.min(session.totalSize, offset + chunkBytes);
-      session.lastActivityAt = Date.now();
-      const nowEnd = Date.now();
+      session.lastActivityAt = nowFn();
+      const nowEnd = nowFn();
       if (nowEnd - session.lastProgressAt >= 1000) {
         session.lastProgressAt = nowEnd;
-        const pct = Math.min(99, Math.round((session.receivedBytes / session.totalSize) * 100));
+        const pct =
+          session.totalSize === 0
+            ? 99
+            : Math.min(99, Math.round((session.receivedBytes / session.totalSize) * 100));
         emitToRooms(io, [RENDERER_ROOM, AUTH_PHONES_ROOM], 'upload:progress', {
           uploadId,
           filename: session.fileName,
@@ -562,12 +779,23 @@ export function createUploadRouter(io: SocketIOServer): Router {
       logger.error(
         `Chunk upload error (${mapped.code || (err as Error).name}): ${(err as Error).message}`
       );
+      if (mapped.status === 507) {
+        // Release session & clean up temp file on ENOSPC so user can free disk space and retry from start
+        try {
+          if (existsSync(session.partPath)) unlinkSync(session.partPath);
+        } catch {
+          /* ignore */
+        }
+        chunkSessions.delete(uploadId);
+      }
       emitToRooms(io, [RENDERER_ROOM, AUTH_PHONES_ROOM], 'upload:error', {
         uploadId,
         message: mapped.message,
         code: mapped.code,
       });
-      if (!res.headersSent) res.status(500).json({ error: mapped.message, code: mapped.code });
+      if (!res.headersSent) {
+        res.status(mapped.status).json({ error: mapped.message, code: mapped.code });
+      }
     } finally {
       req.off('aborted', onAborted);
       await fh?.close().catch(() => {});
@@ -576,22 +804,27 @@ export function createUploadRouter(io: SocketIOServer): Router {
 
   /**
    * POST /api/upload/complete
-   * Finalize a chunked upload: verify size, move into UPLOAD_DIR, register & notify.
+   * Finalize a chunked upload: verify size, move into UPLOAD_DIR, quarantine on macOS, register & notify.
    */
-  router.post('/upload/complete', (req: Request, res: Response) => {
+  router.post('/upload/complete', async (req: Request, res: Response) => {
     const { uploadId } = (req.body ?? {}) as { uploadId?: string };
     if (!uploadId || !UPLOAD_ID_RE.test(uploadId)) {
       res.status(400).json({ error: 'Invalid uploadId' });
       return;
     }
 
+    pruneIdleChunkSessions(nowFn());
     const session = chunkSessions.get(uploadId);
     if (session && !isChunkOwner(req, session)) {
       res.status(403).json({ error: 'Forbidden — upload belongs to another device' });
       return;
     }
     if (!session || !existsSync(session.partPath)) {
-      res.status(404).json({ error: 'Upload session not found' });
+      if (session) chunkSessions.delete(uploadId);
+      res.status(404).json({
+        error: 'Upload session expired or not found — retry from the start',
+        code: 'SESSION_NOT_FOUND',
+      });
       return;
     }
 
@@ -629,6 +862,7 @@ export function createUploadRouter(io: SocketIOServer): Router {
       }
 
       chunkSessions.delete(uploadId);
+      await quarantineFn(destPath);
 
       const attribution = resolveUploadAttribution(req);
       const stored = registerFile({
@@ -663,12 +897,18 @@ export function createUploadRouter(io: SocketIOServer): Router {
     } catch (err) {
       const mapped = mapDiskError(err as Error & { code?: string });
       logger.error(`Finalize upload error: ${(err as Error).message}`);
+      try {
+        if (existsSync(session.partPath)) unlinkSync(session.partPath);
+      } catch {
+        /* ignore */
+      }
+      chunkSessions.delete(uploadId);
       emitToRooms(io, [RENDERER_ROOM, AUTH_PHONES_ROOM], 'upload:error', {
         uploadId,
         message: mapped.message,
         code: mapped.code,
       });
-      res.status(500).json({ error: mapped.message, code: mapped.code });
+      res.status(mapped.status).json({ error: mapped.message, code: mapped.code });
     }
   });
 
@@ -707,7 +947,7 @@ export function createUploadRouter(io: SocketIOServer): Router {
   });
 
   /**
-   * Upload error handler — catches multer errors and disk/OS errors.
+   * Upload error handler — catches multer errors and disk/OS errors, cleaning any partial files.
    */
   router.use(
     '/upload',
@@ -717,7 +957,13 @@ export function createUploadRouter(io: SocketIOServer): Router {
       res: Response,
       _next: NextFunction
     ) => {
-      const { message: userMessage, code } = mapDiskError(err);
+      const inFlight = requestInFlight.get(req);
+      if (inFlight) {
+        cleanupPaths(inFlight);
+        requestInFlight.delete(req);
+      }
+
+      const { status, message: userMessage, code } = mapDiskError(err);
       const uploadId = requestUploadIds.get(req);
 
       logger.error(`Upload error (${code || err.name}): ${err.message}`);
@@ -728,9 +974,7 @@ export function createUploadRouter(io: SocketIOServer): Router {
         code,
       });
 
-      if (!res.headersSent) {
-        res.status(500).json({ error: userMessage });
-      }
+      res.status(status).json({ error: userMessage, code });
     }
   );
 

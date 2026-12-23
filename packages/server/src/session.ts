@@ -2,10 +2,11 @@
  * Session management
  * - SESSION_CODE: 4- or 6-digit PIN generated once at server startup
  * - Session tokens: opaque hex strings bound to deviceId, in-memory, invalidated on restart
+ * - Signed droplan_device cookies (`id.hmacHex`): validated with timingSafeEqual at login/QR only
  * - Per-IP auth rate limiting with exponential backoff
  */
 
-import { randomBytes, randomInt, timingSafeEqual } from 'crypto';
+import { createHmac, randomBytes, randomInt, timingSafeEqual } from 'crypto';
 
 function resolvePinLength(): 4 | 6 {
   const raw = Number(process.env['PIN_LENGTH'] ?? '4');
@@ -22,6 +23,11 @@ export const PIN_LENGTH = resolvePinLength();
 
 /** PIN displayed in Electron UI and embedded in QR code URL */
 export const SESSION_CODE = generateSessionCode(PIN_LENGTH);
+
+/** Per-server-startup HMAC secret signing `droplan_device` cookies for re-auth convenience. */
+const DEVICE_COOKIE_SECRET = randomBytes(32);
+const DEVICE_ID_RE = /^[a-zA-Z0-9_-]{8,64}$/;
+const HEX_SIG_RE = /^[a-f0-9]{64}$/;
 
 interface SessionRecord {
   deviceId: string;
@@ -121,15 +127,47 @@ export function getSessionFromCookie(cookieHeader: string | undefined): string |
   return m?.[1];
 }
 
-/** Parse droplan_device from a raw Cookie header string */
-export function getDeviceIdFromCookie(cookieHeader: string | undefined): string | undefined {
-  if (!cookieHeader) return undefined;
-  const m = /droplan_device=([^;]+)/.exec(cookieHeader);
-  return m?.[1];
+/** Produce signed cookie value `deviceId.hmacHex` using HMAC-SHA256. */
+export function signDeviceId(deviceId: string): string {
+  const sig = createHmac('sha256', DEVICE_COOKIE_SECRET).update(deviceId, 'utf8').digest('hex');
+  return `${deviceId}.${sig}`;
 }
 
-/** Resolve deviceId from verified session first, falling back to droplan_device cookie */
+/**
+ * Extract and verify a signed `droplan_device` cookie (`id.signature`).
+ * Strictly returns undefined for missing, unsigned, forged, or signature-tampered cookies.
+ * Intended only for login/QR re-issue; authenticated APIs must use `resolveCookieDeviceId`.
+ */
+export function getDeviceIdFromCookie(cookieHeader: string | undefined): string | undefined {
+  if (!cookieHeader) return undefined;
+  const m = /(?:^|;\s*)droplan_device=([^;]+)/.exec(cookieHeader);
+  const raw = m?.[1]?.trim();
+  if (!raw) return undefined;
+
+  const dotIdx = raw.lastIndexOf('.');
+  if (dotIdx <= 0 || dotIdx === raw.length - 1) {
+    return undefined;
+  }
+
+  const deviceId = raw.slice(0, dotIdx);
+  const sigHex = raw.slice(dotIdx + 1).toLowerCase();
+  if (!DEVICE_ID_RE.test(deviceId) || !HEX_SIG_RE.test(sigHex)) {
+    return undefined;
+  }
+
+  const expectedBuf = createHmac('sha256', DEVICE_COOKIE_SECRET).update(deviceId, 'utf8').digest();
+  const providedBuf = Buffer.from(sigHex, 'hex');
+  if (expectedBuf.length !== providedBuf.length) {
+    return undefined;
+  }
+  return timingSafeEqual(expectedBuf, providedBuf) ? deviceId : undefined;
+}
+
+/**
+ * Resolve deviceId strictly from the server-side authenticated session (`droplan_sess`).
+ * Never honors client-supplied `droplan_device` cookies on authenticated APIs.
+ */
 export function resolveCookieDeviceId(cookieHeader: string | undefined): string | undefined {
   const sessToken = getSessionFromCookie(cookieHeader);
-  return getSessionDeviceId(sessToken) ?? getDeviceIdFromCookie(cookieHeader);
+  return getSessionDeviceId(sessToken);
 }

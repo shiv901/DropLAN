@@ -1,11 +1,11 @@
-import { useState } from 'react';
+import { useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import type { ActivityItem, ConnectedDevice, ReceivedFile } from '@droplan/types';
 import { ArrowDownLeft, ArrowUpRight, Check, Copy, ExternalLink, X } from 'lucide-react';
 import { FileTypeIcon } from '../FileTypeIcon';
 import { formatBytes, formatSpeed } from '../../hooks/useDropLanController';
 import { formatClockTime, formatEta, formatRelativeTime } from '../../utils/time';
 import { findValidHttpUrls, splitTextForUrls } from '../../utils/url';
-import { revealInDefaultApp, showInFinder } from '../../utils/fileActions';
+import { openFileById, previewFileById, showInFinder } from '../../utils/fileActions';
 import { ReceivedFileActions } from './ReceivedFileActions';
 
 interface Props {
@@ -88,6 +88,7 @@ export function ActivityItemRow({
   onCancelPush,
 }: Props): JSX.Element {
   const [menuOpen, setMenuOpen] = useState(false);
+  const previewTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
   const isReceived = item.direction === 'received';
   const dirIcon = isReceived ? (
     <ArrowDownLeft size={12} strokeWidth={2.2} className="v2-dir-arrow--in" aria-hidden="true" />
@@ -147,9 +148,30 @@ export function ActivityItemRow({
       ? `From ${item.deviceName}${timeStr ? ` · ${timeStr}` : ''}`
       : 'In DropLAN folder';
 
-    const openPreview = () => {
-      if (!canPreview || !fileRecord.diskPath) return;
-      revealInDefaultApp(fileRecord.diskPath);
+    const clearPendingPreviews = () => {
+      for (const timer of previewTimersRef.current) {
+        clearTimeout(timer);
+      }
+      previewTimersRef.current.clear();
+    };
+
+    const schedulePreview = (e: ReactMouseEvent) => {
+      if (!canPreview) return;
+      if (e.detail >= 2) {
+        clearPendingPreviews();
+        return;
+      }
+      const timer = setTimeout(() => {
+        previewTimersRef.current.delete(timer);
+        previewFileById(fileRecord.id);
+      }, 200);
+      previewTimersRef.current.add(timer);
+    };
+
+    const openFile = () => {
+      if (!canPreview) return;
+      clearPendingPreviews();
+      openFileById(fileRecord.id);
     };
 
     return (
@@ -159,8 +181,9 @@ export function ActivityItemRow({
       >
         <div
           className={`v2-feed-card v2-feed-card--received v2-feed-card--responsive ${
-            isSelected ? 'v2-feed-card--selected' : ''
-          }`}
+            canPreview ? 'v2-feed-card--interactive' : ''
+          } ${isSelected ? 'v2-feed-card--selected' : ''}`}
+          tabIndex={canPreview ? 0 : undefined}
           onClick={(e) => {
             if (!selectionMode) return;
             if ((e.target as HTMLElement).closest('button, input')) return;
@@ -168,6 +191,16 @@ export function ActivityItemRow({
               shiftKey: e.shiftKey,
               metaKey: e.metaKey || e.ctrlKey,
             });
+          }}
+          onDoubleClick={(e) => {
+            if (!canPreview) return;
+            if ((e.target as HTMLElement).closest('button, input')) return;
+            openFile();
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && e.target === e.currentTarget && canPreview) {
+              openFile();
+            }
           }}
           onContextMenu={(e) => {
             if (!isElectron || !fileRecord.diskPath) return;
@@ -199,7 +232,8 @@ export function ActivityItemRow({
             )}
             <span
               className={`v2-feed-badge v2-feed-badge--file ${canPreview ? 'v2-preview-trigger' : ''}`}
-              onClick={canPreview ? openPreview : undefined}
+              title={canPreview ? 'Preview' : undefined}
+              onClick={canPreview ? schedulePreview : undefined}
             >
               {thumbnailUrl ? (
                 <img src={thumbnailUrl} alt="" className="file-item-thumb" loading="lazy" />
@@ -211,7 +245,7 @@ export function ActivityItemRow({
               <div
                 className={`v2-feed-title ${canPreview ? 'v2-preview-trigger' : ''}`}
                 title={fileRecord.name}
-                onClick={canPreview ? openPreview : undefined}
+                onClick={canPreview ? schedulePreview : undefined}
               >
                 {fileRecord.name}
               </div>
@@ -226,8 +260,8 @@ export function ActivityItemRow({
                 file={fileRecord}
                 devices={devices}
                 iconSize={14}
-                onPreview={revealInDefaultApp}
-                onOpenFile={revealInDefaultApp}
+                onPreview={previewFileById}
+                onOpenFile={openFileById}
                 onShowInFinder={showInFinder}
                 onSendToTargets={onSendToTargets}
                 onRequestTrash={onRequestTrash}

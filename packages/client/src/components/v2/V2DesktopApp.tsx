@@ -190,8 +190,8 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
     const isBatch = selectionMode && selectedIds.has(file.id) && selectedIds.size > 1;
     const candidates = isBatch ? devices : getSendCandidates(devices, file.deviceId);
     const action = await window.electron.invoke('app:showFileContextMenu', {
+      fileId: file.id,
       name: file.name,
-      diskPath: file.diskPath,
       canSendToPhone: candidates.length > 0,
       selectedCount: isBatch ? selectedIds.size : 1,
     });

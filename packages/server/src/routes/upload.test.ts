@@ -298,8 +298,8 @@ describe('Upload Routes', () => {
     }
 
     const savedNames = readdirSync(dir).filter((n) => n !== '.droplan-tmp');
-    expect(savedNames).toContain('.._.._evil.txt');
-    expect(savedNames).toContain('.._.._evil (2).txt');
+    expect(savedNames).toContain('_.._evil.txt');
+    expect(savedNames).toContain('_.._evil (2).txt');
   });
 
   it('cleans up temp part file on DELETE and on startup cleanupTempDir()', async () => {
@@ -388,15 +388,18 @@ describe('Upload Routes', () => {
     expect(events.some((e) => e.event === 'file:received')).toBe(false);
   });
 
-  it('scopes chunked upload probe/cancel to owning device and restricts DELETE /api/files/:id to localhost', async () => {
+  it('scopes chunked upload probe/cancel to owning device (session-only, ignoring droplan_device spoofing) and restricts DELETE /api/files/:id to localhost', async () => {
     app.use('/api', createFilesRouter());
+
+    const ownerSess = createSession('dev-owner-1');
+    const otherSess = createSession('dev-other-2');
 
     const init = await dispatch(app, {
       method: 'POST',
       url: '/api/upload/chunk',
       remoteIp: '192.168.1.25',
       headers: {
-        cookie: 'droplan_device=dev-owner-1',
+        cookie: `droplan_sess=${ownerSess}`,
         'x-upload-id': 'up_sec7_owner_1',
         'x-file-name': 'owned.bin',
         'x-file-size': '100',
@@ -406,19 +409,29 @@ describe('Upload Routes', () => {
     });
     expect(init.status).toBe(200);
 
-    const otherProbe = await dispatch(app, {
+    // Forged droplan_device=dev-owner-1 alongside otherSess must STILL be rejected (403)
+    const spoofedProbe = await dispatch(app, {
       method: 'GET',
       url: '/api/upload/chunk/up_sec7_owner_1',
       remoteIp: '192.168.1.99',
-      headers: { cookie: 'droplan_device=dev-other-2' },
+      headers: { cookie: `droplan_sess=${otherSess}; droplan_device=dev-owner-1` },
     });
-    expect(otherProbe.status).toBe(403);
+    expect(spoofedProbe.status).toBe(403);
+
+    // Bare droplan_device cookie without session must NOT grant ownership
+    const bareProbe = await dispatch(app, {
+      method: 'GET',
+      url: '/api/upload/chunk/up_sec7_owner_1',
+      remoteIp: '192.168.1.99',
+      headers: { cookie: 'droplan_device=dev-owner-1' },
+    });
+    expect(bareProbe.status).toBe(403);
 
     const otherDelete = await dispatch(app, {
       method: 'DELETE',
       url: '/api/upload/chunk/up_sec7_owner_1',
       remoteIp: '192.168.1.99',
-      headers: { cookie: 'droplan_device=dev-other-2' },
+      headers: { cookie: `droplan_sess=${otherSess}` },
     });
     expect(otherDelete.status).toBe(403);
 
@@ -426,7 +439,7 @@ describe('Upload Routes', () => {
       method: 'DELETE',
       url: '/api/upload/chunk/up_sec7_owner_1',
       remoteIp: '192.168.1.25',
-      headers: { cookie: 'droplan_device=dev-owner-1' },
+      headers: { cookie: `droplan_sess=${ownerSess}` },
     });
     expect(ownerDelete.status).toBe(200);
 
@@ -560,5 +573,239 @@ describe('Upload Routes', () => {
     expect(uploaded).toHaveLength(1);
     expect(uploaded[0]?.name).toBe('bad%ZZname.txt');
     expect(uploaded[0]?.size).toBe(content.length);
+  });
+
+  it('F-08 chunk bounds: aborts chunks exceeding totalSize without corrupting earlier bytes, validates offsets, and allows 0-byte chunked upload', async () => {
+    const uploadId = 'up_overshoot_1111';
+    const firstHalf = Buffer.from('hello-'); // 6 bytes
+    const r1 = await dispatch(app, {
+      method: 'POST',
+      url: '/api/upload/chunk',
+      headers: {
+        'content-type': 'application/octet-stream',
+        'x-upload-id': uploadId,
+        'x-file-name': 'bounded.txt',
+        'x-file-size': '10',
+        'x-chunk-offset': '0',
+      },
+      body: firstHalf,
+    });
+    expect(r1.status).toBe(200);
+
+    // Offset 6 with 6 bytes (total 12 > 10) w/ Content-Length -> 413, preserves prior 6 bytes
+    const overDeclared = await dispatch(app, {
+      method: 'POST',
+      url: '/api/upload/chunk',
+      headers: {
+        'content-type': 'application/octet-stream',
+        'content-length': '6',
+        'x-upload-id': uploadId,
+        'x-file-name': 'bounded.txt',
+        'x-file-size': '10',
+        'x-chunk-offset': '6',
+      },
+      body: Buffer.from('123456'),
+    });
+    expect(overDeclared.status).toBe(413);
+
+    // Probe must still show prior 6 valid bytes intact
+    const probeAfter = await dispatch(app, {
+      method: 'GET',
+      url: `/api/upload/chunk/${uploadId}`,
+    });
+    expect(probeAfter.json()).toEqual({ exists: true, receivedBytes: 6 });
+
+    // Negative / malformed / >= totalSize offsets rejected with 400
+    for (const badOff of ['-1', '10', '999', 'abc']) {
+      const bad = await dispatch(app, {
+        method: 'POST',
+        url: '/api/upload/chunk',
+        headers: {
+          'content-type': 'application/octet-stream',
+          'x-upload-id': uploadId,
+          'x-file-name': 'bounded.txt',
+          'x-file-size': '10',
+          'x-chunk-offset': badOff,
+        },
+        body: Buffer.from('1'),
+      });
+      expect(bad.status).toBe(400);
+    }
+
+    // Exact remaining 4 bytes succeed and complete
+    const tailRes = await dispatch(app, {
+      method: 'POST',
+      url: '/api/upload/chunk',
+      headers: {
+        'content-type': 'application/octet-stream',
+        'x-upload-id': uploadId,
+        'x-file-name': 'bounded.txt',
+        'x-file-size': '10',
+        'x-chunk-offset': '6',
+      },
+      body: Buffer.from('1234'),
+    });
+    expect(tailRes.status).toBe(200);
+    const fin = await dispatch(app, {
+      method: 'POST',
+      url: '/api/upload/complete',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ uploadId }),
+    });
+    expect(fin.status).toBe(200);
+    expect(readFileSync(join(dir, 'bounded.txt'), 'utf8')).toBe('hello-1234');
+
+    // Empty (0-byte) chunked upload with offset=0 also succeeds
+    const zeroInit = await dispatch(app, {
+      method: 'POST',
+      url: '/api/upload/chunk',
+      headers: {
+        'content-type': 'application/octet-stream',
+        'x-upload-id': 'up_zero_bytes_1111',
+        'x-file-name': 'empty.txt',
+        'x-file-size': '0',
+        'x-chunk-offset': '0',
+      },
+      body: Buffer.alloc(0),
+    });
+    expect(zeroInit.status).toBe(200);
+    const zeroFin = await dispatch(app, {
+      method: 'POST',
+      url: '/api/upload/complete',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ uploadId: 'up_zero_bytes_1111' }),
+    });
+    expect(zeroFin.status).toBe(200);
+    expect(readFileSync(join(dir, 'empty.txt')).length).toBe(0);
+  });
+
+  it('F-08 free-space reservations (507), per-device/global quotas (429), and idle TTL cleanup via injected statfs & clock', async () => {
+    let nowMs = 1_000_000;
+    // 10 GiB disk, 2 GiB free (margin = max(1 GiB, 5% of 10 GiB = 512 MiB) = 1 GiB)
+    // So max reservable across concurrent sessions = 1 GiB
+    const GIB = 1024 * 1024 * 1024;
+    const mockStatfs = () => ({
+      bsize: 4096,
+      blocks: Math.floor((10 * GIB) / 4096),
+      bavail: Math.floor((2 * GIB) / 4096),
+    });
+
+    const quotaApp = express();
+    quotaApp.use(express.json());
+    quotaApp.use(
+      '/api',
+      createUploadRouter(createMockIo().io, {
+        statfs: mockStatfs as never,
+        now: () => nowMs,
+        quarantineFn: async () => true,
+      })
+    );
+
+    const devSess = createSession('dev-quota-1');
+
+    // Multipart upload whose Content-Length exceeds available headroom (2 GiB free - 1 GiB margin = 1 GiB headroom) -> 507
+    const hugeRes = await dispatch(quotaApp, {
+      method: 'POST',
+      url: '/api/upload',
+      remoteIp: '192.168.1.40',
+      headers: {
+        cookie: `droplan_sess=${devSess}`,
+        'content-type': 'multipart/form-data; boundary=---abc',
+        'content-length': String(1.5 * GIB),
+      },
+      body: Buffer.alloc(0),
+    });
+    expect(hugeRes.status).toBe(507);
+    expect(hugeRes.json()['error']).toBe('Not enough free space on the Mac');
+
+    // Session 1 declares 700 MiB (fits in 1 GiB headroom)
+    const s1 = await dispatch(quotaApp, {
+      method: 'POST',
+      url: '/api/upload/chunk',
+      remoteIp: '192.168.1.40',
+      headers: {
+        cookie: `droplan_sess=${devSess}`,
+        'x-upload-id': 'up_res_1',
+        'x-file-name': 'a.bin',
+        'x-file-size': String(700 * 1024 * 1024),
+        'x-chunk-offset': '0',
+      },
+      body: Buffer.from('a'),
+    });
+    expect(s1.status).toBe(200);
+
+    // Session 2 declares 500 MiB (700 + 500 = 1200 MiB > 1 GiB headroom because of Session 1's reservation) -> 507
+    const s2 = await dispatch(quotaApp, {
+      method: 'POST',
+      url: '/api/upload/chunk',
+      remoteIp: '192.168.1.40',
+      headers: {
+        cookie: `droplan_sess=${devSess}`,
+        'x-upload-id': 'up_res_2',
+        'x-file-name': 'b.bin',
+        'x-file-size': String(500 * 1024 * 1024),
+        'x-chunk-offset': '0',
+      },
+      body: Buffer.from('b'),
+    });
+    expect(s2.status).toBe(507);
+    expect(s2.json()['error']).toBe('Not enough free space on the Mac');
+
+    // Advance injected clock > 30 min idle -> Session 1 is swept, part deleted, reservation released!
+    nowMs += 31 * 60 * 1000;
+    const s2Retry = await dispatch(quotaApp, {
+      method: 'POST',
+      url: '/api/upload/chunk',
+      remoteIp: '192.168.1.40',
+      headers: {
+        cookie: `droplan_sess=${devSess}`,
+        'x-upload-id': 'up_res_2',
+        'x-file-name': 'b.bin',
+        'x-file-size': String(500 * 1024 * 1024),
+        'x-chunk-offset': '0',
+      },
+      body: Buffer.from('b'),
+    });
+    expect(s2Retry.status).toBe(200);
+    expect(existsSync(join(dir, '.droplan-tmp', 'up_res_1.part'))).toBe(false);
+
+    // Clean up s2 so per-device quota starts cleanly (1 -> 8 active sessions allowed, 9th rejected w/ 429)
+    await dispatch(quotaApp, {
+      method: 'DELETE',
+      url: '/api/upload/chunk/up_res_2',
+      remoteIp: '192.168.1.40',
+      headers: { cookie: `droplan_sess=${devSess}` },
+    });
+
+    for (let i = 1; i <= 8; i++) {
+      const ok = await dispatch(quotaApp, {
+        method: 'POST',
+        url: '/api/upload/chunk',
+        remoteIp: '192.168.1.40',
+        headers: {
+          cookie: `droplan_sess=${devSess}`,
+          'x-upload-id': `up_quota_${i}`,
+          'x-file-name': `q${i}.bin`,
+          'x-file-size': '100',
+          'x-chunk-offset': '0',
+        },
+        body: Buffer.from('x'),
+      });
+      expect(ok.status).toBe(200);
+    }
+    const ninth = await dispatch(quotaApp, {
+      method: 'POST',
+      url: '/api/upload/chunk',
+      remoteIp: '192.168.1.40',
+      headers: {
+        cookie: `droplan_sess=${devSess}`,
+        'x-upload-id': 'up_quota_9',
+        'x-file-name': 'q9.bin',
+        'x-file-size': '100',
+        'x-chunk-offset': '0',
+      },
+      body: Buffer.from('x'),
+    });
+    expect(ninth.status).toBe(429);
   });
 });

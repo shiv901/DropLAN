@@ -60,9 +60,9 @@ interface Props {
   iconSize?: number;
   initialOpen?: boolean;
   initialSubOpen?: boolean;
-  onPreview: (diskPath: string) => void;
-  onOpenFile: (diskPath: string) => void;
-  onShowInFinder: (diskPath: string) => void;
+  onPreview: (fileId: string) => void;
+  onOpenFile: (fileId: string) => void;
+  onShowInFinder: (fileId: string) => void;
   onSendToTargets: (
     filePaths: string[],
     targetDeviceIds: string[],
@@ -214,7 +214,7 @@ export function ReceivedFileActions({
       <button
         type="button"
         className="v2-row-action-btn"
-        onClick={() => onPreview(diskPath)}
+        onClick={() => onPreview(file.id)}
         aria-label="Preview"
         title="Preview"
       >
@@ -249,7 +249,7 @@ export function ReceivedFileActions({
             className="v2-row-menu-item"
             onClick={() => {
               setMenuOpen(false);
-              onOpenFile(diskPath);
+              onOpenFile(file.id);
             }}
           >
             <FolderUp size={13} strokeWidth={2} aria-hidden="true" />
@@ -262,7 +262,7 @@ export function ReceivedFileActions({
             className="v2-row-menu-item"
             onClick={() => {
               setMenuOpen(false);
-              onShowInFinder(diskPath);
+              onShowInFinder(file.id);
             }}
           >
             <FolderSearch size={13} strokeWidth={2} aria-hidden="true" />

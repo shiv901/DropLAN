@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { ArrowDownLeft, ArrowUpRight, Check, ChevronRight, Files, X } from 'lucide-react';
 import type { ConnectedDevice, ReceivedFile, TransferItem } from '@droplan/types';
 import type { TransferGroupEntry } from '../../hooks/useActivityFeed';
@@ -30,8 +30,9 @@ interface Props {
   onRequestTrash: (file: ReceivedFile) => void;
   onCancelPush: (token: string) => void;
   onCancelBatch: (tokens: string[]) => void;
-  onRevealDefaultApp: (diskPath: string) => void;
-  onShowInFinder: (diskPath: string) => void;
+  onPreview: (fileId: string) => void;
+  onOpenFile: (fileId: string) => void;
+  onShowInFinder: (fileId: string) => void;
 }
 
 function hasElectron(): boolean {
@@ -102,10 +103,12 @@ export function TransferGroupCard({
   onRequestTrash,
   onCancelPush,
   onCancelBatch,
-  onRevealDefaultApp,
+  onPreview,
+  onOpenFile,
   onShowInFinder,
 }: Props): JSX.Element {
   const headerCheckboxRef = useRef<HTMLInputElement | null>(null);
+  const previewTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
   const [openMenuItemId, setOpenMenuItemId] = useState<string | null>(null);
   const isElectron = hasElectron();
   const isReceived = group.direction === 'received';
@@ -285,10 +288,29 @@ export function TransferGroupCard({
                   const thumbUrl = thumbnails[fileRecord.id];
                   const isSel = selectedIds.has(fileRecord.id);
                   const canPreview = isElectron && Boolean(fileRecord.diskPath) && !selectionMode;
-                  const openPreview = () => {
-                    if (canPreview && fileRecord.diskPath) {
-                      onRevealDefaultApp(fileRecord.diskPath);
+                  const clearPendingPreviews = () => {
+                    for (const timer of previewTimersRef.current) {
+                      clearTimeout(timer);
                     }
+                    previewTimersRef.current.clear();
+                  };
+                  const schedulePreview = (e: ReactMouseEvent) => {
+                    if (!canPreview) return;
+                    if (e.detail >= 2) {
+                      clearPendingPreviews();
+                      return;
+                    }
+                    const fileId = fileRecord.id;
+                    const timer = setTimeout(() => {
+                      previewTimersRef.current.delete(timer);
+                      onPreview(fileId);
+                    }, 200);
+                    previewTimersRef.current.add(timer);
+                  };
+                  const openFile = () => {
+                    if (!canPreview) return;
+                    clearPendingPreviews();
+                    onOpenFile(fileRecord.id);
                   };
                   const rowMenuOpen = openMenuItemId === member.id;
 
@@ -296,9 +318,10 @@ export function TransferGroupCard({
                     <div
                       key={member.id}
                       role="listitem"
-                      className={`v2-group-row ${isSel ? 'v2-group-row--selected' : ''} ${
-                        rowMenuOpen ? 'v2-group-row--menu-open' : ''
-                      }`}
+                      className={`v2-group-row ${canPreview ? 'v2-group-row--interactive' : ''} ${
+                        isSel ? 'v2-group-row--selected' : ''
+                      } ${rowMenuOpen ? 'v2-group-row--menu-open' : ''}`}
+                      tabIndex={canPreview ? 0 : undefined}
                       onClick={(e) => {
                         if (!selectionMode) return;
                         if ((e.target as HTMLElement).closest('button, input')) return;
@@ -306,6 +329,16 @@ export function TransferGroupCard({
                           shiftKey: e.shiftKey,
                           metaKey: e.metaKey || e.ctrlKey,
                         });
+                      }}
+                      onDoubleClick={(e) => {
+                        if (!canPreview) return;
+                        if ((e.target as HTMLElement).closest('button, input')) return;
+                        openFile();
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && e.target === e.currentTarget && canPreview) {
+                          openFile();
+                        }
                       }}
                       onContextMenu={(e) => {
                         if (!isElectron || !fileRecord.diskPath) return;
@@ -330,7 +363,8 @@ export function TransferGroupCard({
                       )}
                       <span
                         className={`v2-group-row-icon ${canPreview ? 'v2-preview-trigger' : ''}`}
-                        onClick={canPreview ? openPreview : undefined}
+                        title={canPreview ? 'Preview' : undefined}
+                        onClick={canPreview ? schedulePreview : undefined}
                       >
                         {thumbUrl ? (
                           <img src={thumbUrl} alt="" className="file-item-thumb" loading="lazy" />
@@ -342,7 +376,7 @@ export function TransferGroupCard({
                         <div
                           className={`v2-group-row-name ${canPreview ? 'v2-preview-trigger' : ''}`}
                           title={fileRecord.name}
-                          onClick={canPreview ? openPreview : undefined}
+                          onClick={canPreview ? schedulePreview : undefined}
                         >
                           {fileRecord.name}
                         </div>
@@ -353,8 +387,8 @@ export function TransferGroupCard({
                           file={fileRecord}
                           devices={devices}
                           iconSize={13}
-                          onPreview={onRevealDefaultApp}
-                          onOpenFile={onRevealDefaultApp}
+                          onPreview={onPreview}
+                          onOpenFile={onOpenFile}
                           onShowInFinder={onShowInFinder}
                           onSendToTargets={onSendToTargets}
                           onRequestTrash={onRequestTrash}

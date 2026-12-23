@@ -51,6 +51,17 @@ describe('scripts/free-ports.mjs', () => {
     ).toBe(false);
     expect(isDropLanProcess('python3 -m http.server 3000', customCheckout)).toBe(false);
     expect(isDropLanProcess('node /Users/alice/DropLAN/server.js', customCheckout)).toBe(false);
+    expect(isDropLanProcess(`node ${customCheckout}-old/dist/server/main.js`, customCheckout)).toBe(
+      false
+    );
+    expect(
+      isDropLanProcess(
+        'node dist/server/main.js',
+        customCheckout,
+        customCheckout,
+        `${customCheckout}-old/packages/server`
+      )
+    ).toBe(false);
   });
 
   it('refuses to kill anything and exits non-zero with port, PID, and command when a foreign process occupies a port', async () => {

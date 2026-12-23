@@ -272,8 +272,7 @@ export function FileList({
 
     let cancelled = false;
     for (const file of pending) {
-      if (!file.diskPath) continue;
-      void window.electron?.invoke('app:getFileThumbnail', file.diskPath).then((dataUrl) => {
+      void window.electron?.invoke('app:getFileThumbnail', file.id).then((dataUrl) => {
         if (cancelled) return;
         const resolved = typeof dataUrl === 'string' ? dataUrl : '';
         setThumbnails((prev) => (file.id in prev ? prev : { ...prev, [file.id]: resolved }));
@@ -333,8 +332,8 @@ export function FileList({
     };
   }, [socket]);
 
-  const revealInFinder = (diskPath: string) => {
-    void window.electron?.invoke('app:revealFile', diskPath);
+  const openInDefaultApp = (fileId: string) => {
+    void window.electron?.invoke('app:openFile', fileId);
   };
 
   const trashAndRemoveOne = async (target: {
@@ -342,10 +341,10 @@ export function FileList({
     name: string;
     diskPath?: string;
   }): Promise<{ ok: boolean; error?: string }> => {
-    const useTrashIpc = isElectron && Boolean(target.diskPath);
-    if (useTrashIpc && target.diskPath) {
+    const useTrashIpc = isElectron && Boolean(target.id);
+    if (useTrashIpc) {
       try {
-        const trashRes = (await window.electron?.invoke('app:trashFile', target.diskPath)) as
+        const trashRes = (await window.electron?.invoke('app:trashFile', target.id)) as
           | { ok?: boolean; error?: string }
           | undefined;
         if (trashRes && !trashRes.ok) {
@@ -376,8 +375,8 @@ export function FileList({
       .filter((p): p is string => Boolean(p));
 
     const action = await window.electron?.invoke('app:showFileContextMenu', {
+      fileId: file.id,
       name: file.name,
-      diskPath: file.diskPath,
       canSendToPhone: Boolean(canSendToPhone && (onSendManyToPhone ?? onSendToPhone)),
       selectedCount: isBatchMenu ? selectedFiles.length : 1,
     });
@@ -599,6 +598,9 @@ export function FileList({
               <div
                 key={file.id}
                 className={`file-item${isPendingDelete ? ' file-item--confirm' : ''}${isSelected ? ' file-item--selected' : ''}`}
+                tabIndex={
+                  !disabled && !selectionMode && isElectron && file.diskPath ? 0 : undefined
+                }
                 onClick={(e) => {
                   if (!enableMultiSelect || !selectionMode || disabled) return;
                   if ((e.target as HTMLElement).closest('button, a, input')) return;
@@ -606,6 +608,16 @@ export function FileList({
                     shiftKey: e.shiftKey,
                     metaKey: e.metaKey || e.ctrlKey,
                   });
+                }}
+                onDoubleClick={(e) => {
+                  if (disabled || selectionMode || !isElectron || !file.diskPath) return;
+                  if ((e.target as HTMLElement).closest('button, a, input')) return;
+                  openInDefaultApp(file.id);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key !== 'Enter' || e.target !== e.currentTarget) return;
+                  if (disabled || selectionMode || !isElectron || !file.diskPath) return;
+                  openInDefaultApp(file.id);
                 }}
                 onContextMenu={(e) => {
                   if (!isElectron || disabled || !file.diskPath) return;
@@ -685,7 +697,7 @@ export function FileList({
                         id={`open-${file.id}`}
                         className="file-action-btn file-action-reveal"
                         onClick={() => {
-                          if (file.diskPath) revealInFinder(file.diskPath);
+                          openInDefaultApp(file.id);
                         }}
                         title="Open in default app"
                         aria-label="Open in default app"

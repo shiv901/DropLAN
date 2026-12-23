@@ -3148,13 +3148,26 @@ button, input, select, textarea {
 
 .v2-preview-trigger {
   cursor: pointer;
+  transition: color 0.14s ease, filter 0.14s ease;
+}
+
+.v2-feed-card--interactive {
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.v2-feed-card--interactive:hover {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+.v2-feed-badge.v2-preview-trigger:hover,
+.v2-group-row-icon.v2-preview-trigger:hover {
+  filter: brightness(1.15);
 }
 
 .v2-feed-title.v2-preview-trigger:hover,
 .v2-group-row-name.v2-preview-trigger:hover {
   color: var(--v2-primary-hover);
-  text-decoration: underline;
-  text-underline-offset: 2px;
 }
 
 @container v2feed (max-width: 720px) {
@@ -3278,6 +3291,11 @@ button, input, select, textarea {
   padding: 6px 8px;
   border-radius: 6px;
   background: rgba(255, 255, 255, 0.02);
+  transition: background 0.14s ease;
+}
+
+.v2-group-row--interactive:hover {
+  background: rgba(255, 255, 255, 0.055);
 }
 
 .v2-group-row--menu-open {
@@ -3319,7 +3337,10 @@ button, input, select, textarea {
 
 @media (prefers-reduced-motion: reduce) {
   .v2-group-chevron,
-  .v2-group-collapse {
+  .v2-group-collapse,
+  .v2-feed-card--interactive,
+  .v2-group-row,
+  .v2-preview-trigger {
     transition: none;
   }
 }

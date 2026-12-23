@@ -6,6 +6,7 @@
 export * from './ipc';
 export * from './config';
 export * from './settings';
+export * from './safety';
 
 // Domain types
 export interface Transfer {

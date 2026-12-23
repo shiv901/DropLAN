@@ -69,6 +69,7 @@
 
       button, a {
         font-family: inherit;
+        touch-action: manipulation;
       }
 
       :focus-visible {
@@ -2968,6 +2969,13 @@
         }
 
         textInput?.addEventListener('input', updateTextInputState);
+        // Prevent Send tap from blurring #text-input before click completes (keyboard close would shift .composer-dock up on mobile)
+        const keepFocusForSendTap = (e) => {
+          if (e.button !== undefined && e.button !== 0) return;
+          if (textSendBtn && !textSendBtn.disabled) e.preventDefault();
+        };
+        textSendBtn?.addEventListener('pointerdown', keepFocusForSendTap);
+        textSendBtn?.addEventListener('mousedown', keepFocusForSendTap);
         textSendBtn?.addEventListener('click', () => {
           if (textInput) void sendTextPayload(textInput.value, true);
         });
@@ -3226,7 +3234,14 @@
             xhr.addEventListener('load', () => {
               if (xhr.status >= 200 && xhr.status < 300) finish(() => markUploadSuccess(state));
               else if (xhr.status === 401) finish(() => { markSessionExpired(); markUploadFailed(state, 'Session expired', false); });
-              else finish(() => markUploadFailed(state, 'Failed', false));
+              else {
+                let errMsg = 'Failed';
+                try {
+                  const body = JSON.parse(xhr.responseText || '{}');
+                  if (body && body.error) errMsg = body.error;
+                } catch {}
+                finish(() => markUploadFailed(state, errMsg, false));
+              }
             });
             xhr.addEventListener('error', () => finish(() => markUploadFailed(state, 'Network error', true)));
             xhr.addEventListener('timeout', () => finish(() => markUploadFailed(state, 'Timed out', true)));
@@ -3289,7 +3304,9 @@
                 await new Promise((r) => setTimeout(r, 1500 * attempt));
                 continue;
               }
-              markUploadFailed(state, res.body?.error || 'Failed', Boolean(res.retryable || res.status === 0));
+              const nonResumable = res.status === 404 || res.status === 413 || res.status === 429 || res.status === 507;
+              if (nonResumable) state.lastPct = 0;
+              markUploadFailed(state, res.body?.error || 'Failed', nonResumable ? false : Boolean(res.retryable || res.status === 0));
               return;
             }
             if (res.ok) offset = Number(res.body?.receivedBytes ?? end);
@@ -3301,7 +3318,13 @@
           }, 30000).catch(() => null);
           if (fin && fin.ok) markUploadSuccess(state);
           else if (fin && fin.status === 401) markSessionExpired();
-          else markUploadFailed(state, 'Finalize failed', true);
+          else {
+            const finBody = fin ? await fin.json().catch(() => ({})) : {};
+            const errMsg = finBody?.error || 'Finalize failed';
+            const autoResume = !fin || (fin.status !== 404 && fin.status !== 413 && fin.status !== 429 && fin.status !== 507);
+            if (!autoResume) state.lastPct = 0;
+            markUploadFailed(state, errMsg, autoResume);
+          }
         }
 
         /* ── 10. Body Drag-and-Drop (Tablet/Desktop) ───────────────────── */

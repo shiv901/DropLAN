@@ -214,6 +214,22 @@ _(Superseded **CORS `*` Intentional**)_ Phone pages are served from the same HTT
 
 ---
 
+## ID-Based Download-Folder File IPCs & Main-Process Dangerous-Type Guard (`F-06`)
+
+**Decision**: All renderer actions on received files in the download folder (`app:openFile`, `app:previewFile`, `app:showItemInFolder`, `app:trashFile`, `app:getFileThumbnail`, `app:showFileContextMenu` across both V2 and V1 `FileList.tsx`) pass an opaque `fileId`, resolved by main via loopback-only `GET /api/files/:id/location` and immediately re-validated (`lstatSync` regular/non-symlink + `realpathSync` containment) before acting strictly on `realPath`. `app:openFile` runs the dangerous-extension classifier (`classifyDangerousFile` in `@droplan/types`) in main and shows a native confirmation (`"This file can run code"`, `Cancel` default), while Quick Look (`app:previewFile`) and `Reveal in Finder` stay prompt-free. `app:selectFiles` and `app:validateDropPaths` remain raw-path exempt for explicit user Send-to-Phone sources (verified regular files), with future opaque one-time "path grants" planned alongside Zero-CORS transport (`TODO.md`).
+
+**Why**: Prevents a compromised renderer from probing, previewing, opening, or trashing files outside the download folder via raw path arguments, distinguishes safe Quick Look inspection from arbitrary executable launch, and keeps V1 working without altering its visual layout.
+
+---
+
+## Upload Disk-Space Reservations, Quotas, `O_NOFOLLOW` Streaming & Signed Device Cookie (`F-08`, `F-06`)
+
+**Decision**: Enforce `free >= totalSize + max(1 GiB, 5% of volume capacity) + reservedBytesByOtherSessions` via `statfsSync` before accepting uploads (`507` `"Not enough free space on the Mac"` surfaced cleanly with Retry-from-start on mobile & Mac), inject `statfs` and `now` cleanly through `createUploadRouter` / `createApp` factory options rather than production env test hooks, cap chunk requests at `min(totalSize - offset, 16 MiB)` (`413` preserving prior verified bytes), open download/push file descriptors with `O_RDONLY | O_NOFOLLOW` + `fstat`, apply macOS `com.apple.quarantine` on completed uploads, and HMAC-SHA256 sign the `droplan_device` cookie while deriving API device identity solely from `droplan_sess`.
+
+**Why**: Prevents concurrent large uploads from collectively overcommitting disk space, stops chunk overshoot/quota DoS and post-check symlink swaps, and prevents device-ID cookie spoofing across login/QR re-issuance.
+
+---
+
 ## Phone Connection State Machine (`/api/health` + `401` Classification) & Wake-Lock Hint
 
 **Decision**: Classify phone connection status via Socket.IO state paired with lightweight `GET /api/health` probes and `401` detection (`online`, `unreachable` `"Can't reach the Mac"` w/ `1s–10s` backoff, `stopped` `"Mac stopped sharing"`, `session_expired` `"Session expired"`), rendered as non-blocking banners below the header. Always display `"Keep this screen on until done"` during active uploads and request `navigator.wakeLock` strictly when `window.isSecureContext` holds.

@@ -36,7 +36,7 @@ export default defineConfig({
     },
     {
       name: 'security',
-      testMatch: /security-batch1\.spec\.ts/,
+      testMatch: /security-batch.*\.spec\.ts/,
       use: {
         ...devices['Desktop Chrome'],
       },

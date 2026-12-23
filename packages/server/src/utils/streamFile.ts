@@ -1,5 +1,5 @@
 import type { Request, Response } from 'express';
-import { createReadStream, statSync } from 'fs';
+import { closeSync, constants as fsConstants, createReadStream, fstatSync, openSync } from 'fs';
 import { basename } from 'path';
 
 export interface StreamCompleteInfo {
@@ -20,6 +20,8 @@ export interface StreamFileOptions {
 
 /**
  * Stream a file over HTTP with Range (206 Partial Content) support.
+ * Opens the descriptor with `O_RDONLY | O_NOFOLLOW` and checks `fstat().isFile()` before reading
+ * so a path swapped for a symlink or special file after validation cannot be read.
  */
 export function streamFileWithRange(
   req: Request,
@@ -28,8 +30,34 @@ export function streamFileWithRange(
   fileName: string,
   options?: StreamFileOptions
 ): void {
-  const stat = statSync(diskPath);
-  const fileSize = stat.size;
+  const openFlags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0);
+  let fd: number;
+  let fileSize: number;
+  try {
+    fd = openSync(diskPath, openFlags);
+  } catch {
+    res.status(404).json({ error: 'File no longer exists on disk' });
+    return;
+  }
+
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) {
+      closeSync(fd);
+      res.status(404).json({ error: 'Not a regular file' });
+      return;
+    }
+    fileSize = stat.size;
+  } catch {
+    try {
+      closeSync(fd);
+    } catch {
+      /* ignore close error */
+    }
+    res.status(404).json({ error: 'File unavailable' });
+    return;
+  }
+
   const range = req.headers['range'];
   const safeFilename = basename(fileName).replace(/[^\w\s. -]/g, '_');
 
@@ -45,6 +73,7 @@ export function streamFileWithRange(
     if (!parts[0] && parts[1]) {
       const suffix = parseInt(parts[1], 10);
       if (Number.isNaN(suffix) || suffix <= 0) {
+        closeSync(fd);
         res.status(416).setHeader('Content-Range', `bytes */${fileSize}`).end();
         return;
       }
@@ -62,7 +91,9 @@ export function streamFileWithRange(
       parsedStart >= fileSize ||
       parsedEnd < parsedStart
     ) {
-      res.status(416).setHeader('Content-Range', `bytes */${fileSize}`).end();
+      closeSync(fd);
+      res.setHeader('Content-Range', `bytes */${fileSize}`);
+      res.status(416).end();
       return;
     }
 
@@ -94,6 +125,7 @@ export function streamFileWithRange(
   let aborted = false;
 
   if (fileSize === 0) {
+    closeSync(fd);
     res.on('finish', () => {
       if (aborted) return;
       options?.onProgress?.({ bytesTransferred: 0, totalBytes: 0, pct: 100 });
@@ -103,7 +135,12 @@ export function streamFileWithRange(
     return;
   }
 
-  const stream = createReadStream(diskPath, isRange ? { start, end } : undefined);
+  // Stream strictly from the validated file descriptor (O_NOFOLLOW)
+  const stream = createReadStream(diskPath, {
+    fd,
+    autoClose: true,
+    ...(isRange ? { start, end } : {}),
+  });
   let streamed = 0;
   let lastEmitAt = 0;
 

@@ -15,6 +15,7 @@ import {
   cleanupTempDir,
   UPLOAD_DIR,
   setUploadDir,
+  type UploadRouterOptions,
 } from './routes/upload.js';
 import { seedFromDisk, watchUploadDir, changeWatchDir } from './store/fileStore.js';
 import { createFilesRouter } from './routes/files.js';
@@ -31,6 +32,7 @@ import {
   isValidSession,
   getSessionDeviceId,
   getDeviceIdFromCookie,
+  signDeviceId,
   checkAuthRateLimit,
   recordAuthFailure,
   resetAuthFailures,
@@ -57,11 +59,11 @@ import {
 const serverDir =
   typeof __dirname === 'string' ? __dirname : dirname(fileURLToPath(import.meta.url));
 
-/** Set an HttpOnly session cookie + optionally a persistent device ID cookie */
+/** Set an HttpOnly session cookie + HMAC-signed persistent device ID cookie */
 function setSessionCookies(res: Response, sessionToken: string, deviceId: string): void {
   res.setHeader('Set-Cookie', [
     `droplan_sess=${sessionToken}; HttpOnly; SameSite=Lax; Path=/`,
-    `droplan_device=${deviceId}; SameSite=Lax; Path=/; Max-Age=31536000`,
+    `droplan_device=${signDeviceId(deviceId)}; SameSite=Lax; Path=/; Max-Age=31536000`,
   ]);
 }
 
@@ -148,7 +150,11 @@ function applyHostAndOriginGuard(
 /**
  * Initialize Express server with all routes and Socket.IO
  */
-export function createApp(io: SocketIOServer, httpServer: HttpServer): Express {
+export function createApp(
+  io: SocketIOServer,
+  httpServer: HttpServer,
+  options?: { uploadOptions?: UploadRouterOptions }
+): Express {
   const app = express();
 
   if (!getConfiguredLocalSecret()) {
@@ -244,7 +250,7 @@ export function createApp(io: SocketIOServer, httpServer: HttpServer): Express {
     requireAuth(req, res, next);
   });
 
-  app.use('/api', createUploadRouter(io));
+  app.use('/api', createUploadRouter(io, options?.uploadOptions));
   app.use('/api', createFilesRouter(io));
   app.use('/api', createInfoRouter());
   app.use('/api', createPushRouter(io));
@@ -514,9 +520,7 @@ export function attachSocketHandlers(io: SocketIOServer, httpServer?: HttpServer
 
       if (isAuthenticated) {
         const ua = socket.handshake.headers['user-agent'];
-        const existingDeviceId =
-          getSessionDeviceId(sessionToken) ??
-          getDeviceIdFromCookie(socket.handshake.headers.cookie);
+        const existingDeviceId = getSessionDeviceId(sessionToken);
         registerDevice(socket.id, ua, existingDeviceId);
         void socket.join(AUTH_PHONES_ROOM);
         emitToRooms(io, RENDERER_ROOM, 'server:connections', {
@@ -543,7 +547,7 @@ export function attachSocketHandlers(io: SocketIOServer, httpServer?: HttpServer
   });
 }
 
-export async function startServer(): Promise<{
+export async function startServer(options?: { uploadOptions?: UploadRouterOptions }): Promise<{
   server: ReturnType<typeof createServer>;
   io: SocketIOServer;
   port: number;
@@ -576,7 +580,7 @@ export async function startServer(): Promise<{
   });
 
   // Build the real Express app (needs io for emitting socket events in routes)
-  const app = createApp(io, server);
+  const app = createApp(io, server, options);
 
   // Swap in the real handler — from this point all non-socket.io HTTP requests go to Express
   handler = app;

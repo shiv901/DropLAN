@@ -553,6 +553,14 @@ describe('Server Auth, QR Auto-Login & Browser UI', () => {
     // Regression guard: removed the standalone "N files waiting" banner that crowded out individual cards
     expect(v2Html).not.toContain('transfers-waiting-wrap');
     expect(v2Html).not.toContain('files waiting from Mac');
+    const v2ChunkMatch = /CHUNK_SIZE\s*=\s*(\d+(?:\s*\*\s*\d+)*)/.exec(v2Html);
+    const v1ChunkMatch = /CHUNK_SIZE\s*=\s*(\d+(?:\s*\*\s*\d+)*)/.exec(indexHtml);
+    expect(v2ChunkMatch).toBeTruthy();
+    expect(v1ChunkMatch).toBeTruthy();
+    expect(v2Html).toContain('CHUNK_SIZE = 8 * 1024 * 1024');
+    expect(indexHtml).toContain('CHUNK_SIZE = 8 * 1024 * 1024');
+    expect(v2Html).toContain('res.status === 507');
+    expect(indexHtml).toContain('res.status === 507');
 
     // Execute v2.html inline script as a whole in VM and verify exposed pure helpers
     const v2Script = v2Html.match(/<script>([\s\S]*)<\/script>/)?.[1] ?? '';

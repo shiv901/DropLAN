@@ -444,25 +444,10 @@ export function useDropLanController(): DropLanController {
       }
     });
 
-    const revealSingleReceived = async (file: ReceivedFile) => {
-      if (file.diskPath) {
-        void window.electron?.invoke('app:showItemInFolder', file.diskPath);
+    const revealSingleReceived = (file: ReceivedFile) => {
+      if (file.id) {
+        void window.electron?.invoke('app:showItemInFolder', file.id);
         return;
-      }
-      try {
-        const res = await localFetch(`http://localhost:${serverInfo.port}/api/files`);
-        if (res.ok) {
-          const data = (await res.json()) as {
-            files?: Array<{ id: string; diskPath?: string }>;
-          };
-          const match = data.files?.find((f) => f.id === file.id);
-          if (match?.diskPath) {
-            void window.electron?.invoke('app:showItemInFolder', match.diskPath);
-            return;
-          }
-        }
-      } catch {
-        /* fallback below */
       }
       void window.electron?.invoke('app:openDownloadFolder');
     };

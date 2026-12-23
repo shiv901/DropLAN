@@ -7,7 +7,7 @@ import {
   type TransferFeedEntry,
 } from '../../hooks/useActivityFeed';
 import { formatDaySeparator, getLocalDayKey } from '../../utils/time';
-import { revealInDefaultApp, showInFinder } from '../../utils/fileActions';
+import { openFileById, previewFileById, showInFinder } from '../../utils/fileActions';
 import { isMediaThumbnailSupported } from '../FileList';
 import { ActivityItemRow } from './ActivityItemRow';
 import { TransferGroupCard } from './TransferGroupCard';
@@ -160,8 +160,7 @@ export function ActivityFeed({
 
     let cancelled = false;
     for (const item of pending) {
-      if (!item.diskPath) continue;
-      void window.electron?.invoke('app:getFileThumbnail', item.diskPath).then((dataUrl) => {
+      void window.electron?.invoke('app:getFileThumbnail', item.sourceId).then((dataUrl) => {
         if (cancelled) return;
         const resolved = typeof dataUrl === 'string' ? dataUrl : '';
         setThumbnails((prev) =>
@@ -299,7 +298,8 @@ export function ActivityFeed({
                     onRequestTrash={(file) => onRequestTrash?.(file)}
                     onCancelPush={onCancelPush}
                     onCancelBatch={(tokens) => onCancelBatch?.(tokens)}
-                    onRevealDefaultApp={revealInDefaultApp}
+                    onPreview={previewFileById}
+                    onOpenFile={openFileById}
                     onShowInFinder={showInFinder}
                   />
                 ) : (

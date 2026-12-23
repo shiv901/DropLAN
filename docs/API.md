@@ -91,9 +91,13 @@ List all received files.
 
 > `diskPath`, `deviceId`, and `deviceName` are returned **only to authorized localhost callers** (`isAuthorizedLocalRequest(req)`) and stripped from remote phone and unauthenticated loopback responses. Disk-seeded files (startup or `fs.watch`) omit `deviceId`/`deviceName`.
 
+### `GET /api/files/:id/location`
+
+Returns the validated canonical disk path inside `UPLOAD_DIR` for a single received file ID (`{ id, name, diskPath }`). **Localhost + `X-DropLAN-Token` only** (`401` without secret on loopback, `403` off-loopback); used by Electron main-process ID-based IPC handlers.
+
 ### `GET /api/files/:id/download`
 
-Stream file to client. Supports HTTP range requests (resume).
+Stream file to client (`O_RDONLY | O_NOFOLLOW` + `fstat` regular-file verification after `realpathSync` containment check inside `UPLOAD_DIR`). Supports HTTP range requests (resume).
 
 Headers set: `Content-Disposition: attachment`, `Accept-Ranges: bytes`
 
@@ -105,9 +109,13 @@ Remove file from registry and disk (**localhost + `X-DropLAN-Token` only** — `
 { "success": true }
 ```
 
-### `POST /api/upload`
+### `POST /api/upload` & `POST /api/upload/chunk`
 
-Upload one or more files. Field name: `files` (multipart/form-data). Max 50 files, 500 GB per file.
+Upload one or more files (multipart field `files`, max 50 files, 500 GB per file) or resumable binary chunks (`<= 16 MiB` per chunk, `0 <= offset < totalSize` or `offset === 0` for empty files):
+
+- Rejects chunks exceeding `min(totalSize - offset, 16 MiB)` immediately with `413` (`CHUNK_TOO_LARGE`) without corrupting prior verified chunks; malformed/negative/out-of-range offsets return `400`.
+- Enforces `statfsSync` free-space pre-checks (`free >= totalSize + max(1 GiB, 5% of volume) + reservedBytesByOtherSessions`) returning `507` (`"Not enough free space on the Mac"`, `code: 'INSUFFICIENT_STORAGE'`) and quotas (`8` active chunk sessions / `64 GiB` pending per device, `32` total sessions → `429`).
+- Applies macOS `com.apple.quarantine` (`0081;<hex>;DropLAN;`) on received files at completion and sanitizes names via `sanitizeFileName` (NFC, control/bidi strip, `255` UTF-8 byte cap).
 
 **Success (200):**
 

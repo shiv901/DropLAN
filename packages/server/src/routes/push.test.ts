@@ -112,6 +112,8 @@ describe('Push Routes & Store (Send to Phone)', () => {
   let events: EmittedEvent[];
   let phoneAId: string;
   let phoneBId: string;
+  let sessA: string;
+  let sessB: string;
   let localSecret: string;
 
   beforeEach(() => {
@@ -130,6 +132,8 @@ describe('Push Routes & Store (Send to Phone)', () => {
 
     phoneAId = registerDevice('sock-a', 'Mozilla/5.0 (iPhone)', 'dev-a');
     phoneBId = registerDevice('sock-b', 'Mozilla/5.0 (Linux; Android)', 'dev-b');
+    sessA = createSession(phoneAId);
+    sessB = createSession(phoneBId);
   });
 
   afterEach(() => {
@@ -213,7 +217,7 @@ describe('Push Routes & Store (Send to Phone)', () => {
       method: 'GET',
       url: '/api/push/pending',
       remoteIp: '192.168.1.11',
-      headers: { Cookie: `droplan_device=${phoneBId}` },
+      headers: { Cookie: `droplan_sess=${sessB}` },
     });
     expect((pendingB.json()['pushes'] as unknown[]).length).toBe(0);
 
@@ -221,7 +225,7 @@ describe('Push Routes & Store (Send to Phone)', () => {
       method: 'GET',
       url: `/api/push/${token}`,
       remoteIp: '192.168.1.11',
-      headers: { Cookie: `droplan_device=${phoneBId}` },
+      headers: { Cookie: `droplan_sess=${sessB}` },
     });
     expect(forbiddenB.status).toBe(403);
 
@@ -230,7 +234,7 @@ describe('Push Routes & Store (Send to Phone)', () => {
       method: 'GET',
       url: '/api/push/pending',
       remoteIp: '192.168.1.10',
-      headers: { Cookie: `droplan_device=${phoneAId}` },
+      headers: { Cookie: `droplan_sess=${sessA}` },
     });
     expect((pendingA.json()['pushes'] as unknown[]).length).toBe(1);
 
@@ -239,7 +243,7 @@ describe('Push Routes & Store (Send to Phone)', () => {
       method: 'GET',
       url: `/api/push/${token}`,
       remoteIp: '192.168.1.10',
-      headers: { Cookie: `droplan_device=${phoneAId}`, Range: 'bytes=0-4' },
+      headers: { Cookie: `droplan_sess=${sessA}`, Range: 'bytes=0-4' },
     });
     expect(rangeRes.status).toBe(206);
     expect(rangeRes.body).toBe('Hello');
@@ -249,7 +253,7 @@ describe('Push Routes & Store (Send to Phone)', () => {
       method: 'GET',
       url: `/api/push/${token}`,
       remoteIp: '192.168.1.10',
-      headers: { Cookie: `droplan_device=${phoneAId}` },
+      headers: { Cookie: `droplan_sess=${sessA}` },
     });
     expect(fullRes.status).toBe(200);
     expect(fullRes.body).toBe('Hello DropLAN Send-To-Phone!');
@@ -399,7 +403,7 @@ describe('Push Routes & Store (Send to Phone)', () => {
       method: 'GET',
       url: `/api/push/${emptyToken}`,
       remoteIp: '192.168.1.10',
-      headers: { Cookie: `droplan_device=${phoneAId}` },
+      headers: { Cookie: `droplan_sess=${sessA}` },
     });
     expect(emptyDl.status).toBe(200);
     expect(Number(emptyDl.headers['content-length'])).toBe(0);
@@ -418,7 +422,7 @@ describe('Push Routes & Store (Send to Phone)', () => {
         method: 'GET',
         url: `/api/push/${token}`,
         remoteIp: '192.168.1.10',
-        headers: { Cookie: `droplan_device=${phoneAId}`, Range: badRange },
+        headers: { Cookie: `droplan_sess=${sessA}`, Range: badRange },
       });
       expect(r416.status).toBe(416);
     }
@@ -428,7 +432,7 @@ describe('Push Routes & Store (Send to Phone)', () => {
       method: 'GET',
       url: `/api/push/${token}`,
       remoteIp: '192.168.1.10',
-      headers: { Cookie: `droplan_device=${phoneAId}`, Range: 'bytes=0-4' },
+      headers: { Cookie: `droplan_sess=${sessA}`, Range: 'bytes=0-4' },
     });
     expect(firstChunk.status).toBe(206);
     expect(
@@ -442,7 +446,7 @@ describe('Push Routes & Store (Send to Phone)', () => {
       method: 'GET',
       url: `/api/push/${token}`,
       remoteIp: '192.168.1.10',
-      headers: { Cookie: `droplan_device=${phoneAId}`, Range: 'bytes=5-999' },
+      headers: { Cookie: `droplan_sess=${sessA}`, Range: 'bytes=5-999' },
     });
     expect(lastChunk.status).toBe(206);
     expect(lastChunk.body).toBe(' DropLAN Send-To-Phone!');
@@ -456,7 +460,7 @@ describe('Push Routes & Store (Send to Phone)', () => {
       method: 'GET',
       url: '/api/push/pending',
       remoteIp: '192.168.1.10',
-      headers: { Cookie: `droplan_device=${phoneAId}` },
+      headers: { Cookie: `droplan_sess=${sessA}` },
     });
     expect(
       (pendingA.json()['pushes'] as Array<{ token: string }>).some((p) => p.token === token)
@@ -466,7 +470,7 @@ describe('Push Routes & Store (Send to Phone)', () => {
       method: 'GET',
       url: '/api/push/pending',
       remoteIp: '192.168.1.11',
-      headers: { Cookie: `droplan_device=${phoneBId}` },
+      headers: { Cookie: `droplan_sess=${sessB}` },
     });
     expect(
       (pendingB.json()['pushes'] as Array<{ token: string }>).some((p) => p.token === token)
@@ -489,7 +493,7 @@ describe('Push Routes & Store (Send to Phone)', () => {
       method: 'GET',
       url: `/api/push/${token}`,
       remoteIp: '192.168.1.10',
-      headers: { Cookie: `droplan_device=${phoneAId}` },
+      headers: { Cookie: `droplan_sess=${sessA}` },
     });
     expect(dlRes.status).toBe(200);
     expect(dlRes.headers['content-disposition']).toBe('attachment; filename="quote_semi_name.txt"');
@@ -499,7 +503,7 @@ describe('Push Routes & Store (Send to Phone)', () => {
       method: 'GET',
       url: `/api/push/${token}`,
       remoteIp: '192.168.1.10',
-      headers: { Cookie: `droplan_device=${phoneAId}` },
+      headers: { Cookie: `droplan_sess=${sessA}` },
     });
     expect(missingRes.status).toBe(404);
     expect(listActivePushes().some((p) => p.token === token)).toBe(false);
@@ -522,7 +526,7 @@ describe('Push Routes & Store (Send to Phone)', () => {
       method: 'GET',
       url: `/api/push/${token}`,
       remoteIp: '192.168.1.10',
-      headers: { Cookie: `droplan_device=${phoneAId}`, Range: 'bytes=0-1' },
+      headers: { Cookie: `droplan_sess=${sessA}`, Range: 'bytes=0-1' },
     });
     expect(probeRes.status).toBe(206);
     expect(events.filter((e) => e.event === 'push:progress')).toHaveLength(0);
@@ -533,7 +537,7 @@ describe('Push Routes & Store (Send to Phone)', () => {
       method: 'GET',
       url: `/api/push/${token}`,
       remoteIp: '192.168.1.10',
-      headers: { Cookie: `droplan_device=${phoneAId}` },
+      headers: { Cookie: `droplan_sess=${sessA}` },
     });
     expect(fullRes.status).toBe(200);
     // Verify push:progress and push:status were emitted strictly to renderer room (never broadcast globally)
@@ -556,7 +560,7 @@ describe('Push Routes & Store (Send to Phone)', () => {
       const req = new IncomingMessage(reqSock);
       req.method = 'GET';
       req.url = `/api/push/${token}`;
-      req.headers = { cookie: `droplan_device=${phoneAId}` };
+      req.headers = { cookie: `droplan_sess=${sessA}` };
 
       const resSock = new PassThrough();
       const res = new ServerResponse(req);

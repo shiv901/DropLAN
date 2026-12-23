@@ -247,10 +247,11 @@ test.describe('Mac Desktop V2 Transfers Feed (Electron + Real Server)', () => {
       await expect(receivedCard).toContainText('From iPhone');
       await expect(receivedCard.locator('.v2-feed-actions > button')).toHaveCount(2);
 
-      // Stub openPath, showItemInFolder, openExternal, and showMessageBox early so Preview/Finder/Open checks record every call
+      // Stub openPath, previewFile, showItemInFolder, openExternal, and showMessageBox early so Preview/Finder/Open checks record every call
       await boot.app.evaluate(() => {
         const recorder = {
           openedPaths: [] as string[],
+          previewPaths: [] as string[],
           revealedInFinderPaths: [] as string[],
           openedUrls: [] as string[],
           httpPrompts: [] as string[],
@@ -259,6 +260,7 @@ test.describe('Mac Desktop V2 Transfers Feed (Electron + Real Server)', () => {
         (globalThis as Record<string, unknown>)['__e2eIpcRecorder'] = recorder;
         const bridge = (globalThis as Record<string, unknown>)['__droplanE2E'] as {
           openPath: (p: string) => Promise<string>;
+          previewFile: (p: string, name: string) => void;
           showItemInFolder: (p: string) => void;
           openExternal: (u: string) => Promise<void>;
           showMessageBox: (
@@ -269,6 +271,9 @@ test.describe('Mac Desktop V2 Transfers Feed (Electron + Real Server)', () => {
         bridge.openPath = async (p: string) => {
           recorder.openedPaths.push(p);
           return '';
+        };
+        bridge.previewFile = (p: string) => {
+          recorder.previewPaths.push(p);
         };
         bridge.showItemInFolder = (p: string) => {
           recorder.revealedInFinderPaths.push(p);
@@ -285,7 +290,7 @@ test.describe('Mac Desktop V2 Transfers Feed (Electron + Real Server)', () => {
         };
       });
 
-      // Preview opens via button, thumbnail, and file name
+      // Preview opens via Quick Look IPC on button, thumbnail, and file name (without shell.openPath)
       await receivedCard.getByRole('button', { name: 'Preview' }).click();
       await receivedCard.locator('.v2-feed-badge--file').click();
       await receivedCard.locator('.v2-feed-title').click();
@@ -294,10 +299,10 @@ test.describe('Mac Desktop V2 Transfers Feed (Electron + Real Server)', () => {
           const rec = await boot.app.evaluate(
             () =>
               (globalThis as Record<string, unknown>)['__e2eIpcRecorder'] as {
-                openedPaths: string[];
+                previewPaths: string[];
               }
           );
-          return rec.openedPaths.filter((p) => p.endsWith('hello-iphone.txt')).length;
+          return rec.previewPaths.filter((p) => p.endsWith('hello-iphone.txt')).length;
         })
         .toBe(3);
 

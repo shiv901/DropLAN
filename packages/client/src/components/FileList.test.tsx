@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { ReceivedFile } from '@droplan/types';
 import {
   applyRowSelection,
@@ -7,6 +7,12 @@ import {
   isMediaThumbnailSupported,
   toggleSelectAllVisible,
 } from './FileList';
+import {
+  openFileById,
+  previewFileById,
+  showInFinder,
+  trashAndRemoveOne,
+} from '../utils/fileActions';
 
 const SAMPLE_FILES: ReceivedFile[] = [
   {
@@ -124,5 +130,39 @@ describe('multi-select and batch delete helpers', () => {
     expect(res.total).toBe(3);
     expect(res.deletedIds).toEqual(['1', '3']);
     expect(res.failed).toEqual([{ id: '2', name: 'locked.txt', error: 'Permission denied' }]);
+  });
+
+  it('invokes ID-based Electron IPC channels instead of passing raw paths', async () => {
+    const g = globalThis as unknown as {
+      window?: { electron?: { invoke: (c: string, a?: unknown) => Promise<unknown> } };
+    };
+    const prevWin = g.window;
+    const invoke = vi.fn(async () => ({ ok: true }));
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async () => new Response('{}', { status: 200 })) as typeof fetch;
+    g.window = { electron: { invoke } };
+
+    try {
+      openFileById('file-id-1');
+      previewFileById('file-id-1');
+      showInFinder('file-id-1');
+      await trashAndRemoveOne('http://127.0.0.1:3000', {
+        id: 'file-id-1',
+        name: 'demo.pdf',
+        diskPath: '/Users/demo/Downloads/DropLAN/demo.pdf',
+      });
+
+      expect(invoke).toHaveBeenCalledWith('app:openFile', 'file-id-1');
+      expect(invoke).toHaveBeenCalledWith('app:previewFile', 'file-id-1');
+      expect(invoke).toHaveBeenCalledWith('app:showItemInFolder', 'file-id-1');
+      expect(invoke).toHaveBeenCalledWith('app:trashFile', 'file-id-1');
+      expect(invoke).not.toHaveBeenCalledWith(
+        expect.anything(),
+        '/Users/demo/Downloads/DropLAN/demo.pdf'
+      );
+    } finally {
+      g.window = prevWin;
+      globalThis.fetch = origFetch;
+    }
   });
 });

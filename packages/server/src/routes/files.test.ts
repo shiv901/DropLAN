@@ -4,10 +4,11 @@ import express, { type Express } from 'express';
 import { IncomingMessage, ServerResponse } from 'http';
 import { PassThrough } from 'stream';
 import type { Socket } from 'net';
-import { mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
 import { createFilesRouter } from './files.js';
+import { setUploadDir } from './upload.js';
 import {
   registerFile,
   seedFromDisk,
@@ -62,6 +63,7 @@ describe('Files Route Attribution & Privacy', () => {
     localSecret = randomBytes(32).toString('hex');
     process.env['DROPLAN_LOCAL_SECRET'] = localSecret;
     dir = mkdtempSync(join(tmpdir(), 'droplan-files-test-'));
+    setUploadDir(dir);
     app = express();
     app.use('/api', createFilesRouter());
   });
@@ -159,5 +161,47 @@ describe('Files Route Attribution & Privacy', () => {
     expect(resolveSeedTimestamp({ birthtimeMs: NaN, birthtime: new Date(0), mtime: mod })).toBe(
       mod.toISOString()
     );
+  });
+
+  it('F-06: exposes GET /api/files/:id/location strictly to authorized localhost and skips symlinks during seedFromDisk', async () => {
+    const validFile = join(dir, 'real.txt');
+    writeFileSync(validFile, 'safe');
+    const outsideDir = mkdtempSync(join(tmpdir(), 'droplan-files-out-'));
+    try {
+      const outsideSecret = join(outsideDir, 'secret.txt');
+      writeFileSync(outsideSecret, 'top-secret');
+      symlinkSync(outsideSecret, join(dir, 'escape.txt'));
+
+      seedFromDisk(dir);
+      const seeded = listFiles();
+      expect(seeded.map((f) => f.name)).toEqual(['real.txt']);
+
+      const fileId = seeded[0]!.id;
+      const localLoc = await dispatch(app, {
+        method: 'GET',
+        url: `/api/files/${fileId}/location`,
+        remoteIp: '127.0.0.1',
+        headers: { 'x-droplan-token': localSecret },
+      });
+      expect(localLoc.status).toBe(200);
+      expect(localLoc.json()).toMatchObject({ id: fileId, name: 'real.txt' });
+      expect(String(localLoc.json()['diskPath'])).toContain('real.txt');
+
+      const noSecretLoc = await dispatch(app, {
+        method: 'GET',
+        url: `/api/files/${fileId}/location`,
+        remoteIp: '127.0.0.1',
+      });
+      expect(noSecretLoc.status).toBe(401);
+
+      const phoneLoc = await dispatch(app, {
+        method: 'GET',
+        url: `/api/files/${fileId}/location`,
+        remoteIp: '192.168.1.44',
+      });
+      expect(phoneLoc.status).toBe(403);
+    } finally {
+      rmSync(outsideDir, { recursive: true, force: true });
+    }
   });
 });

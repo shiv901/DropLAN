@@ -118,19 +118,20 @@ All V2 phone state lives in memory for the lifetime of the browser tab (closing 
 ```ts
 'app:getServerInfo'      → ServerInfo
 'app:getLocalSecret'     → string   (per-launch loopback auth token; strictly main window main frame only)
-'app:revealFile'         → void     (opens file in default app via shell.openPath)
-'app:showItemInFolder'   → void     (highlights file in macOS Finder)
-'app:openDownloadFolder' → void
+'app:openFile'           → { ok: boolean; cancelled?: boolean; error?: string } (by fileId; prompts on dangerous types)
+'app:previewFile'        → { ok: boolean; error?: string } (by fileId; macOS Quick Look without prompt)
+'app:showItemInFolder'   → { ok: boolean; error?: string } (by fileId; highlights validated realPath in Finder)
+'app:openDownloadFolder' → { ok: boolean; error?: string }
 'app:notify'             → void     ({ title, body })
 'app:setDockBadge'       → void     (string label, '' clears)
 'app:quit'               → void
 'app:getVersion'         → string
 'app:openDevTools'       → void
 'app:selectFiles'        → string[] (native multi-file picker for Send to Phone)
-'app:validateDropPaths'  → { validPaths: string[]; rejectedNames: string[] }
-'app:getFileThumbnail'   → string | null  (72x72 cached media thumbnail)
-'app:showFileContextMenu'→ 'send' | 'delete' | null (single or batch native menu)
-'app:trashFile'          → { ok: boolean; error?: string } (moves file to macOS Trash)
+'app:validateDropPaths'  → { validPaths: string[]; rejectedNames: string[] } (exempt: explicit user drops validated regular)
+'app:getFileThumbnail'   → string | null  (by fileId; 72x72 cached media thumbnail)
+'app:showFileContextMenu'→ 'send' | 'delete' | null (by fileId; single or batch native menu)
+'app:trashFile'          → { ok: boolean; error?: string } (by fileId; moves validated realPath to macOS Trash)
 'app:readClipboard'      → string   (native macOS clipboard text read via Electron)
 'app:writeClipboard'     → void     (native macOS clipboard text write via Electron)
 'app:openExternal'       → { opened: boolean; reason?: string } (validates http/https URL; https opens directly, http prompts once per session)

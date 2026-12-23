@@ -9,6 +9,8 @@ import { Router, type Request, type Response } from 'express';
 import { unlinkSync, existsSync } from 'fs';
 import type { Server as SocketIOServer } from 'socket.io';
 import { listFiles, getFile, removeFile } from '../store/fileStore.js';
+import { UPLOAD_DIR } from './upload.js';
+import { resolveContainedRegularFile } from '../utils/pathContainment.js';
 import { streamFileWithRange } from '../utils/streamFile.js';
 import { isAuthorizedLocalRequest, requireLocalAdmin } from '../security/localAccess.js';
 import { AUTH_PHONES_ROOM, RENDERER_ROOM, emitToRooms } from '../utils/socketRooms.js';
@@ -40,6 +42,28 @@ export function createFilesRouter(io?: SocketIOServer): Router {
   });
 
   /**
+   * GET /api/files/:id/location
+   * Returns the validated real path inside UPLOAD_DIR for a single received file ID.
+   * Localhost + per-launch secret only (used by Electron main IPC handlers).
+   */
+  router.get('/files/:id/location', (req: Request, res: Response) => {
+    if (!requireLocalAdmin(req, res)) {
+      return;
+    }
+    const file = getFile(req.params['id'] ?? '');
+    if (!file) {
+      res.status(404).json({ error: 'File not found' });
+      return;
+    }
+    const contained = resolveContainedRegularFile(UPLOAD_DIR, file.diskPath);
+    if (!contained.ok) {
+      res.status(404).json({ error: 'File not available on disk' });
+      return;
+    }
+    res.json({ id: file.id, name: file.name, diskPath: contained.realPath });
+  });
+
+  /**
    * GET /api/files/:id/download
    * Streams the file to the client with proper headers for resume support
    */
@@ -51,12 +75,13 @@ export function createFilesRouter(io?: SocketIOServer): Router {
       return;
     }
 
-    if (!existsSync(file.diskPath)) {
+    const contained = resolveContainedRegularFile(UPLOAD_DIR, file.diskPath);
+    if (!contained.ok) {
       res.status(404).json({ error: 'File no longer exists on disk' });
       return;
     }
 
-    streamFileWithRange(req, res, file.diskPath, file.name);
+    streamFileWithRange(req, res, contained.realPath, file.name);
     logger.info(`Download started: ${file.name}`);
   });
 
@@ -77,10 +102,15 @@ export function createFilesRouter(io?: SocketIOServer): Router {
 
     // Skip unlinkSync when Electron main process already moved the file to macOS Trash
     if (req.query['registryOnly'] !== '1' && existsSync(file.diskPath)) {
+      const contained = resolveContainedRegularFile(UPLOAD_DIR, file.diskPath);
+      if (!contained.ok) {
+        res.status(404).json({ error: 'File is not a valid regular file inside download folder' });
+        return;
+      }
       try {
-        unlinkSync(file.diskPath);
+        unlinkSync(contained.realPath);
       } catch (err) {
-        logger.warn(`Could not delete file from disk: ${file.diskPath}`, err);
+        logger.warn(`Could not delete file from disk: ${contained.realPath}`, err);
         res.status(500).json({ error: 'Could not delete file from disk' });
         return;
       }

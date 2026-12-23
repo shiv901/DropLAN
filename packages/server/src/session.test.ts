@@ -4,11 +4,14 @@ import {
   checkAuthRateLimit,
   clearAuthRateLimits,
   createSession,
+  getDeviceIdFromCookie,
   getSessionDeviceId,
   isValidCode,
   isValidSession,
   recordAuthFailure,
   resetAuthFailures,
+  resolveCookieDeviceId,
+  signDeviceId,
 } from './session.js';
 
 describe('Session & Auth Rate Limiting', () => {
@@ -53,5 +56,31 @@ describe('Session & Auth Rate Limiting', () => {
 
     resetAuthFailures(ip);
     expect(checkAuthRateLimit(ip, t1 + 1000).allowed).toBe(true);
+  });
+
+  it('signs droplan_device cookies with HMAC-SHA256, rejects forged/tampered cookies, and binds resolveCookieDeviceId strictly to session', () => {
+    const devId = 'dev-valid-1234';
+    const signed = signDeviceId(devId);
+    expect(signed.startsWith(`${devId}.`)).toBe(true);
+
+    // Valid signed cookie reuses id at login/QR re-issue
+    expect(getDeviceIdFromCookie(`droplan_device=${signed}`)).toBe(devId);
+
+    // Unsigned or forged device IDs rejected
+    expect(getDeviceIdFromCookie(`droplan_device=${devId}`)).toBeUndefined();
+    expect(
+      getDeviceIdFromCookie(`droplan_device=attacker-id.${signed.split('.')[1]}`)
+    ).toBeUndefined();
+
+    // Tampered signature rejected
+    const badSig = signed.slice(0, -1) + (signed.endsWith('0') ? '1' : '0');
+    expect(getDeviceIdFromCookie(`droplan_device=${badSig}`)).toBeUndefined();
+
+    // resolveCookieDeviceId ignores droplan_device completely — uses droplan_sess only
+    expect(resolveCookieDeviceId(`droplan_device=${signed}`)).toBeUndefined();
+    const sess = createSession('dev-from-session');
+    expect(resolveCookieDeviceId(`droplan_sess=${sess}; droplan_device=${signed}`)).toBe(
+      'dev-from-session'
+    );
   });
 });

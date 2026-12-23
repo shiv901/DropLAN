@@ -13,7 +13,7 @@ This folder contains living documentation for the DropLAN project. These files a
 | [FOLDER_STRUCTURE.md](./FOLDER_STRUCTURE.md)     | Full annotated directory tree                                                    |
 | [STATE_MANAGEMENT.md](./STATE_MANAGEMENT.md)     | React state, Zustand stores, server stores, IPC contract                         |
 | [SECURITY.md](./SECURITY.md)                     | Auth model, threat model, what is/isn't protected                                |
-| [AUDIT.md](./AUDIT.md)                           | Security/performance audit (`F-01`..`F-03` Fixed) & prioritized fix plan         |
+| [AUDIT.md](./AUDIT.md)                           | Security/performance audit (`F-01`..`F-03`, `F-06`, `F-08` Fixed) & fix plan     |
 | [DEBUGGING.md](./DEBUGGING.md)                   | Common issues + curl commands                                                    |
 | [KNOWN_ISSUES.md](./KNOWN_ISSUES.md)             | Active bugs, parked issues, fixed issues                                         |
 | [TODO.md](./TODO.md)                             | Prioritised feature backlog                                                      |

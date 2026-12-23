@@ -1,6 +1,6 @@
 import { createServer } from 'http';
 import { Server as SocketIOServer } from 'socket.io';
-import { mkdtempSync, rmSync } from 'fs';
+import { mkdtempSync, rmSync, statfsSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
 
@@ -18,11 +18,29 @@ const { clearPushOffers } = await import('../dist/server/store/pushStore.js');
 setUploadDir(dlDir);
 
 let handler = null;
+let mockFreeBlocks = null;
 const httpServer = createServer((req, res) => {
   if (req.method === 'POST' && req.url === '/__e2e/clear-pushes') {
     clearPushOffers();
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ ok: true }));
+    return;
+  }
+  if (req.method === 'POST' && req.url === '/__e2e/set-free-blocks') {
+    let raw = '';
+    req.on('data', (c) => {
+      raw += c.toString();
+    });
+    req.on('end', () => {
+      try {
+        const parsed = JSON.parse(raw || '{}');
+        mockFreeBlocks = typeof parsed.bavail === 'number' ? parsed.bavail : null;
+      } catch {
+        mockFreeBlocks = null;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, bavail: mockFreeBlocks }));
+    });
     return;
   }
   handler?.(req, res);
@@ -31,7 +49,14 @@ const httpServer = createServer((req, res) => {
 const ioServer = new SocketIOServer(httpServer, {
   allowRequest: createSocketAllowRequest(httpServer),
 });
-const app = createApp(ioServer, httpServer);
+const app = createApp(ioServer, httpServer, {
+  uploadOptions: {
+    statfs: (targetPath) =>
+      mockFreeBlocks === null
+        ? statfsSync(targetPath)
+        : { bsize: 4096, blocks: 1_000_000, bavail: mockFreeBlocks },
+  },
+});
 handler = app;
 attachSocketHandlers(ioServer, httpServer);
 

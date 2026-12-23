@@ -2372,12 +2372,16 @@
             }
 
             const errText = res.body?.error || res.reason || 'Failed';
+            const nonResumable = res.status === 404 || res.status === 413 || res.status === 429 || res.status === 507;
+            if (nonResumable) state.lastPct = 0;
             const pctLabel = state.lastPct > 0 ? ` at ${state.lastPct}%` : '';
             const isTransient = Boolean(res.retryable || res.status === 499 || res.status === 0);
             markUploadFailed(
               state,
               `✗ ${errText}${pctLabel}`,
-              `✗ ${file.name} failed${pctLabel} — tap Resume to continue`,
+              nonResumable
+                ? `✗ ${errText}`
+                : `✗ ${file.name} failed${pctLabel} — tap Resume to continue`,
               true,
               isTransient
             );
@@ -2409,10 +2413,12 @@
           }
           if (!fin.ok) {
             const body = await fin.json().catch(() => ({}));
+            const nonResumable = fin.status === 404 || fin.status === 413 || fin.status === 429 || fin.status === 507;
+            if (nonResumable) state.lastPct = 0;
             markUploadFailed(
               state,
               `✗ ${body.error || 'Finalize failed'}`,
-              `✗ Failed to finalize ${file.name}`
+              `✗ ${body.error || `Failed to finalize ${file.name}`}`
             );
             return;
           }

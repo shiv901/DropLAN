@@ -19,10 +19,10 @@ export async function trashAndRemoveOne(
   baseUrl: string,
   target: FileDeleteTarget
 ): Promise<{ ok: boolean; error?: string }> {
-  const useTrashIpc = isElectron() && Boolean(target.diskPath);
-  if (useTrashIpc && target.diskPath) {
+  const useTrashIpc = isElectron() && Boolean(target.id);
+  if (useTrashIpc) {
     try {
-      const trashRes = (await window.electron?.invoke('app:trashFile', target.diskPath)) as
+      const trashRes = (await window.electron?.invoke('app:trashFile', target.id)) as
         | { ok?: boolean; error?: string }
         | undefined;
       if (trashRes && !trashRes.ok) {
@@ -73,12 +73,16 @@ export async function deleteFilesBatch(
   return { total: targets.length, deletedIds, failed };
 }
 
-export function revealInDefaultApp(diskPath: string): void {
-  void window.electron?.invoke('app:revealFile', diskPath);
+export function openFileById(fileId: string): void {
+  void window.electron?.invoke('app:openFile', fileId);
 }
 
-export function showInFinder(diskPath: string): void {
-  void window.electron?.invoke('app:showItemInFolder', diskPath);
+export function previewFileById(fileId: string): void {
+  void window.electron?.invoke('app:previewFile', fileId);
+}
+
+export function showInFinder(fileId: string): void {
+  void window.electron?.invoke('app:showItemInFolder', fileId);
 }
 
 /** Collapse /Users/<user> to ~ and middle-truncate long paths cleanly with an ellipsis. */

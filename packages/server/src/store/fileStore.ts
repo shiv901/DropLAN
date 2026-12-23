@@ -7,11 +7,12 @@
  */
 
 import { randomUUID } from 'crypto';
-import { readdirSync, statSync, watch, mkdirSync, type Stats } from 'fs';
+import { lstatSync, mkdirSync, readdirSync, watch, type Stats } from 'fs';
 import { join } from 'path';
-import type { ReceivedFile } from '@droplan/types';
+import { sanitizeFileName, type ReceivedFile } from '@droplan/types';
 import type { Server as SocketIOServer } from 'socket.io';
 import { AUTH_PHONES_ROOM, RENDERER_ROOM, emitToRooms } from '../utils/socketRooms.js';
+import { resolveContainedRegularFile } from '../utils/pathContainment.js';
 
 export interface StoredFile extends ReceivedFile {
   /** Absolute path on disk */
@@ -78,16 +79,19 @@ export function seedFromDisk(dir: string): void {
   try {
     const entries = readdirSync(dir, { withFileTypes: true });
     for (const entry of entries) {
-      // Skip hidden files (.DS_Store, .localized, etc.)
-      if (!entry.isFile() || entry.name.startsWith('.')) continue;
+      // Skip hidden files, symlinks, directories, FIFOs, sockets, and devices
+      if (entry.isSymbolicLink() || !entry.isFile() || entry.name.startsWith('.')) continue;
       const diskPath = join(dir, entry.name);
       try {
-        const stat = statSync(diskPath);
+        const contained = resolveContainedRegularFile(dir, diskPath);
+        if (!contained.ok) continue;
+        const stat = lstatSync(contained.realPath);
+        if (stat.isSymbolicLink() || !stat.isFile()) continue;
         const file: StoredFile = {
           id: randomUUID(),
-          name: entry.name,
+          name: sanitizeFileName(entry.name, entry.name),
           size: stat.size,
-          diskPath,
+          diskPath: contained.realPath,
           receivedAt: resolveSeedTimestamp(stat),
         };
         files.set(file.id, file);
@@ -125,20 +129,36 @@ export function watchUploadDir(dir: string, io: SocketIOServer): ReturnType<type
         debounce.delete(filename);
         const diskPath = join(dir, filename);
         try {
-          const stat = statSync(diskPath);
-          if (!stat.isFile()) return;
+          const stat = lstatSync(diskPath);
+          if (stat.isSymbolicLink() || !stat.isFile()) {
+            const existing = findByDiskPath(diskPath);
+            if (existing) {
+              removeFile(existing.id);
+              emitToRooms(io, [RENDERER_ROOM, AUTH_PHONES_ROOM], 'file:removed', {
+                id: existing.id,
+              });
+            }
+            return;
+          }
 
           // Skip hidden files created by macOS (.DS_Store, .com.apple.timemachine.donotpresent …)
           if (filename.startsWith('.')) return;
 
+          const contained = resolveContainedRegularFile(dir, diskPath);
+          if (!contained.ok) return;
+
           // Already registered (uploaded through the server) → skip
-          if (findByDiskPath(diskPath)) return;
+          if (findByDiskPath(contained.realPath) || findByDiskPath(diskPath)) return;
 
           // Currently being written by multer → skip (will be registered by route handler on completion)
-          if (isUploading(diskPath)) return;
+          if (isUploading(contained.realPath) || isUploading(diskPath)) return;
 
           // New file dropped externally — register and notify authorized clients
-          const file = registerFile({ name: filename, size: stat.size, diskPath });
+          const file = registerFile({
+            name: sanitizeFileName(filename, filename),
+            size: stat.size,
+            diskPath: contained.realPath,
+          });
           emitToRooms(io, [RENDERER_ROOM, AUTH_PHONES_ROOM], 'file:received', {
             id: file.id,
             name: file.name,
@@ -146,7 +166,7 @@ export function watchUploadDir(dir: string, io: SocketIOServer): ReturnType<type
             receivedAt: file.receivedAt,
           });
         } catch {
-          // stat failed → file was deleted (or moved out)
+          // lstat failed → file was deleted (or moved out)
           const existing = findByDiskPath(diskPath);
           if (existing) {
             removeFile(existing.id);

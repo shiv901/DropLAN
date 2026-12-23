@@ -4,9 +4,20 @@ All notable changes in chronological order. Most recent first.
 
 ---
 
-## [Unreleased] — Security Fix Batch 1 (`F-01`, `F-02`, `F-03`)
+## [Unreleased] — Security Fix Batch 1 (`F-01`, `F-02`, `F-03`) & Batch 2 (`F-06`, `F-08`)
 
-### Security & Fixes
+### Security & Fixes (Batch 2: `F-06`, `F-08`)
+
+- **ID-Based File IPCs, Dangerous-Type Guard & V1 Freeze Exception (`safety.ts`, `fileIpc.ts`, `main.ts`, `security.ts`, `routes/files.ts`, `fileActions.ts`, `FileList.tsx`, `V2DesktopApp.tsx`, `ActivityFeed.tsx`, `ActivityItemRow.tsx`, `TransferGroupCard.tsx`, `ReceivedFileActions.tsx`)**:
+  - Replaced path-based download-folder IPCs with `fileId`-based channels (`app:openFile`, `app:previewFile`, `app:showItemInFolder`, `app:trashFile`, `app:getFileThumbnail`, `app:showFileContextMenu`) backed by loopback+secret `GET /api/files/:id/location` and immediate main-process `lstatSync` + `realpathSync` containment checks acting strictly on resolved `realPath`. Fixed double-click firing both Preview and Open by cancelling deferred thumbnail/title preview on `dblclick`, upgraded received card/row hover highlights without link-style underlines, and kept `#text-input` focus across `pointerdown`/`mousedown` on phone `v2.html` `#text-send-btn` so text sends on the first tap without keyboard-close layout shift.
+  - Added main-process dangerous-type classifier (`classifyDangerousFile`, covering scripts/installers/executables plus `.html .htm .xhtml .svg .hta .mht .mhtml .jnlp .docm .xlsm .pptm .xlam .dotm`, double extensions, trailing dots/spaces, and bidi overrides) showing `"This file can run code"` (`Cancel` default vs `Open anyway`) only on **Open** (and double-click/`Enter` row open), keeping macOS Quick Look **Preview** (`browserWindow.previewFile`) and **Reveal in Finder** prompt-free. Updated V1 `FileList.tsx` callers with zero visual changes; documented raw-path `POST /api/push` residual risk & path-grants follow-up in `SECURITY.md` and `TODO.md`.
+- **Symlink Containment, `O_NOFOLLOW` Streaming, Sanitizer & macOS Quarantine (`pathContainment.ts`, `streamFile.ts`, `fileStore.ts`, `quarantine.ts`, `routes/upload.ts`)**:
+  - Filtered symlinks, directories, FIFOs, and device nodes in `seedFromDisk` / `watchUploadDir` via `lstatSync`, opened file streams with `O_RDONLY | O_NOFOLLOW` + `fstatSync().isFile()`, unified filename sanitization (`NFC`, bidi/control strip, separator replacement, leading/trailing dot & space trim, `.`/`..` guard, `255` UTF-8 byte cap), and applied macOS `com.apple.quarantine` (`0081;<hex>;DropLAN;`) via `execFile('xattr', ...)` after upload completion.
+- **Chunk Bounds, Free-Space Reservations, Quotas & Signed Device Cookie (`routes/upload.ts`, `session.ts`, `server.ts`, `browser-ui/{v2.html,index.html}`)**:
+  - Capped chunks at `min(totalSize - offset, 16 MiB)` with immediate overshoot aborts preserving valid prior chunks (`413`) and offset validation (`400`); added `statfsSync` headroom checks including active concurrent chunk reservations (`507` `"Not enough free space on the Mac"` surfaced cleanly w/ Retry from start in phone UIs), per-device (`8` / `64 GiB`) & global (`32`) session quotas (`429`), idle TTL pruning via injectable `statfs`/`now` factory DI, and `ENOSPC`/abort partial cleanup.
+  - Signed `droplan_device` cookies (`id.hmacHex`, HMAC-SHA256 `timingSafeEqual`) at login/QR re-issuance and removed `droplan_device` fallback from `resolveCookieDeviceId` so authenticated APIs read device identity strictly from `droplan_sess`. Fixed sibling-prefix path-boundary matching in `scripts/free-ports.mjs` and dual CJS/ESM runtime exports on `@droplan/types`.
+
+### Security & Fixes (Batch 1: `F-01`, `F-02`, `F-03`)
 
 - **Locked Down Loopback Trust, Host Allowlist & Scoped Origin/CORS Policy (`F-01`, `security/localAccess.ts`, `server.ts`, `requireAuth.ts`, `routes/*`, `main.ts`, `security.ts`, `localAuth.ts`, `scripts/dev.mjs`)**:
   - Replaced bare loopback IP trust (`isLocalhost`) across all routes (`requireLocalAdmin` / `isAuthorizedLocalRequest`) and Socket.IO `type=renderer` handshakes with a 32-byte per-launch random secret (`DROPLAN_LOCAL_SECRET`, sent in `X-DropLAN-Token` / `auth.token` and verified via SHA-256 `crypto.timingSafeEqual`; returns generic `401` on loopback without secret and fails closed if unset).

@@ -16,19 +16,21 @@ droplan/
 │   │   │   ├── security/
 │   │   │   │   └── localAccess.ts ← timing-safe secret, Host allowlist & Origin/CORS validators
 │   │   │   ├── routes/
-│   │   │   │   ├── upload.ts      ← POST /api/upload (multer, progress tracking)
-│   │   │   │   ├── files.ts       ← GET /api/files, GET /api/files/:id/download, DELETE
+│   │   │   │   ├── upload.ts      ← POST /api/upload & /api/upload/chunk (bounds, statfs, quarantine)
+│   │   │   │   ├── files.ts       ← GET /api/files, /:id/location, /:id/download, DELETE
 │   │   │   │   ├── push.ts        ← POST /api/push, GET /api/push/:token, pending/cancel
 │   │   │   │   ├── messages.ts    ← GET/POST/DELETE /api/messages (Mac ↔ phone text/clipboard)
 │   │   │   │   └── info.ts        ← GET /api/info
 │   │   │   ├── store/
-│   │   │   │   ├── fileStore.ts   ← in-memory file registry, disk seed, fs.watch
+│   │   │   │   ├── fileStore.ts   ← in-memory file registry, lstat/containment disk seed, fs.watch
 │   │   │   │   ├── deviceStore.ts ← in-memory phone registry (socket → device ID)
 │   │   │   │   ├── messageStore.ts← bounded in-memory message history (Mac ↔ phone)
 │   │   │   │   └── pushStore.ts   ← in-memory Mac → phone push offer tokens (TTL)
 │   │   │   ├── utils/
+│   │   │   │   ├── pathContainment.ts ← lstat + canonical realpath download-folder containment guard
+│   │   │   │   ├── quarantine.ts  ← macOS com.apple.quarantine xattr helper
 │   │   │   │   ├── socketRooms.ts ← Socket.IO room routing helpers
-│   │   │   │   └── streamFile.ts  ← shared HTTP Range streaming helper
+│   │   │   │   └── streamFile.ts  ← shared O_RDONLY | O_NOFOLLOW HTTP Range streaming helper
 │   │   │   └── browser-ui/
 │   │   │       ├── index.html     ← V1 phone web UI (frozen fallback, vanilla HTML/JS/CSS)
 │   │   │       ├── v2.html        ← V2 mobile web UI (Transfers + Mac files, timeline cards, state machine)
@@ -78,17 +80,19 @@ droplan/
 │   │   └── vite.config.ts
 │   │
 │   ├── electron/
-│   │   ├── src/
-│   │   │   ├── main.ts            ← lifecycle, IPC handlers, fetchSessionCode, QR gen
-│   │   │   ├── preload.ts         ← contextBridge: exposes window.electron to renderer
-│   │   │   ├── security.ts        ← webRequest/permission guards & IPC channel allowlists
-│   │   │   ├── externalUrl.ts     ← URL scheme validation & http confirmation dialog
-│   │   │   └── audit.ts           ← security audit helpers
+│   │   └── src/
+│   │       ├── main.ts            ← lifecycle, IPC handlers, fetchSessionCode, QR gen
+│   │       ├── fileIpc.ts         ← fileId lookup + main-process realpath/lstat & dangerous-open guard
+│   │       ├── preload.ts         ← contextBridge: exposes window.electron to renderer
+│   │       ├── security.ts        ← IPC channel allowlists & app:getLocalSecret frame guard
+│   │       ├── externalUrl.ts     ← URL scheme validation & http confirmation dialog
+│   │       └── audit.ts           ← security audit helpers
 │   │   └── package.json
 │   │
 │   └── types/
 │       └── src/
 │           ├── ipc.ts             ← IpcInvokeChannels, IpcSendChannels, ServerInfo, ReceivedFile
+│           ├── safety.ts          ← shared sanitizeFileName & dangerous-extension classifier
 │           └── index.ts           ← SharedMessage, ActivityItem, upload/push/device types
 │
 ├── dist/                          ← compiled output (gitignored)
@@ -100,7 +104,8 @@ droplan/
 ├── e2e/                           ← Playwright E2E tests (mobile browsers + Electron + security)
 │   ├── push-groups.spec.ts        ← Phone V2 push/upload grouping, clock expiry, reconnect, download flows
 │   ├── mac-transfers.spec.ts      ← Mac V2 Transfers feed, alignment, groups, Composer, QR timers, IPC & restart
-│   └── security-batch1.spec.ts    ← Hostile cross-origin attack, F-02 bad-% upload & F-03 V1 XSS regression
+│   ├── security-batch1.spec.ts    ← Hostile cross-origin attack, F-02 bad-% upload & F-03 V1 XSS regression
+│   └── security-batch2.spec.ts    ← F-06 quarantine/Quick Look/dangerous Open/V1 regression & F-08 symlink/413/507
 ├── playwright.config.ts           ← Playwright mobile Chromium/WebKit, Electron & security projects
 ├── build/                         ← electron-builder output (.dmg, .app)
 ├── package.json                   ← workspace root; dev/build/package scripts
