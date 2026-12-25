@@ -12,6 +12,7 @@ import { createServer } from 'net';
 import { createRequire } from 'module';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { authenticatePhoneHttpWithApproval, openPhoneViaQrWithApproval } from './helpers/auth';
 
 const require = createRequire(__filename);
 const electronExecutablePath = require('electron') as unknown as string;
@@ -58,15 +59,12 @@ async function allocateFreePort(): Promise<number> {
   });
 }
 
-async function authenticatePhoneHttp(baseUrl: string, pin: string): Promise<string> {
-  const res = await fetch(`${baseUrl}/api/auth`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'User-Agent': 'Mozilla/5.0 (iPhone)' },
-    body: JSON.stringify({ code: pin }),
-  });
-  expect(res.status).toBe(200);
-  const rawCookies = res.headers.getSetCookie?.() ?? [];
-  return rawCookies.map((c) => c.split(';')[0]).join('; ');
+async function authenticatePhoneHttp(
+  baseUrl: string,
+  pin: string,
+  localSecret: string
+): Promise<string> {
+  return authenticatePhoneHttpWithApproval(baseUrl, pin, localSecret, 'Mozilla/5.0 (iPhone)');
 }
 
 async function startDropLanHarness() {
@@ -199,9 +197,9 @@ test.describe('Security Batch 2 E2E (F-06 & F-08)', () => {
       const port = await allocateFreePort();
       const boot = await launchElectronForBatch2(userDataDir, port);
       electronApp = boot.app;
-      const { win, pin, baseUrl } = boot;
+      const { win, pin, baseUrl, localSecret } = boot;
 
-      const phoneCookie = await authenticatePhoneHttp(baseUrl, pin);
+      const phoneCookie = await authenticatePhoneHttp(baseUrl, pin, localSecret);
 
       const form = new FormData();
       form.append('files', new Blob(['hello safe text'], { type: 'text/plain' }), 'safe-note.txt');
@@ -475,8 +473,8 @@ test.describe('Security Batch 2 E2E (F-06 & F-08)', () => {
       symlinkSync(outsideTarget, join(droplan.dlDir, 'symlink-escape.txt'));
       writeFileSync(join(droplan.dlDir, 'normal.txt'), 'hello');
 
-      // Authenticate phone browser cleanly via QR flow
-      await page.goto(`${droplan.baseUrl}/?c=${droplan.pin}`);
+      // Authenticate phone browser cleanly via single-use QR + approval flow
+      await openPhoneViaQrWithApproval(page, droplan.baseUrl, droplan.localSecret);
       await expect(page.getByRole('tab', { name: 'Transfers' })).toBeVisible();
 
       // Open Mac files tab: normal.txt is visible, symlink-escape.txt MUST NOT appear
@@ -532,10 +530,11 @@ test.describe('Security Batch 2 E2E (F-06 & F-08)', () => {
       await retryBtn.click();
       await expect(page.locator('#panel-transfers')).toContainText('Delivered');
 
-      // One-tap Send while keyboard-open keeps #text-input focused so Send succeeds on first click
+      // One-tap Send while keyboard-open keeps #text-input focused AND keeps #v2-bottom-nav visible
       const textInput = page.locator('#text-input');
       await textInput.focus();
       await expect(page.locator('body')).toHaveClass(/keyboard-open/);
+      await expect(page.locator('#v2-bottom-nav')).toBeVisible();
       await textInput.fill('one-tap send test');
       await page.locator('#text-send-btn').click();
       await expect(page.locator('#timeline-list')).toContainText('one-tap send test');

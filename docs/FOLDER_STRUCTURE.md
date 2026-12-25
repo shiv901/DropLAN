@@ -8,12 +8,13 @@ droplan/
 │   │   ├── src/
 │   │   │   ├── server.ts          ← Express app factory, auth routes, socket setup
 │   │   │   ├── main.ts            ← server entrypoint (calls startServer)
-│   │   │   ├── session.ts         ← PIN + session token management
+│   │   │   ├── session.ts         ← PIN/QR tokens, sessions, brute-force budgets & device approval
 │   │   │   ├── config.ts          ← port from env
 │   │   │   ├── logger.ts          ← structured console logger
 │   │   │   ├── middleware/
-│   │   │   │   └── requireAuth.ts ← cookie validation & per-launch local secret check
+│   │   │   │   └── requireAuth.ts ← approved cookie validation & local secret check (`403 pending`)
 │   │   │   ├── security/
+│   │   │   │   ├── csp.ts         ← startup SHA-256 hash CSP builder
 │   │   │   │   └── localAccess.ts ← timing-safe secret, Host allowlist & Origin/CORS validators
 │   │   │   ├── routes/
 │   │   │   │   ├── upload.ts      ← POST /api/upload & /api/upload/chunk (bounds, statfs, quarantine)
@@ -29,11 +30,13 @@ droplan/
 │   │   │   ├── utils/
 │   │   │   │   ├── pathContainment.ts ← lstat + canonical realpath download-folder containment guard
 │   │   │   │   ├── quarantine.ts  ← macOS com.apple.quarantine xattr helper
+│   │   │   │   ├── rateLimit.ts   ← sliding-window device rate limiters (messages / uploads)
 │   │   │   │   ├── socketRooms.ts ← Socket.IO room routing helpers
 │   │   │   │   └── streamFile.ts  ← shared O_RDONLY | O_NOFOLLOW HTTP Range streaming helper
 │   │   │   └── browser-ui/
 │   │   │       ├── index.html     ← V1 phone web UI (frozen fallback, vanilla HTML/JS/CSS)
 │   │   │       ├── v2.html        ← V2 mobile web UI (Transfers + Mac files, timeline cards, state machine)
+│   │   │       ├── pending.html   ← phone device-approval waiting/denied/expired page
 │   │   │       └── auth.html      ← V2-styled dynamic 4/6-digit PIN entry & lockout page
 │   │   └── package.json           ← build: tsc, copy browser-ui + Montserrat/JetBrains Mono fonts + esbuild
 │   │
@@ -84,6 +87,7 @@ droplan/
 │   │       ├── main.ts            ← lifecycle, IPC handlers, fetchSessionCode, QR gen
 │   │       ├── fileIpc.ts         ← fileId lookup + main-process realpath/lstat & dangerous-open guard
 │   │       ├── preload.ts         ← contextBridge: exposes window.electron to renderer
+│   │       ├── settingsSync.ts    ← syncs persisted settings.json (PIN length, approval, folder) on dev/restart
 │   │       ├── security.ts        ← IPC channel allowlists & app:getLocalSecret frame guard
 │   │       ├── externalUrl.ts     ← URL scheme validation & http confirmation dialog
 │   │       └── audit.ts           ← security audit helpers
@@ -102,10 +106,13 @@ droplan/
 │   └── electron/
 │
 ├── e2e/                           ← Playwright E2E tests (mobile browsers + Electron + security)
+│   ├── helpers/auth.ts            ← shared QR token + Mac approval E2E auth helpers
+│   ├── csp-batch3.spec.ts         ← Chromium & WebKit strict CSP checks across all 4 HTML pages
 │   ├── push-groups.spec.ts        ← Phone V2 push/upload grouping, clock expiry, reconnect, download flows
 │   ├── mac-transfers.spec.ts      ← Mac V2 Transfers feed, alignment, groups, Composer, QR timers, IPC & restart
 │   ├── security-batch1.spec.ts    ← Hostile cross-origin attack, F-02 bad-% upload & F-03 V1 XSS regression
-│   └── security-batch2.spec.ts    ← F-06 quarantine/Quick Look/dangerous Open/V1 regression & F-08 symlink/413/507
+│   ├── security-batch2.spec.ts    ← F-06 quarantine/Quick Look/dangerous Open/V1 regression & F-08 symlink/413/507
+│   └── security-batch3.spec.ts    ← F-04/F-05/F-09/F-11 E2E (6-digit PIN, approval, Disconnect, ?q=, 0600, logs)
 ├── playwright.config.ts           ← Playwright mobile Chromium/WebKit, Electron & security projects
 ├── build/                         ← electron-builder output (.dmg, .app)
 ├── package.json                   ← workspace root; dev/build/package scripts

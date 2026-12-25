@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
     <title>DropLAN</title>
     <style>
       @font-face { font-family: 'Montserrat'; font-weight: 400; font-display: swap; src: url('/fonts/montserrat-latin-400-normal.woff2') format('woff2'); }
@@ -810,10 +810,6 @@
 
       .composer-dock.hidden { display: none; }
 
-      body.keyboard-open .composer-dock {
-        padding-bottom: calc(var(--sp-2) + env(safe-area-inset-bottom));
-      }
-
       .composer-inner {
         max-width: 680px;
         margin: 0 auto;
@@ -873,7 +869,7 @@
         flex-shrink: 0;
       }
 
-      body.keyboard-open .bottom-nav { display: none; }
+      body.keyboard-open .bottom-nav { padding-bottom: var(--sp-2); }
 
       .tab-btn {
         min-height: 46px;
@@ -1556,6 +1552,7 @@
         let retryAttempt = 0;
         let retryTimer = null;
         let socketRef = null;
+        let expiredReasonText = 'DropLAN was restarted on the Mac. Scan the QR code again or enter the new PIN.';
 
         function syncBadgeAndTitle() {
           const waitingCount = getWaitingOffersCount(incomingMap);
@@ -1676,8 +1673,20 @@
         });
         if (window.visualViewport) {
           const baseH = window.innerHeight;
-          window.visualViewport.addEventListener('resize', () => {
-            document.body.classList.toggle('keyboard-open', window.visualViewport.height < baseH * 0.78);
+          const syncViewportHeight = () => {
+            const vvH = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+            const kbOpen = vvH < baseH * 0.78;
+            document.body.classList.toggle('keyboard-open', kbOpen || isTextField(document.activeElement));
+            if (vvH < window.innerHeight - 40) {
+              document.body.style.height = `${Math.round(vvH)}px`;
+              if (window.scrollY !== 0) window.scrollTo(0, 0);
+            } else {
+              document.body.style.height = '';
+            }
+          };
+          window.visualViewport.addEventListener('resize', syncViewportHeight);
+          window.visualViewport.addEventListener('scroll', () => {
+            if (window.scrollY !== 0) window.scrollTo(0, 0);
           });
         }
 
@@ -1762,7 +1771,7 @@
             card.className = 'conn-banner conn-banner--expired';
             icon.innerHTML = ICONS.warn;
             title.textContent = 'Session expired';
-            desc.textContent = 'DropLAN was restarted on the Mac. Scan the QR code again or enter the new PIN.';
+            desc.textContent = expiredReasonText;
             textWrap.appendChild(title);
             textWrap.appendChild(desc);
             head.appendChild(icon);
@@ -1847,7 +1856,10 @@
           retryTimer = setTimeout(() => { void probeHealthAndAuth(false); }, delay);
         }
 
-        function markSessionExpired() {
+        function markSessionExpired(customReason) {
+          if (typeof customReason === 'string' && customReason.trim()) {
+            expiredReasonText = customReason.trim();
+          }
           authExpired = true;
           stopRetryLoop();
           connState = 'session_expired';
@@ -1867,6 +1879,10 @@
             const hRes = await fetchWithTimeout('/api/health', {}, 4000);
             if (!hRes.ok) throw new Error('health-fail');
             const fRes = await fetchWithTimeout('/api/files', {}, 5000);
+            if (fRes.status === 403) {
+              const pData = await fRes.json().catch(() => ({}));
+              if (pData && pData.pending) { window.location.href = '/'; return; }
+            }
             if (fRes.status === 401) { markSessionExpired(); return; }
             if (fRes.ok) {
               const wasDown = connState !== 'online';
@@ -3452,6 +3468,10 @@
             socketConnected = true;
             try {
               const r = await fetchWithTimeout('/api/files', {}, 5000);
+              if (r.status === 403) {
+                const pData = await r.json().catch(() => ({}));
+                if (pData && pData.pending) { window.location.href = '/'; return; }
+              }
               if (r.status === 401) { markSessionExpired(); return; }
             } catch {
               connState = 'unreachable';
@@ -3483,6 +3503,10 @@
             connState = 'stopped';
             stopRetryLoop();
             renderConnectionUi();
+          });
+
+          sock.on('session:expired', (data) => {
+            markSessionExpired(data && data.message ? data.message : undefined);
           });
 
           sock.on('upload:error', ({ message }) => showToast(message, 'error'));

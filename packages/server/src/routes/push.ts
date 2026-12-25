@@ -38,8 +38,9 @@ function emitToTargets(
 /**
  * Push router — Mac → Phone file delivery endpoints
  */
-export function createPushRouter(io: SocketIOServer): Router {
+export function createPushRouter(io: SocketIOServer, options?: { now?: () => number }): Router {
   const router = Router();
+  const nowFn = options?.now ?? (() => Date.now());
 
   router.post('/push', (req: Request, res: Response) => {
     if (!requireLocalAdmin(req, res)) {
@@ -94,7 +95,7 @@ export function createPushRouter(io: SocketIOServer): Router {
   });
 
   router.get('/push/pending', (req: Request, res: Response) => {
-    const deviceId = resolveCookieDeviceId(req.headers.cookie);
+    const deviceId = resolveCookieDeviceId(req.headers.cookie, nowFn());
     const pushes = listPendingForDevice(deviceId).map(toPushSummary);
     res.json({ pushes });
   });
@@ -112,7 +113,7 @@ export function createPushRouter(io: SocketIOServer): Router {
       return;
     }
 
-    const deviceId = resolveCookieDeviceId(req.headers.cookie);
+    const deviceId = resolveCookieDeviceId(req.headers.cookie, nowFn());
     if (
       !isAuthorizedLocalRequest(req) &&
       offer.targetDeviceId !== 'all' &&

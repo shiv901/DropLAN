@@ -9,6 +9,8 @@ interface Props {
   connectedDevices: number;
   urlCopied: boolean;
   onCopyUrl: () => void;
+  onRefreshQr?: () => void | Promise<void>;
+  onClearQr?: () => void;
 }
 
 interface ViewProps extends Props {
@@ -139,7 +141,7 @@ export function CollapsibleQrCardView({
 
 /** Connected V2 sidebar connection card driven by uiStore QR panel state. */
 export function CollapsibleQrCard(props: Props): JSX.Element {
-  const { devices } = props;
+  const { devices, serverInfo, onRefreshQr, onClearQr } = props;
   const qrInitialized = useUIStore((s) => s.qrInitialized);
   const qrExpandedStore = useUIStore((s) => s.qrExpanded);
   const qrSecondsLeft = useUIStore((s) => s.qrSecondsLeft);
@@ -150,10 +152,33 @@ export function CollapsibleQrCard(props: Props): JSX.Element {
 
   const deviceIds = useMemo(() => devices.map((d) => d.id), [devices]);
   const expanded = qrInitialized ? qrExpandedStore : devices.length === 0;
+  const prevExpandedRef = useRef<boolean>(expanded);
+  const hasQrRef = useRef<boolean>(Boolean(serverInfo?.qrDataUrl));
+  hasQrRef.current = Boolean(serverInfo?.qrDataUrl);
 
   useEffect(() => {
     syncQrDevices(devices);
   }, [devices, syncQrDevices]);
+
+  useEffect(() => {
+    const wasExpanded = prevExpandedRef.current;
+    prevExpandedRef.current = expanded;
+
+    if (expanded) {
+      if (!wasExpanded || !hasQrRef.current) {
+        void onRefreshQr?.();
+      }
+      const rotateTimer = setInterval(() => {
+        void onRefreshQr?.();
+      }, 60_000);
+      return () => clearInterval(rotateTimer);
+    }
+
+    if (wasExpanded) {
+      onClearQr?.();
+    }
+    return undefined;
+  }, [expanded, onRefreshQr, onClearQr]);
 
   useEffect(() => () => clearQrTimers(), [clearQrTimers]);
 

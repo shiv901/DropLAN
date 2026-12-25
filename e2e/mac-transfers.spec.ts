@@ -12,6 +12,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
 import { io as connectSocket, type Socket as ClientSocket } from 'socket.io-client';
+import { authenticatePhoneHttpWithApproval } from './helpers/auth';
 
 const require = createRequire(__filename);
 const electronExecutablePath = require('electron') as unknown as string;
@@ -67,21 +68,15 @@ async function allocateFreePort(): Promise<number> {
 async function authenticatePhone(
   baseUrl: string,
   pin: string,
-  userAgent: string
+  userAgent: string,
+  localSecret: string
 ): Promise<PhoneClient> {
-  const authRes = await fetch(`${baseUrl}/api/auth`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'User-Agent': userAgent,
-    },
-    body: JSON.stringify({ code: pin }),
-  });
-  expect(authRes.status).toBe(200);
-
-  const rawCookies = authRes.headers.getSetCookie ? authRes.headers.getSetCookie() : [];
-  const cookieHeader = rawCookies.map((c) => c.split(';')[0]).join('; ');
-  expect(cookieHeader).toContain('droplan_sess=');
+  const cookieHeader = await authenticatePhoneHttpWithApproval(
+    baseUrl,
+    pin,
+    localSecret,
+    userAgent
+  );
 
   const sock = connectSocket(baseUrl, {
     transports: ['polling', 'websocket'],
@@ -154,6 +149,7 @@ async function launchDesktopApp(
   win: Page;
   pin: string;
   baseUrl: string;
+  localSecret: string;
 }> {
   const localSecret = randomBytes(32).toString('hex');
   const cleanEnv = { ...process.env };
@@ -194,7 +190,7 @@ async function launchDesktopApp(
   const codeData = (await codeRes.json()) as { code: string };
   await expect(win.locator('.v2-pin-digits')).toBeVisible();
 
-  return { app, win, pin: codeData.code, baseUrl };
+  return { app, win, pin: codeData.code, baseUrl, localSecret };
 }
 
 test.describe('Mac Desktop V2 Transfers Feed (Electron + Real Server)', () => {
@@ -222,7 +218,7 @@ test.describe('Mac Desktop V2 Transfers Feed (Electron + Real Server)', () => {
       const port = await allocateFreePort();
       const boot = await launchDesktopApp(userDataDir, port);
       electronApp = boot.app;
-      const { win, pin, baseUrl } = boot;
+      const { win, pin, baseUrl, localSecret } = boot;
 
       // 1) QR starts expanded at 0 devices without countdown timer
       const qrTile = win.getByRole('button', { name: 'Show QR code' });
@@ -231,7 +227,7 @@ test.describe('Mac Desktop V2 Transfers Feed (Electron + Real Server)', () => {
 
       // Connect Phone A (iPhone) -> QR auto-collapses on new device
       const iphoneUa = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)';
-      const phoneA = await authenticatePhone(baseUrl, pin, iphoneUa);
+      const phoneA = await authenticatePhone(baseUrl, pin, iphoneUa, localSecret);
       phones.push(phoneA);
       await expect(win.locator('.v2-count-pill')).toHaveText('1 online');
       await expect(qrTile).toHaveAttribute('aria-expanded', 'false');
@@ -335,7 +331,7 @@ test.describe('Mac Desktop V2 Transfers Feed (Electron + Real Server)', () => {
 
       // 3) Connect Phone B (Android) -> 2 online + sidebar device filter
       const androidUa = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36';
-      const phoneB = await authenticatePhone(baseUrl, pin, androidUa);
+      const phoneB = await authenticatePhone(baseUrl, pin, androidUa, localSecret);
       phones.push(phoneB);
       await expect(win.locator('.v2-count-pill')).toHaveText('2 online');
 
@@ -641,10 +637,10 @@ test.describe('Mac Desktop V2 Transfers Feed (Electron + Real Server)', () => {
       const port = await allocateFreePort();
       const boot = await launchDesktopApp(userDataDir, port);
       electronApp = boot.app;
-      const { win, pin, baseUrl } = boot;
+      const { win, pin, baseUrl, localSecret } = boot;
 
       // Connect 1st phone so QR collapses; install Playwright clock before manual expand
-      const p1 = await authenticatePhone(baseUrl, pin, 'Mozilla/5.0 (iPhone)');
+      const p1 = await authenticatePhone(baseUrl, pin, 'Mozilla/5.0 (iPhone)', localSecret);
       phones.push(p1);
       const qrTile = win.getByRole('button', { name: 'Show QR code' });
       await expect(qrTile).toHaveAttribute('aria-expanded', 'false');
@@ -661,7 +657,12 @@ test.describe('Mac Desktop V2 Transfers Feed (Electron + Real Server)', () => {
       // Re-expand manually, then connect a 2nd phone -> collapses immediately on new device connect
       await qrTile.click();
       await expect(qrTile).toHaveAttribute('aria-expanded', 'true');
-      const p2 = await authenticatePhone(baseUrl, pin, 'Mozilla/5.0 (Linux; Android 14)');
+      const p2 = await authenticatePhone(
+        baseUrl,
+        pin,
+        'Mozilla/5.0 (Linux; Android 14)',
+        localSecret
+      );
       phones.push(p2);
       await expect(qrTile).toHaveAttribute('aria-expanded', 'false');
     } finally {

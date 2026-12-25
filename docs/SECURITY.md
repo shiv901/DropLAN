@@ -6,21 +6,25 @@ DropLAN is designed for **trusted local networks** (home, small office). It is N
 
 ---
 
-## Authentication: Session PIN
+## Authentication: Session PIN, Single-Use QR & Device Approval (`F-04`, `F-05`, `F-09`)
 
-- A **4- or 6-digit PIN** (`PIN_LENGTH` env, default `4`) is generated at server startup using `crypto.randomInt`.
-- The PIN is displayed in the Electron UI and embedded in the QR code URL (`?c=1234`).
-- Phones must authenticate via `POST /api/auth` (manual PIN entry) or by scanning the QR (auto-auth via `GET /?c=1234`). Both are protected by per-IP rate limiting (5 failures → exponential lockout starting at 30s, returning `429`).
-- PIN validation uses `crypto.timingSafeEqual`.
-- On success, the server sets two cookies:
-  - `droplan_sess` — 32-byte hex session token, `HttpOnly; SameSite=Lax; Path=/`. In-memory `Map<token, { deviceId }>`, cleared on restart.
-  - `droplan_device` — HMAC-SHA256 signed stable device ID (`<uuid>.<hmacHex>`, `SameSite=Lax; Path=/; Max-Age=31536000`). Verified with `crypto.timingSafeEqual` at login/QR issuance so forged/tampered device cookies receive a fresh UUID; authenticated APIs read device identity strictly from `droplan_sess` (`resolveCookieDeviceId`), never falling back to `droplan_device`.
+- A **6-digit PIN** (default on new installs; live-switchable between `4` and `6` digits in Settings without disconnecting active devices) is generated via `crypto.randomInt` and verified using `crypto.timingSafeEqual`.
+- **Single-use QR tokens (`F-04`)**: The QR panel displays `http://<lanIp>:<port>/?q=<token>` where `<token>` is `24` random bytes (`base64url`), `90s` TTL, max `5` outstanding, consumed immediately on first redemption even if approval is subsequently denied. Static `?c=PIN` URLs are permanently removed; `PIN` never appears in any URL, `Referer`, or packaged log. The collapsible V2 QR panel refreshes tokens on expand and every `60s` while expanded (`app:refreshQr`) and clears the image on collapse.
+  - _Plain-HTTP limitation_: On plain LAN HTTP, single-use `90s` QR tokens shorten the replay window compared to static `?c=PIN`, **not** against real-time passive LAN sniffing while unencrypted until local TLS is implemented.
+- **Brute-force protection (`F-05`)**:
+  - Source addresses are normalized to exact IPv4 or IPv6 `/64` prefix (`normalizeSourceKey`). Per-source `authAttempts` locks after `5` failed guesses (`30s` exponential backoff up to `15m`), is bounded at `10,000` LRU-evicted entries, and is swept periodically via an `unref()`'d timer.
+  - **Global failure budget**: `> 20` failed attempts across any sources within `10m` triggers a global login lockout (`60s` doubling up to `15m`); `>= 50` failures within `1h` rotates the PIN, invalidates all QR tokens, revokes `pending` sessions, and notifies the Mac (`"PIN changed after repeated wrong attempts"` toast + native notification).
+- **Device Approval (ON by default) & Disconnect**:
+  - Unless disabled via Settings (`Require approval for new devices`, `POST /api/admin/require-approval`), an unapproved device submitting a valid PIN or QR token receives a `pending` session (`60s` TTL, max `3` concurrent pending requests globally, `30s` cooldown per source) and sees `pending.html` (`"Waiting for approval on your Mac"`).
+  - Pending sessions return `403 { "pending": true }` on every other `/api/*` endpoint and join zero broadcast Socket.IO rooms.
+  - Mac renders a `device:pending` card (`Allow` / `Deny` / `Block`) and sends an unfocused click-to-focus notification. **Allow** marks the device approved for this server run and **rotates** the pending session token to a fresh approved token via `/api/auth/pending`. **Block** refuses that `deviceId` and normalized source IP for the server run. **Disconnect** (`POST /api/devices/:id/disconnect`) revokes all sessions and approval for the device, emits `session:expired`, and closes its sockets.
+- **Session lifecycle (`F-09`)**:
+  - `droplan_sess` — 32-byte random hex token, `HttpOnly; SameSite=Lax; Path=/; Max-Age=86400`, enforcing a **24h absolute lifetime**, **12h idle timeout**, and a cap of **10 active sessions** (oldest evicted). Cleared on restart, Disconnect, Block, or pending PIN rotation.
+  - `droplan_device` — HMAC-SHA256 signed stable device ID (`<uuid>.<hmacHex>`, `SameSite=Lax; Path=/; Max-Age=31536000`). Verified with `crypto.timingSafeEqual` at login/QR issuance only; authenticated APIs read identity strictly from `droplan_sess` (`resolveCookieDeviceId`).
 
 **Why `HttpOnly`**: Cannot be read or stolen by JavaScript — protects against XSS attacks on the phone browser.
 
-**Why `SameSite=Lax`**: Protects state-changing cross-site requests while allowing top-level navigation (`GET /?c=PIN` from camera QR scan) to set and retain cookies reliably on mobile browsers. Also included automatically in WebSocket upgrade handshakes.
-
-- The PIN resets every server restart. Old sessions are invalidated.
+**Why `SameSite=Lax`**: Protects state-changing cross-site requests while allowing top-level navigation (`GET /?q=token` from camera QR scan) to set and retain cookies reliably on mobile browsers. Also included automatically in WebSocket upgrade handshakes.
 
 ---
 
@@ -41,32 +45,22 @@ Otherwise                            →  401 Unauthorized (generic body; never 
 - **`app:getLocalSecret` IPC gate**: `packages/electron/src/security.ts` (`isAuthorizedLocalSecretCaller`) verifies `event.sender === mainWindow.webContents` and `event.senderFrame === mainWindow.webContents.mainFrame` at the app's own URL (Vite dev origin or packaged `file://` path), rejecting subframes and child windows. The renderer invokes `app:getLocalSecret` on load and on Socket.IO reconnect without storing it on `window` or `window.electron`.
 - **Host allowlist & Scoped CORS**: All HTTP requests and Socket.IO handshakes enforce a strict `Host` allowlist (`IPv4`/`IPv6` literal, `localhost`, or `<os.hostname()>.local` at the listening port → `421 Misdirected Request` otherwise). Wildcard `Access-Control-Allow-Origin: *` and `cors: { origin: '*' }` are removed: same-origin phones receive no CORS headers; foreign origins get `403 Forbidden` (no CORS headers) on preflight/mutations/sockets; loopback `Origin: null` / `file://` reflects `Access-Control-Allow-Origin: null` strictly for transport while `X-DropLAN-Token` enforces authorization.
 
-Applied to all `/api/*` routes except: `/api/health`, `/api/auth`, `/api/auth/config`, `/api/status`, `/api/session-code` (which enforces `requireLocalAdmin` directly).
+- **Security headers & strict SHA-256 CSP (`F-09`)**:
+  - Global middleware sends `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, and `Permissions-Policy: camera=(), microphone=(), geolocation=()`, plus `Cache-Control: no-store` on `/api/*` and every HTML page.
+  - All four browser pages (`auth.html`, `pending.html`, `v2.html`, and `index.html`) strip inline event/style attributes so startup SHA-256 hash CSP (`default-src 'none'; script-src 'self' <hashes>; style-src 'self' <hashes>; connect-src 'self' ws: wss:; img-src 'self' data: blob:; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`) passes in Chromium & WebKit without `'unsafe-inline'` or `'unsafe-eval'`.
+- **Minimal unauthenticated surface**: Before login, only `/api/health` (`{ status: 'ok' }`), `/api/auth/config`, `POST /api/auth`, `GET /api/auth/pending`, `POST /api/auth/pending/cancel`, `GET /?q=`, `/`, `/fonts/*`, and `/vendor/socket.io.min.js` respond. `/api/info` (hostname/app version) and `/api/status` require an approved session or valid `X-DropLAN-Token`.
+- **Per-device rate limits (`rateLimit.ts`)**: Remote phones are limited to `30` text messages/min (`POST /api/messages`) and `60` upload initiations/min (`POST /api/upload` and new `POST /api/upload/chunk` sessions) per device ID (`429` + `Retry-After`).
+- **Housekeeping & local file permissions (`F-11`)**: `userData` is created with mode `0o700` and `settings.json` written with mode `0o600`; packaged server builds never log PINs, QR tokens, or `DROPLAN_LOCAL_SECRET`.
 
 ---
 
-## Socket.IO Auth Middleware & Rooms
+## Socket.IO Auth Middleware, Caps & Rooms
 
-`createSocketAllowRequest` rejects invalid `Host` headers and foreign `Origin` headers on both WebSocket upgrades and Engine.IO polling requests:
+`createSocketAllowRequest` rejects invalid `Host` headers and foreign `Origin` headers on both WebSocket upgrades and Engine.IO polling requests, and Socket.IO enforces `maxHttpBufferSize: 100 KB`:
 
-```ts
-io.use((socket, next) => {
-  if (socket.handshake.query.type === 'renderer') {
-    const token = socket.handshake.auth?.token;
-    return isLocalhost(socket.handshake.address) && isValidLocalSecret(token)
-      ? next()
-      : next(new Error('Unauthorized'));
-  }
-  if (socket.handshake.query.type === 'phone') return next(); // session checked on connection
-  const token = parseCookie(socket.handshake.headers.cookie, 'droplan_sess');
-  if (isValidSession(token)) return next();
-  next(new Error('Unauthorized'));
-});
-```
-
-- Authorized loopback `renderer` sockets join the `'renderer'` room.
-- Authenticated phones join `'phones-auth'` and register in `deviceStore`.
-- Unauthenticated phone sockets are not added to `'phones-auth'` or `deviceStore` and never receive `file:received`, `files:reset`, `server:connections`, `push:progress`, or `push:status`.
+- Authorized loopback `renderer` sockets (`query: { type: 'renderer' }` + valid `auth.token`) join the `'renderer'` room.
+- Approved phone sockets join `'phones-auth'` and register in `deviceStore`.
+- Unauthenticated and `pending` phone sockets are capped at `5` per normalized source address and `20` total (`429` once reached), receive zero broadcast rooms (`pending` emits `auth:pending { status: 403, pending: true }` and rejects incoming events), and are disconnected automatically after `10s` if still unauthenticated.
 
 ---
 
@@ -79,6 +73,8 @@ Require loopback IP (`403` off-loopback) **and** valid `X-DropLAN-Token` (`401` 
 - `POST /api/shutdown` — stops server.
 - `POST /api/admin/set-download-folder` — updates download directory.
 - `GET /api/admin/ui-version` & `POST /api/admin/set-ui-version` — reads/switches phone UI version (`v1` | `v2`).
+- `GET /api/devices/pending`, `POST /api/devices/:id/{approve,deny,block,disconnect}` — device approval, blocking & session revocation.
+- `POST /api/admin/pin-length`, `POST /api/admin/require-approval`, `POST /api/admin/qr` — live security config & single-use QR token minting.
 - `DELETE /api/files/:id` & `DELETE /api/messages` — file removal and history clearing.
 
 ## Localhost-Only & Device-Scoped: Send to Phone (`/api/push*`)
@@ -118,7 +114,7 @@ Require loopback IP (`403` off-loopback) **and** valid `X-DropLAN-Token` (`401` 
 
 ## Future
 
-- [x] Rate limit on `/api/auth` & `GET /?c=` (5 attempts, then exponential lockout)
-- [x] Configurable PIN length (`4` / `6` digits in settings panel)
-- [ ] Request-to-connect mode (phone requests, Mac must approve)
+- [x] Global brute-force protection, 6-digit default PIN, single-use `?q=` QR tokens, device approval, strict CSP & session limits (`F-04`, `F-05`, `F-09`, `F-11`)
+- [x] Configurable PIN length (`4` / `6` digits live in settings panel)
+- [x] Device approval prompt (`Allow` / `Deny` / `Block` & per-device `Disconnect`)
 - [ ] HTTPS via self-signed cert (for encrypted LAN transport)

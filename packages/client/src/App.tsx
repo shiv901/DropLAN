@@ -55,8 +55,48 @@ export default function App(): JSX.Element {
           if (s.toastPosition) {
             useUIStore.getState().setToastPosition(s.toastPosition);
           }
+          void controller.refreshServerInfo();
         }}
       />
+
+      {controller.uiVersion === 'v1' && controller.pendingRequests.length > 0 && (
+        <div className="v1-approval-dock" role="dialog" aria-label="Pending device approval">
+          {controller.pendingRequests.map((req) => (
+            <div key={req.id} className="v2-approval-card">
+              <div className="v2-approval-head">
+                <span className="v2-approval-title">Connection request</span>
+              </div>
+              <div className="v2-approval-device">{req.deviceName}</div>
+              <div className="v2-approval-meta">
+                <span>{req.sourceIp}</span>
+              </div>
+              <div className="v2-approval-actions">
+                <button
+                  type="button"
+                  className="v2-approval-btn v2-approval-btn--allow"
+                  onClick={() => void controller.approvePendingRequest(req.id)}
+                >
+                  Allow
+                </button>
+                <button
+                  type="button"
+                  className="v2-approval-btn"
+                  onClick={() => void controller.denyPendingRequest(req.id)}
+                >
+                  Deny
+                </button>
+                <button
+                  type="button"
+                  className="v2-approval-btn v2-approval-btn--block"
+                  onClick={() => void controller.blockPendingRequest(req.id)}
+                >
+                  Block
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
     </>
   );
 }

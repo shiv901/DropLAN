@@ -24,6 +24,10 @@ export interface IpcInvokeChannels {
   'app:getVersion': void;
   'app:openDevTools': void;
   'app:getServerInfo': void;
+  /** Mint a fresh single-use QR token and return updated server info */
+  'app:refreshQr': void;
+  /** Restore and focus the main desktop window */
+  'app:focusWindow': void;
   /** Retrieve per-launch local API/socket secret (strictly restricted to main window main frame) */
   'app:getLocalSecret': void;
   /** Open a received file from the download folder by file ID (prompts if dangerous executable/script type) */
@@ -33,7 +37,7 @@ export interface IpcInvokeChannels {
   /** Open ~/Downloads/DropLAN in Finder */
   'app:openDownloadFolder': void;
   /** Show a native macOS notification */
-  'app:notify': { title: string; body: string };
+  'app:notify': { title: string; body: string; openApproval?: boolean };
   /** Update the Dock icon badge with a count (empty string clears it) */
   'app:setDockBadge': string;
   /** Control macOS power-save assertion ('off' | 'sharing' | 'transfer') */
@@ -80,6 +84,7 @@ export interface IpcSendChannels {
   'transfer:complete': TransferCompleteMessage;
   'error:fatal': ErrorMessage;
   'file:received': ReceivedFile;
+  'notification:open-approval': { requestId?: string };
 }
 
 /**
@@ -118,8 +123,9 @@ export interface ServerInfo {
   port: number;
   lanUrl: string;
   qrDataUrl: string;
+  qrExpiresAt?: string;
   hostname: string;
-  /** 4-digit PIN — displayed in UI and embedded in QR URL */
+  /** Session PIN (4 or 6 digits) — displayed in Mac UI only; QR encodes single-use ?q= token */
   sessionCode: string;
   /** mDNS hostname — e.g. http://Shivs-MacBook.local:3000 */
   mdnsUrl?: string;

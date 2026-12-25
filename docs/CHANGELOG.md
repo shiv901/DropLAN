@@ -4,7 +4,28 @@ All notable changes in chronological order. Most recent first.
 
 ---
 
-## [Unreleased] — Security Fix Batch 1 (`F-01`, `F-02`, `F-03`) & Batch 2 (`F-06`, `F-08`)
+## [Unreleased] — Security Fix Batch 1 (`F-01`, `F-02`, `F-03`), Batch 2 (`F-06`, `F-08`) & Batch 3 (`F-04`, `F-05`, `F-09`, `F-11`)
+
+- **Mobile V2 Keyboard Bottom Bar Visibility (`browser-ui/v2.html`)**:
+  - Kept `#v2-bottom-nav` visible when typing (`#text-input` focus / `keyboard-open`) instead of hiding `.bottom-nav`, added `interactive-widget=resizes-content`, and synced `visualViewport.height` cleanly so the composer dock and tab bar stay flush above the soft keyboard on mobile browsers without gaps.
+- **Settings Sync on Dev / Restarted Server (`electron/settingsSync.ts`, `electron/main.ts`, `server.ts`)**:
+  - Synced persisted `settings.json` (`pinLength`, `requireApproval`, `uiVersion`, `downloadFolder`) to the running server during dev startup (`VITE_DEV_SERVER_URL`) and whenever `/api/auth/config` diverges from saved settings after a server restart; made `POST /api/admin/pin-length` idempotent when the active PIN length already matches, preventing 4-digit PIN configurations from reverting to 6 digits on restart.
+  - Added regression unit/integration/E2E coverage in `main.test.ts`, `server.test.ts`, and `e2e/security-batch3.spec.ts`, and added **Remember approved devices across sessions & restarts** to `TODO.md`.
+
+### Security & Fixes (Batch 3: `F-04`, `F-05`, `F-09`, `F-11`)
+
+- **Brute-Force Defense, 6-Digit Default PIN & Live Config (`session.ts`, `main.ts`, `SettingsDrawer.tsx`, `auth.html`) (`F-05`)**:
+  - Switched new installs to a **6-digit default PIN** (`DEFAULT_SETTINGS.pinLength = 6`) and replaced restart-only switching with live `4 | 6` rotation (`POST /api/admin/pin-length`), rotating the PIN and invalidating QR tokens while keeping approved sessions connected.
+  - Added `/64` IPv6 prefix normalization (`normalizeSourceKey`), bounded `authAttempts` (`10,000` LRU entries + `unref()` sweep), and a **global failure budget** (`>20` failures in `10m` → `60s..15m` global lockout; `>=50` in `1h` → automatic PIN rotation + `"PIN changed after repeated wrong attempts"` toast & native notification via `session:pin-changed`). Added injectable `now` & `getClientAddress` server factory DI (zero production test hooks).
+- **Mac Device Approval Gate & Disconnect (`session.ts`, `server.ts`, `browser-ui/pending.html`, `V2DesktopApp.tsx`, `useDropLanController.ts`, `App.tsx`, `SettingsDrawer.tsx`) (`F-04`, `F-05`)**:
+  - Enabled **Require approval for new devices** (`requireApproval: true`, toggleable live via `POST /api/admin/require-approval`): new devices receive a `pending` session (`403 { pending: true }` on all APIs/rooms except status poll & cancel) and see standalone `pending.html` (`"Waiting for approval on your Mac"`, `Cancel`, `denied`/`expired` states). Enforce `3` max concurrent pending requests, `30s` per-source cooldown, and `60s` auto-deny.
+  - Added Mac **Connection request** prompt (`Allow` / `Deny` / `Block`), unfocused click-to-focus notification (`notification:open-approval`, `app:focusWindow`), and per-device **Disconnect** (`POST /api/devices/:id/disconnect`, revoking session & approval and emitting `session:expired` to phones).
+- **Single-Use QR Tokens (`server.ts`, `session.ts`, `main.ts`, `security.ts`, `CollapsibleQrCard.tsx`, `QRPanel.tsx`) (`F-04`)**:
+  - Removed static `?c=PIN` auto-auth URLs and switched QR codes to `/?q=<token>` (`24` random bytes `base64url`, `90s` TTL, single use, max `5` outstanding) via allowlisted `app:refreshQr` + `POST /api/admin/qr`, refreshing on expand & every `60s` while expanded and clearing on collapse.
+- **Security Headers, Strict SHA-256 CSP, Session TTLs, Socket & Rate Limits, Minimal Pre-Login & Housekeeping (`security/csp.ts`, `utils/rateLimit.ts`, `server.ts`, `requireAuth.ts`, `pushStore.ts`, `browser-ui/index.html`, `main.ts`) (`F-09`, `F-11`)**:
+  - Added global `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, `Permissions-Policy`, `Cache-Control: no-store` (`/api/*` & HTML), and startup-computed SHA-256 hash CSP across `auth.html`, `pending.html`, `v2.html`, and `index.html` (after stripping inline `onclick`/`style` attributes in `index.html` cleanly, zero `'unsafe-inline'`).
+  - Moved `/api/status` and `/api/info` behind approved auth; enforced `24h` absolute / `12h` idle / `10` active session limits with token rotation on approval; enforced Socket.IO `maxHttpBufferSize: 100 KB` & unauthenticated/pending socket caps (`5`/source, `20` total, `10s` drop); added per-device rate limits (`30/min` messages, `60/min` upload init); capped `offers` (`500`), `pushHistory` (`200`), and `seenDevices` (`50`); tightened `userData` (`0o700`) and `settings.json` (`0o600`); and restricted PIN stdout logging strictly to dev mode.
+  - Added comprehensive tests (`session.test.ts`, `server.test.ts`, `pushStore.test.ts`, `e2e.test.ts`, `V2DesktopApp.test.tsx`, `e2e/csp-batch3.spec.ts` Chromium+WebKit, `e2e/security-batch3.spec.ts`, updated `e2e/helpers/auth.ts`) and marked `F-04`, `F-05`, `F-09`, and `F-11` fixed in `docs/AUDIT.md`.
 
 ### Security & Fixes (Batch 2: `F-06`, `F-08`)
 
@@ -16,6 +37,7 @@ All notable changes in chronological order. Most recent first.
 - **Chunk Bounds, Free-Space Reservations, Quotas & Signed Device Cookie (`routes/upload.ts`, `session.ts`, `server.ts`, `browser-ui/{v2.html,index.html}`)**:
   - Capped chunks at `min(totalSize - offset, 16 MiB)` with immediate overshoot aborts preserving valid prior chunks (`413`) and offset validation (`400`); added `statfsSync` headroom checks including active concurrent chunk reservations (`507` `"Not enough free space on the Mac"` surfaced cleanly w/ Retry from start in phone UIs), per-device (`8` / `64 GiB`) & global (`32`) session quotas (`429`), idle TTL pruning via injectable `statfs`/`now` factory DI, and `ENOSPC`/abort partial cleanup.
   - Signed `droplan_device` cookies (`id.hmacHex`, HMAC-SHA256 `timingSafeEqual`) at login/QR re-issuance and removed `droplan_device` fallback from `resolveCookieDeviceId` so authenticated APIs read device identity strictly from `droplan_sess`. Fixed sibling-prefix path-boundary matching in `scripts/free-ports.mjs` and dual CJS/ESM runtime exports on `@droplan/types`.
+  - Updated root [README.md](../README.md) to reflect current Node 20+ prerequisites, scripts, `500 GiB` / `16 MiB` upload bounds & disk reservations (replacing the stale MVP `1.68 GB` testing note), project layout, security model, test counts, and roadmap.
 
 ### Security & Fixes (Batch 1: `F-01`, `F-02`, `F-03`)
 

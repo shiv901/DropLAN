@@ -13,11 +13,12 @@ DropLAN uses a hybrid approach: React local state for UI concerns, Zustand store
 | State              | Type                                                         | Purpose                                                               |
 | ------------------ | ------------------------------------------------------------ | --------------------------------------------------------------------- |
 | `uiVersion`        | `'v1' \| 'v2'`                                               | Active Mac & mobile interface version                                 |
-| `serverInfo`       | `ServerInfo \| null`                                         | Port, LAN URL, QR data URL, session code                              |
+| `serverInfo`       | `ServerInfo \| null`                                         | Port, clean LAN URL, QR data URL (`?q=` token), expiry, session code  |
 | `status`           | `'connecting' \| 'connected' \| 'disconnected' \| 'stopped'` | UI connection state                                                   |
 | `socket`           | `Socket \| null`                                             | Active Socket.IO connection                                           |
 | `files`            | `ReceivedFile[]`                                             | Live received file list synced via HTTP + Socket.IO                   |
-| `pushHistory`      | `PushHistoryRecord[]`                                        | Session-only Mac → phone pushes (`createdAt` anchored)                |
+| `pushHistory`      | `PushHistoryRecord[]`                                        | Session-only Mac → phone pushes (capped at 200 items; prunes expired) |
+| `pendingRequests`  | `PendingApprovalRequest[]`                                   | Unapproved phones awaiting Allow / Deny / Block decision on Mac       |
 | `connectedDevices` | `number`                                                     | Phone count from `server:connections` event                           |
 | `unreadCount`      | `number`                                                     | Unified Dock badge count (files + messages), resets on focus          |
 | `activeTab`        | `'files' \| 'messages'`                                      | Active V1 Mac workspace tab (unused in V2 feed)                       |
@@ -39,8 +40,8 @@ DropLAN uses a hybrid approach: React local state for UI concerns, Zustand store
 
 - `appStore.ts` — app-level state (server running status, settings)
 - `transferStore.ts` — upload transfer state
-- `uiStore.ts` — modal/drawer visibility, stackable toast queue (`toasts`, `toastPosition` defaulting to `'top-right'` & persisted via `settings.json`, `setToastPosition`, `addToast`, `dismissToast`, `clearToasts`, max 4), and collapsible V2 QR panel state (`qrExpanded`, `qrSecondsLeft`, `qrInitialized`, 30s auto-hide countdown on manual expand when phones are connected, timer-free auto-expand at 0 devices, collapse on new connection, cleared on collapse/unmount)
-- `V2DesktopApp.tsx` local UI filter & group state — `deviceFilter` (`'all' | deviceId`, toggled via sidebar device buttons independently of Composer's `To:` target), `seenDevices` (session-only list keeping previously connected devices dimmed/filterable when offline), and `groupExpandedMap` (`Map<string, boolean>` persisting user expand/collapse choices per received/sent group across re-renders; default `<= 3` expanded, `>= 4` collapsed). Live row `Send to…` candidate lists derive directly from connected `devices` excluding the row's `file.deviceId` via `getSendCandidates()`. `OutgoingPush.error` captures failed push reasons for row display.
+- `uiStore.ts` — modal/drawer visibility, stackable toast queue (`toasts`, `toastPosition` defaulting to `'top-right'` & persisted via `settings.json`, `setToastPosition`, `addToast`, `dismissToast`, `clearToasts`, max 4), and collapsible V2 QR panel state (`qrExpanded`, `qrSecondsLeft`, `qrInitialized`, 30s auto-hide countdown on manual expand when phones are connected, timer-free auto-expand at 0 devices, refreshes `?q=` token via `app:refreshQr` on expand & every 60s while expanded, clears QR image on collapse, collapse on new connection, cleared on collapse/unmount)
+- `V2DesktopApp.tsx` local UI filter & group state — `deviceFilter` (`'all' | deviceId`, toggled via sidebar device buttons independently of Composer's `To:` target), `seenDevices` (session-only list capped at 50 entries keeping offline devices dimmed/filterable), and `groupExpandedMap` (`Map<string, boolean>` persisting user expand/collapse choices per received/sent group across re-renders; default `<= 3` expanded, `>= 4` collapsed). Live row `Send to…` candidate lists derive directly from connected `devices` excluding the row's `file.deviceId` via `getSendCandidates()`. `OutgoingPush.error` captures failed push reasons for row display.
 
 ---
 
@@ -70,11 +71,11 @@ Map<string, ConnectedDevice>; // keyed by stable device UUID
 ### `pushStore.ts` — active Mac → phone push offers
 
 ```ts
-Map<string, PushOffer>; // keyed by 24-byte random hex token
+Map<string, PushOffer>; // keyed by 24-byte random hex token, max 500 entries
 ```
 
 - Holds `{ token, fileName, filePath, size, targetDeviceId, createdAt, expiresAt, downloadedBy }`
-- 15-minute TTL (allows iOS Safari `Range` probes without burning the token on 1st hit)
+- 15-minute TTL (allows iOS Safari `Range` probes without burning the token on 1st hit), pruned via periodic `unref()` timer and capped at `MAX_PUSH_OFFERS = 500`
 - Cleared on expiry, explicit `DELETE /api/push/:token`, or server restart
 
 ### `messageStore.ts` — bidirectional text & clipboard history
@@ -83,15 +84,13 @@ Map<string, PushOffer>; // keyed by 24-byte random hex token
 - Deduplicates by `id`, enforces 64 KB UTF-8 cap (`MAX_MESSAGE_BYTES`), and scopes `GET /api/messages` per device (`listMessagesForDevice`) or full view on localhost (`listMessagesForMac`)
 - Cleared on `DELETE /api/messages` or server restart
 
-### `session.ts` — session tokens
+### `session.ts` — sessions, PIN, QR tokens & device approval
 
-```ts
-Set<string>; // 32-byte hex session tokens
-```
-
-- `SESSION_CODE` = 4-digit PIN (new on every restart)
-- `createSession()` adds a token; `isValidSession()` checks membership
-- Cleared on restart — phones must re-authenticate
+- `PIN_LENGTH` defaults to `6` (`4 | 6` live-switchable via `POST /api/admin/pin-length`, keeping approved sessions)
+- `activeSessions` (`Map<token, { deviceId, status, createdAt, lastSeenAt }>`): max `10` active sessions, `24h` absolute TTL, `12h` idle TTL; token rotated on `pending` → `approved`
+- `qrTokens`: single-use `24`-byte `base64url` tokens (`90s` TTL, max `5` outstanding)
+- `pendingRequests` (max `3` active, `30s` cooldown per normalized source `/64`, `60s` auto-deny), `approvedDevices`, and `blockedDevices`/`blockedSources` (server-run lifetime)
+- `authAttempts`: bounded at `10,000` normalized entries with `unref()` sweep; global failure budget (`>20`/10m lockout, `>=50`/1h PIN rotation)
 
 ---
 
@@ -117,12 +116,14 @@ All V2 phone state lives in memory for the lifetime of the browser tab (closing 
 
 ```ts
 'app:getServerInfo'      → ServerInfo
+'app:refreshQr'          → ServerInfo (mints fresh single-use ?q= token via POST /api/admin/qr)
+'app:focusWindow'        → void       (restores and focuses mainWindow)
 'app:getLocalSecret'     → string   (per-launch loopback auth token; strictly main window main frame only)
 'app:openFile'           → { ok: boolean; cancelled?: boolean; error?: string } (by fileId; prompts on dangerous types)
 'app:previewFile'        → { ok: boolean; error?: string } (by fileId; macOS Quick Look without prompt)
 'app:showItemInFolder'   → { ok: boolean; error?: string } (by fileId; highlights validated realPath in Finder)
 'app:openDownloadFolder' → { ok: boolean; error?: string }
-'app:notify'             → void     ({ title, body })
+'app:notify'             → void     ({ title, body, openApproval? }) (unfocused approval click focuses & sends 'notification:open-approval')
 'app:setDockBadge'       → void     (string label, '' clears)
 'app:quit'               → void
 'app:getVersion'         → string

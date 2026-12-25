@@ -35,6 +35,7 @@ function makeController(overrides: Partial<DropLanController> = {}): DropLanCont
       { id: 'd2', socketId: 's2', name: 'iPhone 16', connectedAt: '2026-01-01T00:01:00.000Z' },
     ],
     connectedDevices: 2,
+    pendingRequests: [],
     files: [],
     filesLoading: false,
     activeUploads: [],
@@ -59,6 +60,13 @@ function makeController(overrides: Partial<DropLanController> = {}): DropLanCont
     showError: vi.fn(),
     isStopped: false,
     stopSharing: vi.fn(async () => {}),
+    refreshQr: vi.fn(async () => {}),
+    clearQrImage: vi.fn(),
+    refreshServerInfo: vi.fn(async () => {}),
+    approvePendingRequest: vi.fn(async () => {}),
+    denyPendingRequest: vi.fn(async () => {}),
+    blockPendingRequest: vi.fn(async () => {}),
+    disconnectDevice: vi.fn(async () => {}),
     pushFilesToTarget: vi.fn(async () => {}),
     startSendToPhone: vi.fn(),
     handlePickAndSend: vi.fn(async () => {}),
@@ -659,6 +667,31 @@ describe('V1 and V2 Desktop Shells', () => {
       expect(sentTextHtml).not.toContain('v2-feed-badge');
       expect(sentTextHtml).toContain('aria-label="Copy"');
       expect(sentTextHtml).not.toContain('>Copy<');
+
+      // Pending approval card & Disconnect button render cleanly in V2 sidebar
+      const approvalHtml = renderToStaticMarkup(
+        <V2DesktopApp
+          controller={makeController({
+            pendingRequests: [
+              {
+                id: 'req-1',
+                deviceId: 'd-new',
+                deviceName: 'iPhone, Safari',
+                sourceIp: '192.168.1.88',
+                createdAt: now,
+                expiresAt: now,
+              },
+            ],
+          })}
+        />
+      );
+      expect(approvalHtml).toContain('Connection request');
+      expect(approvalHtml).toContain('iPhone, Safari');
+      expect(approvalHtml).toContain('192.168.1.88');
+      expect(approvalHtml).toContain('>Allow<');
+      expect(approvalHtml).toContain('>Deny<');
+      expect(approvalHtml).toContain('>Block<');
+      expect(approvalHtml).toContain('aria-label="Disconnect Pixel 9"');
     } finally {
       g.window = prevWin;
     }

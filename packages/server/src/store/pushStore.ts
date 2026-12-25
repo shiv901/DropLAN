@@ -4,6 +4,8 @@ import { basename } from 'path';
 import type { PushOfferSummary } from '@droplan/types';
 
 export const PUSH_TTL_MS = 15 * 60 * 1000;
+export const MAX_PUSH_OFFERS = 500;
+const PUSH_PRUNE_INTERVAL_MS = 5 * 60 * 1000;
 
 export interface PushOffer {
   token: string;
@@ -27,6 +29,11 @@ function pruneExpired(now = Date.now()): void {
   }
 }
 
+const pushPruneTimer = setInterval(() => {
+  pruneExpired();
+}, PUSH_PRUNE_INTERVAL_MS);
+pushPruneTimer.unref();
+
 export function toPushSummary(offer: PushOffer): PushOfferSummary {
   return {
     token: offer.token,
@@ -48,6 +55,11 @@ export function createPushOffer(params: {
   ttlMs?: number;
 }): PushOffer {
   pruneExpired();
+  while (offers.size >= MAX_PUSH_OFFERS) {
+    const oldest = offers.keys().next().value;
+    if (oldest === undefined) break;
+    offers.delete(oldest);
+  }
   const resolved = realpathSync(params.filePath);
   const stat = statSync(resolved);
   if (!stat.isFile()) {

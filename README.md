@@ -1,12 +1,13 @@
 # DropLAN
 
-> Drop files from any device to your Mac — no cloud, no accounts, no cables.
+> Move files, links, and text between your phones and your Mac over your own Wi-Fi — no cloud, no accounts, no cables.
 
-DropLAN is a macOS desktop app that turns your laptop into a local file-drop server. Scan the QR code with your phone (or any device on the same Wi-Fi), open the browser page, and drag files over. They land instantly in `~/Downloads/DropLAN/`.
+DropLAN is a macOS desktop app that turns your Mac into a private local transfer pipe. Scan the QR code (or enter the PIN) from any phone or browser on the same Wi-Fi to send photos, videos, documents, and short texts/links to `~/Downloads/DropLAN/`, browse Mac files, and push files or text straight back to connected devices.
 
 **No internet required. Everything stays on your LAN.**
 
-![Status](https://img.shields.io/badge/Status-Working%20Prototype-brightgreen)
+![Status](https://img.shields.io/badge/Status-Active%20Development-brightgreen)
+![Version](https://img.shields.io/badge/Version-0.16.1-blue)
 ![TypeScript](https://img.shields.io/badge/TypeScript-Strict-blue)
 ![License](https://img.shields.io/badge/License-MIT-green)
 ![Platform](https://img.shields.io/badge/Platform-macOS-lightgrey)
@@ -17,19 +18,28 @@ DropLAN is a macOS desktop app that turns your laptop into a local file-drop ser
 
 ```
 ┌─────────────────┐   Wi-Fi    ┌────────────────────────────┐
-│  Phone / Tablet │ ─────────▶ │  DropLAN (Mac)             │
-│                 │            │  ┌──────────┐ ┌──────────┐ │
-│  Browser UI     │   Upload   │  │ Express  │ │ Electron │ │
-│  (scan QR)      │ ─────────▶ │  │ :3000    │ │ Desktop  │ │
+│  Phone / Tablet │ ◀────────▶ │  DropLAN (Mac)             │
+│                 │  Files &   │  ┌──────────┐ ┌──────────┐ │
+│  Browser UI     │   Texts    │  │ Express  │ │ Electron │ │
+│  (v2 / v1)      │            │  │ :3000    │ │ Desktop  │ │
 └─────────────────┘            │  └──────────┘ └──────────┘ │
                                └────────────────────────────┘
 ```
 
-1. Run `npm run dev` on your Mac
-2. The Electron window opens showing a **QR code** with your LAN address
-3. Scan it on your phone — a mobile-friendly upload page opens
-4. Drag-and-drop or pick files — they stream directly to `~/Downloads/DropLAN/`
-5. The Electron file list updates in real time via Socket.IO
+1. Launch DropLAN (desktop app or `npm run dev`)
+2. Scan the **QR code** (or enter the 4/6-digit PIN) on your phone
+3. Pick **Photos** / **Files**, drag-and-drop, or send links & text in **Transfers**
+4. Received files stream directly to `~/Downloads/DropLAN/` and appear in the real-time **Transfers** feed with thumbnails, Quick Look **Preview**, **Open**, **Reveal in Finder**, and **Move to Trash**
+5. Push files or clipboard text from Mac back to one phone or all connected devices via **Send to Phone**
+
+---
+
+## 📦 Transfer Limits & Performance
+
+- **Max file size**: Up to **500 GiB** per file (`MAX_FILE_SIZE` in [upload.ts](packages/server/src/routes/upload.ts), configurable via `MAX_FILE_SIZE` env); up to **50 files** per multipart batch.
+- **Resumable chunked transfers**: Files larger than `16 MiB` automatically upload in `8 MiB` binary chunks (`MAX_CHUNK_BYTES = 16 MiB`), supporting probe & auto-resume across temporary Wi-Fi drops.
+- **Disk & quota safety**: Pre-flight `statfsSync` checks require `free >= totalSize + max(1 GiB, 5% of volume capacity) + reservedBytes` (`507` if insufficient) and cap active chunk sessions at **8 / 64 GiB per device** and **32 total** (`429`), with 30-minute idle cleanup.
+- **Streaming memory**: Verified in [docs/AUDIT.md](docs/AUDIT.md) with a **2 GiB** chunked upload & download maintaining flat ~155 MB server RSS (zero in-memory buffering). _(An older footer note mentioning `1.68 GB` simply reflected a manual MVP test video, not an application cap.)_
 
 ---
 
@@ -37,9 +47,9 @@ DropLAN is a macOS desktop app that turns your laptop into a local file-drop ser
 
 ### Prerequisites
 
-- **Node.js 18+** — [download](https://nodejs.org/)
-- **npm 10+** — included with Node.js
-- **macOS** (Windows/Linux support coming)
+- **Node.js 20+** (see `.nvmrc`) — [download](https://nodejs.org/)
+- **npm 9+** — included with Node.js
+- **macOS** (Apple Silicon / Intel)
 
 ### Install & Run
 
@@ -51,50 +61,56 @@ cd DropLAN
 # Install all dependencies (workspaces)
 npm install
 
-# Start everything
+# Install Playwright browsers once (needed for test:e2e / verify)
+npm run e2e:install
+
+# Start server, client, and Electron
 npm run dev
 ```
 
-The Electron window will open automatically. Scan the QR code and start dropping files.
-
-> **First run?** The `npm run dev` command builds the packages, then starts the three services concurrently. It takes ~10 seconds on first launch.
+The Electron window opens automatically. Scan the QR code (or copy the LAN URL + PIN) to connect.
 
 ---
 
 ## 📋 Commands
 
-### Development
+### Development & Verification
 
-| Command               | What it does                                                            |
-| --------------------- | ----------------------------------------------------------------------- |
-| `npm run dev`         | **Start everything** — builds deps & launches server/client/Electron    |
-| `npm run build`       | Production build of all packages                                        |
-| `npm run clean`       | Remove `dist/`, root `build/`, and workspace build artifacts            |
-| `npm run package:mac` | Clean, build, and package unsigned macOS arm64 `.app` + `.dmg`          |
-| `npm test`            | Run Vitest unit & integration tests once (`npm run test:watch` watches) |
-| `npm run test:e2e`    | Run Playwright E2E tests (mobile browsers + Electron)                   |
-| `npm run type-check`  | TypeScript validation across all workspaces + tests + `e2e/`            |
-| `npm run lint`        | ESLint across all packages                                              |
-| `npm run lint:fix`    | Auto-fix lint errors                                                    |
-| `npm run format`      | Prettier auto-format                                                    |
-| `npm run verify`      | Offline gate: type-check → lint → format:check → test → build → e2e     |
-| `npm run ci`          | Full CI pipeline: `verify` + `audit:deps`                               |
+| Command                     | What it does                                                                              |
+| --------------------------- | ----------------------------------------------------------------------------------------- |
+| `npm run dev`               | Build `@droplan/types` + start Express, Vite, and Electron (`predev` port check)          |
+| `npm run build`             | Production build of all 4 workspaces (`types`, `server`, `client`, `electron`)            |
+| `npm run clean`             | Remove `dist/`, `build/`, and workspace build artifacts                                   |
+| `npm run package:mac`       | Clean, build, and package unsigned macOS arm64 `.app` + `.dmg`                            |
+| `npm run package:mac:intel` | Clean, build, and package unsigned macOS x64 `.dmg`                                       |
+| `npm test`                  | Run Vitest unit & integration suite once (`npm run test:watch` for watch mode)            |
+| `npm run test:e2e`          | Build + run Playwright E2E suite (mobile Chromium, WebKit, Electron, Security)            |
+| `npm run e2e:install`       | Install Chromium and WebKit binaries for Playwright                                       |
+| `npm run type-check`        | Strict TypeScript check across all workspaces, tests, and `e2e/`                          |
+| `npm run lint`              | ESLint across all packages (`npm run lint:fix` auto-fixes)                                |
+| `npm run format:check`      | Prettier formatting check (`npm run format` formats)                                      |
+| `npm run version:set`       | Align version across root and all workspaces                                              |
+| `npm run verify`            | Full offline gate: `type-check` → `lint` → `format:check` → `test` → `build` → `test:e2e` |
+| `npm run audit:deps`        | Run `npm audit --omit=dev --audit-level=high`                                             |
+| `npm run ci`                | `npm run verify` + `npm run audit:deps`                                                   |
+
+> See [docs/SETUP.md](docs/SETUP.md) for local unsigned `.app` / Gatekeeper quarantine notes and [docs/README.md](docs/README.md) for the full documentation index.
 
 ### Verify the server is running
 
 ```bash
 curl http://localhost:3000/api/health
-# → {"status":"ok","timestamp":"..."}
+# → {"status":"ok"}
 
-# Admin/local endpoints require a valid X-DropLAN-Token matching DROPLAN_LOCAL_SECRET
+# Local admin/renderer endpoints require X-DropLAN-Token matching DROPLAN_LOCAL_SECRET
 curl -H "X-DropLAN-Token: $DROPLAN_LOCAL_SECRET" http://127.0.0.1:3000/api/files
-# → {"files": [...]} (returns 401 Unauthorized without valid token or phone session)
+# → {"files": [...]} (401 without valid token or phone session)
 ```
 
 ### Troubleshoot stale processes
 
 ```bash
-# predev automatically checks & politely stops stale DropLAN processes cleanly:
+# predev safely stops only DropLAN-owned processes on 3000/5173 (exits non-zero for foreign PIDs)
 node scripts/free-ports.mjs 3000 5173
 npm run dev
 ```
@@ -105,125 +121,126 @@ npm run dev
 
 ```
 DropLAN/
+├── docs/                       Architecture, API, security model, audit, changelog & roadmap
+├── e2e/                        Playwright E2E tests (Chromium, WebKit, Electron & security)
+├── scripts/                    dev launcher, port guard, clean & version-set tooling
 ├── packages/
-│   ├── electron/         Electron main process, IPC, QR code
+│   ├── types/                  Shared contracts, IPC types & filename/extension safety helpers
+│   ├── server/                 Express 4 + Socket.IO 4 + Multer server & vanilla phone UIs
 │   │   └── src/
-│   │       ├── main.ts   Window, IPC handlers, LAN IP detection, per-launch secret
-│   │       ├── preload.ts contextBridge API exposed to renderer
-│   │       └── security.ts IPC allowlists & main-frame caller authorization
-│   ├── server/           Express API + Socket.IO
+│   │       ├── server.ts       HTTP server, Host/Origin/CORS guards & Socket.IO setup
+│   │       ├── session.ts      PIN, rate limiting, sessions & HMAC-signed device cookies
+│   │       ├── security/       Per-launch secret, Host allowlist & Origin validators
+│   │       ├── middleware/     requireAuth session & local secret middleware
+│   │       ├── routes/         upload, files, push, messages, info
+│   │       ├── store/          fileStore (disk seed + fs.watch), deviceStore, pushStore, messageStore
+│   │       ├── utils/          pathContainment, quarantine, streamFile (O_NOFOLLOW), socketRooms
+│   │       └── browser-ui/     v2.html (default mobile UI), index.html (V1 fallback), auth.html
+│   ├── client/                 React 18 + Vite 5 Electron renderer
 │   │   └── src/
-│   │       ├── server.ts   HTTP server, Host/Origin/CORS guards & Socket.IO setup
-│   │       ├── security/   Per-launch secret, Host allowlist & Origin validators
-│   │       ├── routes/     upload, files, info, health routes
-│   │       ├── store/      In-memory file store
-│   │       └── browser-ui/ Phone web UIs (v2.html default, index.html V1 fallback, auth.html)
-│   ├── client/           React dashboard (inside Electron)
-│   │   └── src/
-│   │       ├── App.tsx       Status + layout
-│   │       ├── components/   QRPanel, FileList, StatusBar
-│   │       └── index.css     All styles
-│   └── types/            Shared TypeScript interfaces
+│   │       ├── components/v2/  V2 Transfers workspace (ActivityFeed, GroupCards, Composer, QR)
+│   │       ├── components/v1/  Frozen V1 classic layout fallback (Settings switcher)
+│   │       ├── hooks/          Shared controller & Transfers feed/grouping selectors
+│   │       ├── stores/         Zustand app, transfer & UI/toast stores
+│   │       └── utils/          fileActions, localAuth, targetResolver, time, url
+│   └── electron/               Electron 27 main process, preload & packaging
 │       └── src/
-│           ├── types.ts    ServerInfo, FileRecord, etc.
-│           └── ipc.ts      IPC channel type definitions
-├── dist/                 Compiled output (git-ignored)
-├── package.json          Root workspace config + scripts
-└── tsconfig.json         TypeScript strict mode (all packages)
+│           ├── main.ts         App lifecycle, server fork, IPC handlers, Settings & PowerSave
+│           ├── fileIpc.ts      fileId resolution, lstat/realpath checks & dangerous-type guard
+│           ├── externalUrl.ts  Main-process http/https URL validation & prompt
+│           ├── preload.ts      contextBridge API + getPathForFile
+│           └── security.ts     IPC allowlists & app:getLocalSecret main-frame guard
+├── dist/                       Compiled build output (git-ignored)
+└── build/                      electron-builder output (.app / .dmg, git-ignored)
 ```
 
 ---
 
 ## 🏗️ Technology Stack
 
-| Layer        | Technology            | Purpose                         |
-| ------------ | --------------------- | ------------------------------- |
-| Desktop      | Electron 27           | Native macOS window             |
-| UI Framework | React 18 + Vite       | Hot-reload React dashboard      |
-| Styling      | Vanilla CSS           | Custom dark-theme design        |
-| State        | Zustand + React Query | Client + server state           |
-| Backend      | Express 4 + Socket.IO | File API + real-time events     |
-| Language     | TypeScript (strict)   | Type safety across all packages |
-| Testing      | Vitest + Playwright   | Unit, integration & E2E suites  |
+| Layer        | Technology                                      | Purpose                                             |
+| ------------ | ----------------------------------------------- | --------------------------------------------------- |
+| Desktop      | Electron 27                                     | Native macOS shell, Finder/Quick Look & Trash       |
+| UI Framework | React 18 + Vite 5                               | Desktop renderer (V2 default + V1 fallback)         |
+| Styling & UI | Vanilla CSS + `lucide-react` + offline webfonts | Custom dark UI (Montserrat + JetBrains Mono)        |
+| State        | Zustand + React Query                           | Desktop UI & server state                           |
+| Backend      | Express 4 + Socket.IO 4 + Multer                | Streaming file/text API & real-time events          |
+| Mobile UI    | Plain HTML / CSS / ES JS                        | Zero-dependency phone UI served directly by Express |
+| Language     | TypeScript (strict)                             | Shared contracts & type safety across workspaces    |
+| Testing      | Vitest + Playwright                             | Unit, integration & cross-browser/Electron E2E      |
 
 ---
 
 ## 🔐 Security Model
 
-DropLAN is designed for **trusted LAN use** (home/office network):
+DropLAN is designed for **trusted local networks** (home / small office). Key protections documented in [docs/SECURITY.md](docs/SECURITY.md) & [docs/AUDIT.md](docs/AUDIT.md):
 
-- **`contextIsolation: true`** — renderer cannot access Node.js APIs directly
-- **`nodeIntegration: false`** — no Node.js in the browser context
-- **IPC allowlist** — only explicitly whitelisted channels (`security.ts`) can be used
-- **`contextBridge`** — the only bridge between renderer and main process
-- **Per-launch local secret (`DROPLAN_LOCAL_SECRET`)** — loopback requests are never trusted on IP alone; Mac admin/renderer routes and Socket.IO `type=renderer` require a 32-byte random secret verified with `crypto.timingSafeEqual`
-- **Strict `Host` allowlist & scoped CORS** — rejects unexpected `Host` headers (`421`, preventing DNS rebinding), removes wildcard `*` CORS, and rejects foreign `Origin` mutations/preflights/handshakes (`403`)
-- **PIN authentication** — phones authenticate via QR (`?c=PIN`) or rate-limited PIN entry receiving an `HttpOnly; SameSite=Lax` `droplan_sess` cookie
+- **Renderer isolation**: `contextIsolation: true`, `nodeIntegration: false`, strict IPC allowlists in [security.ts](packages/electron/src/security.ts), and main-window/main-frame checks on `app:getLocalSecret`.
+- **No bare loopback trust (`F-01`)**: Local admin/renderer endpoints and `type=renderer` sockets require a per-launch 32-byte `DROPLAN_LOCAL_SECRET` verified with SHA-256 `crypto.timingSafeEqual` (fail-closed when unset), strict `Host` header allowlists (`421`), and scoped `Origin`/CORS (`403` on foreign origins, zero `*`).
+- **ID-based file IPCs & macOS quarantine (`F-06`)**: Download-folder IPCs pass `fileId` resolved via localhost `/api/files/:id/location` and re-validated (`lstatSync` + `realpathSync` containment) in main; received uploads get macOS `com.apple.quarantine` (`xattr`) and trigger a native `"This file can run code"` confirmation on **Open** (Quick Look **Preview** and **Reveal in Finder** stay prompt-free).
+- **Symlink & stream hardening (`F-06`, `F-08`)**: `seedFromDisk`/`fs.watch` ignore non-regular files/symlinks via `lstatSync`; downloads/pushes open with `O_RDONLY | O_NOFOLLOW` + `fstat`; chunk uploads validate offsets/bounds (`16 MiB` / `totalSize`), disk headroom, and quotas.
+- **Auth & device approval (`F-04`, `F-05`, `F-09`)**: New installs default to a **6-digit PIN** (live `4`/`6` rotation in Settings), single-use `90s` `?q=<token>` QR codes (`app:refreshQr`, static `?c=PIN` removed), IPv6 `/64` brute-force + global failure lockout/PIN rotation, and default-ON Mac new-device approval (`Allow`/`Deny`/`Block`, per-device `Disconnect`).
+- **Session, CSP & rate limits (`F-09`, `F-11`)**: `droplan_sess` enforces `24h` absolute / `12h` idle TTLs and a `10`-session cap (`HttpOnly; SameSite=Lax; Max-Age=86400`); all 4 phone pages enforce strict SHA-256 CSP & security headers (`nosniff`, `DENY`, `no-referrer`, `no-store`); Socket.IO caps unauthenticated sockets (`5`/src, `20` total, `10s` timeout, `100 KB`); `POST /api/messages` & uploads enforce per-device rate limits; `settings.json` writes with mode `0o600` inside `0o700` `userData`, and packaged logs suppress PINs/secrets/tokens. All untrusted strings render as text only.
 
-> ⚠️ Traffic over the LAN uses plain HTTP/WS. Avoid running on untrusted public networks.
+> ⚠️ LAN traffic runs over plain HTTP/WS. Avoid running DropLAN on untrusted public networks.
 
 ---
 
-## 🗺️ Roadmap
+## 🗺️ Status & Roadmap
 
-### ✅ Done (MVP)
+### ✅ Implemented
 
-- Electron desktop window with macOS native titlebar
-- QR code generated from LAN IP
-- Mobile-friendly browser upload page
-- File streaming to `~/Downloads/DropLAN/`
-- Real-time file list via Socket.IO
-- 51 unit tests, zero TypeScript errors
+- V2 Mac **Transfers** workspace & V2 Phone web UI (**Transfers** + **Mac files**) with live V1 fallback in Settings
+- Resumable chunked uploads (`8 MiB` chunks, `>16 MiB`), drag-and-drop on Mac & tablet, progress/ETA, and multi-file group cards
+- **Send to Phone** push offers (Mac → one or all connected phones, HTTP Range & macOS progress/cancel)
+- Bidirectional **Text & Clipboard** sharing (`<= 64 KB`, one-click Copy & safe external URL prompts)
+- Quick Look **Preview**, native thumbnails, multi-select & batch macOS **Move to Trash**, mDNS discovery, and unsigned `.dmg`/`.app` packaging
 
-### 🔜 Next Up
+### 🔜 Upcoming (see [docs/TODO.md](docs/TODO.md))
 
-- [ ] **File persistence** — SQLite so file list survives server restarts
-- [ ] **Upload progress bar** — real-time % in the phone browser UI
-- [ ] **Production packaging** — `.dmg` installer (no Node.js required)
-- [ ] **Multiple file upload** — batch select and upload
-- [ ] **File preview** — thumbnail for images in the Electron file list
-
-### 💡 Future Ideas
-
-- [ ] mDNS/Bonjour — find DropLAN on network without QR code
-- [ ] Optional password protection
-- [ ] Folder upload (zipped on-the-fly)
-- [ ] Send files back to phone (download from Electron)
-- [ ] Windows / Linux support
+- [ ] **Main-process path grants & Zero-CORS renderer transport** — close raw-path `POST /api/push` residual surface and proxy renderer traffic via IPC
+- [ ] **Native Kotlin Android APK** — background Socket.IO service, NSD discovery & system share-sheet integration (plus persistent paired tokens)
+- [ ] **Request-to-connect approval & device nicknames**
+- [ ] **Auto folder `.zip` compression** before Send to Phone
+- [ ] **Dependency advisory upgrades (`F-10`) & Electron LTS / fuse hardening (`F-07`)**
+- [ ] Windows / Linux builds & local HTTPS exploration
 
 ---
 
 ## 🧪 Testing
 
 ```bash
-# Run all tests (51 total)
-npm test -- --run
-
-# Watch mode
+# Run all Vitest unit & integration tests (39 files, 292 tests)
 npm test
 
-# Single package
-npm test --workspace=packages/server -- --run
-```
+# Watch mode
+npm run test:watch
 
-Tests cover: IPC security, server config, logger, Electron audit, type definitions, React stores, and query client setup.
+# Run Playwright E2E suite (25 tests: mobile Chromium/WebKit, Electron Mac, security)
+npm run test:e2e
+
+# Full offline verification gate (type-check + lint + format + test + build + e2e)
+npm run verify
+```
 
 ---
 
 ## 🐛 Known Issues
 
-| Issue                                                                                                                                                 | Workaround                                  |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
-| Electron Chromium renderer network service can crash on very large transfers (>1GB) via the renderer's DevTools network tab — core upload still works | Avoid loading DevTools during heavy uploads |
-| File list resets on server restart                                                                                                                    | Planned fix: SQLite persistence             |
-| macOS font warning (`CoreText note`) in Electron logs                                                                                                 | Cosmetic only, no impact                    |
+See [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) for the active & resolved list, including:
+
+| Issue                                                                 | Notes / Workaround                                                                          |
+| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `npm run audit:deps` reports transitive runtime advisories            | Tracked for dependency upgrades (`F-10`); `npm run verify` serves as the offline check gate |
+| Text/clipboard history & outgoing push status clear on app restart    | Received files persist on disk (`~/Downloads/DropLAN/` re-seeded at startup) by design      |
+| Unsigned local macOS builds trigger Gatekeeper prompt if moved/copied | Right-click → Open or see [docs/SETUP.md](docs/SETUP.md)                                    |
 
 ---
 
 ## 🤝 Contributing
 
 1. Fork the repo
-2. Run `npm run ci` before committing — catches all type errors, lint, and format issues
+2. Run `npm run verify` (and `npm run ci` once runtime advisories are resolved) before committing
 3. Branch naming: `feature/`, `fix/`, `docs/`
 4. PRs welcome!
 
@@ -235,4 +252,4 @@ MIT — see [LICENSE](LICENSE)
 
 ---
 
-_Built with Electron, React, Express, and TypeScript. Files transferred in testing: photos, videos up to 1.68 GB._
+_Built with Electron, React, Express, Socket.IO, and TypeScript._

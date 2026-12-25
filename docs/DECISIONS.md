@@ -1,22 +1,17 @@
 # Design Decisions
 
-## Authentication: 4-digit PIN + Session Cookie
+## Authentication: 6-digit Default PIN, Single-Use QR, Device Approval & Session Cookie
 
-**Decision**: A random 4-digit PIN is generated at server startup. It is:
+**Decision**: New installs generate a random 6-digit PIN at server startup (live-switchable between `4` and `6` digits in Settings without disconnecting active devices). Phones connect via:
 
-- Shown as large digit boxes in the Electron QR panel
-- Embedded in the QR code URL (`?c=1234`) so scanning auto-authenticates
-- Validated via `POST /api/auth` for manual entry on phones
+- Manual PIN entry (`POST /api/auth`)
+- Single-use QR tokens (`http://{lanIp}:3000/?q={token}`, `24`-byte `base64url`, `90s` TTL, max `5` outstanding) minted via `app:refreshQr`
 
-**Why**: Simple to explain to users. QR scan = zero friction. Manual entry = low friction. No accounts, no passwords.
+When **Require approval for new devices** (default ON) is enabled, newly seen phones receive a `pending` session (`pending.html`) until the Mac approves (**Allow**, **Deny**, or **Block**).
 
-**What was rejected**:
+**Why**: Protects LAN transfers even against passive observation of static QR URLs or guessed 4-digit PINs while keeping approved phones seamless for the rest of the server run.
 
-- _No auth_ — anyone on the local network (café, office) could access and download files. Rejected as a security requirement.
-- _6-digit PIN_ — deemed too much friction for manual entry. Settled on 4 (configurable in a future settings panel).
-- _1-to-1 exclusive sessions_ — overly complex, breaks multi-device use. Shared PIN is simpler and sufficient.
-
-**Session storage**: `HttpOnly; SameSite=Lax` cookie (`droplan_sess`). Token is a 32-byte random hex string stored in an in-memory `Map<token, { deviceId }>`. Invalidated on server restart.
+**Session storage**: `HttpOnly; SameSite=Lax; Max-Age=86400` cookie (`droplan_sess`), 32-byte random hex tokens with `24h` absolute TTL, `12h` idle TTL, max `10` active sessions, and token rotation when a `pending` session becomes `approved`. Invalidated on server restart, **Disconnect**, **Block**, or pending PIN rotation.
 
 ---
 
@@ -62,11 +57,19 @@
 
 ---
 
-## QR Code Embeds PIN
+## QR Code Embeds Short-Lived Single-Use Token (`?q=`)
 
-**Decision**: The QR URL is `http://{lanIp}:3000/?c={PIN}`. Scanning auto-authenticates via server-side cookie set + redirect.
+**Decision**: The QR URL encodes `http://{lanIp}:3000/?q={token}` (`24` random bytes `base64url`, `90s` TTL, consumed on first hit). The V2 sidebar QR panel mints/refreshes tokens on expand (`app:refreshQr`) and every `60s` while expanded, clearing the image on collapse. Static `?c=PIN` URLs were removed.
 
-**Why**: Scanning a QR should be frictionless. The PIN is only needed for devices without a camera. The displayed `lanUrl` in the sidebar is shown without `?c=` to keep it clean for manual copy.
+**Why**: Avoids embedding the reusable PIN in URLs, server logs, or browser history while preserving instant camera login. The displayed `lanUrl` stays completely token-free.
+
+---
+
+## `SameSite=Lax` Cookies & Strict SHA-256 CSP
+
+**Decision**: Continue using `HttpOnly; SameSite=Lax` cookies rather than localStorage tokens, and serve all four phone pages (`auth.html`, `pending.html`, `v2.html`, `index.html`) with strict startup-computed SHA-256 CSP headers (`script-src 'self' 'sha256-...'`, `style-src 'self' 'sha256-...'`, zero `'unsafe-inline'`).
+
+**Why**: `SameSite=Lax` works seamlessly with top-level QR redirects (`GET /?q=token` → `/`) and WebSocket upgrades while blocking cross-site mutations; stripping the remaining inline `onclick`/`style` attributes in `index.html` lets V1 and V2 enforce identical CSP without weakening security.
 
 ---
 
@@ -87,7 +90,7 @@
 **Why**:
 
 - `HttpOnly` — cookie cannot be read or stolen by JavaScript (XSS protection)
-- `SameSite=Lax` — protects state-changing cross-site requests while preserving cookies on top-level QR redirects (`GET /?c=PIN` → `/`) on mobile browsers
+- `SameSite=Lax` — protects state-changing cross-site requests while preserving cookies on top-level QR redirects (`GET /?q=token` → `/`) on mobile browsers
 - Cookies are sent automatically by browsers in both HTTP requests AND in the WebSocket upgrade handshake — no JS plumbing needed to pass the token to socket.io
 
 **What was rejected**:

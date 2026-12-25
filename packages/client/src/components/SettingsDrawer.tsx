@@ -8,7 +8,7 @@
  */
 
 import { useEffect, useState, useCallback } from 'react';
-import { Bell, Check, X } from 'lucide-react';
+import { Check, X } from 'lucide-react';
 import type { AppSettings, ToastPosition, UiVersion } from '@droplan/types';
 
 interface Props {
@@ -145,17 +145,41 @@ export function SettingsDrawer({ open, onClose, onSettingsChange }: Props): JSX.
               </div>
             </section>
 
-            {/* ── PIN mode ─────────────────────────────────────── */}
+            {/* ── PIN & device approval ────────────────────────── */}
             <section className="settings-section">
               <h3 className="settings-section-title">Security</h3>
+
+              <div className="settings-row">
+                <div className="settings-row-label">
+                  <span className="settings-label-text">Require approval for new devices</span>
+                  <span className="settings-label-hint">
+                    Ask for permission on this Mac when a new device enters the PIN or scans the QR
+                    code
+                  </span>
+                </div>
+                <label className="settings-toggle" aria-label="Require approval for new devices">
+                  <input
+                    id="settings-require-approval"
+                    type="checkbox"
+                    checked={settings.requireApproval !== false}
+                    onChange={(e) => void save({ requireApproval: e.target.checked })}
+                    disabled={saving}
+                  />
+                  <span className="settings-toggle-track">
+                    <span className="settings-toggle-thumb" />
+                  </span>
+                </label>
+              </div>
 
               <div className="settings-row settings-row--column">
                 <div className="settings-row-label">
                   <span className="settings-label-text">Connection PIN</span>
-                  <span className="settings-label-hint">Changes take effect on next restart</span>
+                  <span className="settings-label-hint">
+                    Applies immediately with a new PIN; connected devices stay active
+                  </span>
                 </div>
                 <div className="settings-pin-options" role="radiogroup" aria-label="PIN length">
-                  {([4, 6, 0] as const).map((len) => (
+                  {([6, 4] as const).map((len) => (
                     <label
                       key={len}
                       className={`settings-pin-option ${settings.pinLength === len ? 'settings-pin-option--active' : ''}`}
@@ -168,36 +192,13 @@ export function SettingsDrawer({ open, onClose, onSettingsChange }: Props): JSX.
                         onChange={() => void save({ pinLength: len })}
                         disabled={saving}
                       />
-                      {len === 0 ? (
-                        <span>
-                          <strong>No PIN</strong>
-                          <small>Request-to-connect</small>
-                        </span>
-                      ) : (
-                        <span>
-                          <strong>{len}-digit</strong>
-                          <small>{len === 4 ? 'Default' : 'More secure'}</small>
-                        </span>
-                      )}
+                      <span>
+                        <strong>{len}-digit</strong>
+                        <small>{len === 6 ? 'Default · More secure' : 'Compact'}</small>
+                      </span>
                     </label>
                   ))}
                 </div>
-
-                {settings.pinLength === 0 && (
-                  <div className="settings-pin-notice">
-                    <span className="settings-pin-notice-icon">
-                      <Bell size={16} strokeWidth={2} />
-                    </span>
-                    <span>
-                      In request-to-connect mode, phones must send a join request that you approve
-                      from the DropLAN window.
-                      <br />
-                      <em>
-                        Planned for a future release — 4-digit PIN remains active until available.
-                      </em>
-                    </span>
-                  </div>
-                )}
               </div>
             </section>
 

@@ -11,63 +11,44 @@ Loopback requests (`127.0.0.1` / `::1`) without a valid `X-DropLAN-Token` receiv
 
 ### `GET /api/health`
 
-Health check. Returns 200 when server is ready.
+Minimal unauthenticated health check. Returns 200 when server is ready.
 
 ```json
-{ "status": "ok", "timestamp": "2026-06-27T10:00:00.000Z" }
+{ "status": "ok" }
 ```
-
-### `GET /api/status`
-
-```json
-{ "status": "running", "port": 3000, "version": "0.1.0" }
-```
-
-### `GET /api/session-code`
-
-Returns the session PIN. **Localhost + `X-DropLAN-Token` only** — returns `401` on loopback without the secret, `403` off-loopback.
-
-```json
-{ "code": "4753" }
-```
-
-### `POST /api/auth`
 
 ### `GET /api/auth/config`
 
-Returns `{ "pinLength": 4 }` (or `6`) so the phone PIN page renders the configured number of digit inputs.
+Returns `{ "pinLength": 6 }` (or `4`) so the phone auth page renders the active digit count.
 
 ### `POST /api/auth`
 
-Authenticate with the PIN. Sets `droplan_sess` + `droplan_device` cookies on success. Rate-limited per IP (5 failures → exponential lockout with `429` + `Retry-After`).
+Authenticate with the 4- or 6-digit PIN. Protected by per-source (`5` failures → `30s..15m`) and global (`>20` failures/10m → `60s..15m` global lockout; `>=50`/1h → PIN rotation) brute-force protection. Blocked devices/source `/64`s receive `403`.
 
-**Request body:**
+**Request body:** `{ "code": "475392" }`
 
-```json
-{ "code": "4753" }
-```
+- When **Require approval** is ON and the device has not been approved this run: sets a `pending` `droplan_sess` cookie, emits `device:pending` to `'renderer'`, and returns `202` `{ "ok": true, "pending": true }` (capped at `3` concurrent pending requests globally and `1` per `30s` per source → `429`).
+- When **Require approval** is OFF or device already approved: returns `200` `{ "ok": true }` with an `approved` session cookie (`Max-Age=86400`).
 
-**Success (200):**
+### `GET /api/auth/pending` & `POST /api/auth/pending/cancel`
 
-```json
-{ "ok": true }
-```
+Pending phone status poll and cancellation using the `pending` session cookie.
 
-**Failure (401 / 429):**
-
-```json
-{ "error": "Invalid code" }
-```
-
-### `GET /api/info`
-
-```json
-{ "hostname": "Shivs-MacBook", "appVersion": "0.1.0" }
-```
+- `GET /api/auth/pending`: returns `{ "status": "pending", "expiresAt": "..." }` (`60s` TTL), `{ "status": "denied" | "expired" | "cancelled" }`, or `{ "status": "approved" }` (once approved by Mac, sets a freshly **rotated** `approved` `droplan_sess` cookie).
+- `POST /api/auth/pending/cancel`: cancels own pending request, clears session cookie, and notifies `'renderer'`.
 
 ---
 
 ## Protected Endpoints 🔒
+
+_Requires an **approved** `droplan_sess` cookie (`pending` sessions receive `403 { "pending": true }`) or loopback + valid `X-DropLAN-Token`._
+
+### `GET /api/status` & `GET /api/info`
+
+Moved behind authentication (`requireAuth`) so unauthenticated LAN/browser probes cannot enumerate Mac hostname or app version before login.
+
+- `GET /api/status`: `{ "status": "running", "port": 3000, "version": "0.16.1" }`
+- `GET /api/info`: `{ "hostname": "Shivs-MacBook", "appVersion": "0.16.1" }`
 
 ### `GET /api/files`
 
@@ -114,7 +95,7 @@ Remove file from registry and disk (**localhost + `X-DropLAN-Token` only** — `
 Upload one or more files (multipart field `files`, max 50 files, 500 GB per file) or resumable binary chunks (`<= 16 MiB` per chunk, `0 <= offset < totalSize` or `offset === 0` for empty files):
 
 - Rejects chunks exceeding `min(totalSize - offset, 16 MiB)` immediately with `413` (`CHUNK_TOO_LARGE`) without corrupting prior verified chunks; malformed/negative/out-of-range offsets return `400`.
-- Enforces `statfsSync` free-space pre-checks (`free >= totalSize + max(1 GiB, 5% of volume) + reservedBytesByOtherSessions`) returning `507` (`"Not enough free space on the Mac"`, `code: 'INSUFFICIENT_STORAGE'`) and quotas (`8` active chunk sessions / `64 GiB` pending per device, `32` total sessions → `429`).
+- Enforces `statfsSync` free-space pre-checks (`free >= totalSize + max(1 GiB, 5% of volume) + reservedBytesByOtherSessions`) returning `507` (`"Not enough free space on the Mac"`, `code: 'INSUFFICIENT_STORAGE'`), upload initiation rate limit (`60/min` per device → `429`), and quotas (`8` active chunk sessions / `64 GiB` pending per device, `32` total sessions → `429`).
 - Applies macOS `com.apple.quarantine` (`0081;<hex>;DropLAN;`) on received files at completion and sanitizes names via `sanitizeFileName` (NFC, control/bidi strip, `255` UTF-8 byte cap).
 
 **Success (200):**
@@ -176,7 +157,7 @@ Return newest-first message history (bounded to 100 items, cleared on restart). 
 
 ### `POST /api/messages`
 
-Send a text or clipboard message (max 64 KB UTF-8, non-empty).
+Send a text or clipboard message (max 64 KB UTF-8, non-empty). Authenticated remote phones are rate-limited to `30/min` per device (`429` + `Retry-After`).
 
 **Request body:**
 
@@ -197,13 +178,42 @@ Clear in-memory message history (**localhost + `X-DropLAN-Token` only** — `401
 
 ### `GET /`
 
-- With `?c={PIN}` and valid PIN → sets session cookie + redirects to `/`
-- With valid session cookie → serves `browser-ui/index.html` (upload page)
-- No session → serves `browser-ui/auth.html` (PIN entry)
+- With `?q={token}` and valid unconsumed `90s` QR token → consumes token, creates `approved` or `pending` session cookie (unless blocked), and redirects `302` to `/` (static `?c=PIN` URLs are no longer honored)
+- With valid **approved** session cookie → serves `v2.html` (or `index.html` when `ui=v1`), with strict SHA-256 CSP & `Cache-Control: no-store`
+- With valid **pending** session cookie → serves `pending.html` (`"Waiting for approval on your Mac"`)
+- No valid session → serves `auth.html` (PIN entry)
 
 ---
 
 ## Admin Endpoints (Localhost + `X-DropLAN-Token` Only)
+
+### `GET /api/session-code`
+
+Returns `{ "code": "..." }` for the active 4- or 6-digit PIN (`401` on loopback without secret, `403` off-loopback).
+
+### `GET /api/devices/pending`
+
+Lists active unapproved phone requests waiting on the Mac (`{ "pending": PendingApprovalRequest[] }`).
+
+### `POST /api/devices/:id/approve` · `deny` · `block` · `disconnect`
+
+Manage device admission & live session revocation:
+
+- `/approve`: approves device for this server run and rotates the pending session token.
+- `/deny`: denies request and deletes its pending session.
+- `/block`: blocks the `deviceId` and normalized source `/64` for the server run and closes any active sockets (`session:expired`).
+- `/disconnect`: revokes sessions + prior approval for `:id`, emits `session:expired`, and disconnects active device sockets.
+
+### `POST /api/admin/qr`
+
+Mints a single-use `24`-byte `base64url` QR token valid for `90s` (`{ "token", "expiresAt" }`, max `5` outstanding).
+
+### `POST /api/admin/pin-length` & `POST /api/admin/require-approval`
+
+Live security controls (no server restart):
+
+- `POST /api/admin/pin-length`: `{ "pinLength": 4 | 6 }` — switches PIN length, rotates PIN, invalidates QR tokens, keeps approved sessions, and emits `session:pin-changed`.
+- `POST /api/admin/require-approval`: `{ "requireApproval": boolean }` — toggles whether new phones require Mac approval.
 
 ### `POST /api/push`
 
@@ -265,22 +275,27 @@ Read or switch active phone browser interface (`'v1'` → `index.html`, `'v2'` �
 
 ### Server → Client
 
-| Event                | Payload                                                                                             | Description                                                           |
-| -------------------- | --------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
-| `file:received`      | `{ id, name, size, receivedAt }` (+ `deviceId`, `deviceName`, `diskPath` to `'renderer'` room only) | New file uploaded by phone (attribution stripped for `'phones-auth'`) |
-| `file:removed`       | `{ id }`                                                                                            | File deleted from disk                                                |
-| `files:reset`        | `{ files[] }`                                                                                       | Download folder changed — full file list reset                        |
-| `server:connections` | `{ count, devices[] }`                                                                              | Phone connection count changed                                        |
-| `upload:progress`    | `{ uploadId, filename, pct, received, total }`                                                      | Upload progress update                                                |
-| `upload:error`       | `{ message, code }`                                                                                 | Upload failed server-side (disk full, permission denied, etc.)        |
-| `file:push`          | `{ token, name, size, createdAt, expiresAt, downloadUrl }`                                          | Mac pushed a file to this phone (or `'all'`)                          |
-| `push:progress`      | `{ token, name, pct, sent, total, deviceId, deviceName }`                                           | Mac → phone download streaming progress (1s throttled)                |
-| `push:status`        | `{ token, status, deviceId, deviceName }`                                                           | Push state update (`'downloaded'` or `'waiting'` on abort)            |
-| `push:cancelled`     | `{ token }`                                                                                         | Mac cancelled an active push offer                                    |
-| `message:received`   | `{ id, text, sender, deviceId, deviceName, targetDeviceId, createdAt }`                             | New text/clipboard message routed to target + renderer                |
-| `messages:cleared`   | `{}`                                                                                                | Message history cleared from localhost                                |
-| `server:stopping`    | `{}`                                                                                                | Server about to shut down                                             |
+| Event                     | Payload                                                                                             | Description                                                            |
+| ------------------------- | --------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| `file:received`           | `{ id, name, size, receivedAt }` (+ `deviceId`, `deviceName`, `diskPath` to `'renderer'` room only) | New file uploaded by phone (attribution stripped for `'phones-auth'`)  |
+| `file:removed`            | `{ id }`                                                                                            | File deleted from disk                                                 |
+| `files:reset`             | `{ files[] }`                                                                                       | Download folder changed — full file list reset                         |
+| `server:connections`      | `{ count, devices[] }`                                                                              | Phone connection count changed                                         |
+| `upload:progress`         | `{ uploadId, filename, pct, received, total }`                                                      | Upload progress update                                                 |
+| `upload:error`            | `{ message, code }`                                                                                 | Upload failed server-side (disk full, permission denied, etc.)         |
+| `file:push`               | `{ token, name, size, createdAt, expiresAt, downloadUrl }`                                          | Mac pushed a file to this phone (or `'all'`)                           |
+| `push:progress`           | `{ token, name, pct, sent, total, deviceId, deviceName }`                                           | Mac → phone download streaming progress (1s throttled)                 |
+| `push:status`             | `{ token, status, deviceId, deviceName }`                                                           | Push state update (`'downloaded'` or `'waiting'` on abort)             |
+| `push:cancelled`          | `{ token }`                                                                                         | Mac cancelled an active push offer                                     |
+| `message:received`        | `{ id, text, sender, deviceId, deviceName, targetDeviceId, createdAt }`                             | New text/clipboard message routed to target + renderer                 |
+| `messages:cleared`        | `{}`                                                                                                | Message history cleared from localhost                                 |
+| `device:pending`          | `{ id, deviceId, deviceName, sourceIp, createdAt, expiresAt }`                                      | New device waiting for Mac approval (`'renderer'` room only)           |
+| `device:pending:resolved` | `{ id, status }`                                                                                    | Pending request approved, denied, cancelled, or expired (`'renderer'`) |
+| `session:pin-changed`     | `{ reason }`                                                                                        | Active PIN rotated (`'brute_force'` or `'settings'`, `'renderer'`)     |
+| `session:expired`         | `{ reason, message? }`                                                                              | Sent to a disconnected/blocked phone before socket teardown            |
+| `auth:pending`            | `{ status: 403, pending: true }`                                                                    | Sent to pending phone sockets (no room memberships)                    |
+| `server:stopping`         | `{}`                                                                                                | Server about to shut down                                              |
 
-### Auth
+### Auth & Limits
 
-All Socket.IO handshakes enforce `Host` and `Origin` validation via `createSocketAllowRequest`. Phone sockets must have a valid `droplan_sess` cookie in the WebSocket upgrade request headers. Renderer sockets must send `query: { type: 'renderer' }`, connect from loopback, and pass `auth: { token }` matching `DROPLAN_LOCAL_SECRET`.
+All Socket.IO handshakes enforce `Host` and `Origin` validation via `createSocketAllowRequest` and cap payloads via `maxHttpBufferSize: 100 KB`. Approved phone sockets join `'phones-auth'` and register in `deviceStore`. Unauthenticated and `pending` phone sockets receive zero rooms, are capped at `5` per normalized source address and `20` total (`429` above cap), and auto-disconnect after `10s` if not approved. Renderer sockets must send `query: { type: 'renderer' }`, connect from loopback, and pass `auth: { token }` matching `DROPLAN_LOCAL_SECRET`.

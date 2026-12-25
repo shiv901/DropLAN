@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { openPhoneViaQrWithApproval } from './helpers/auth';
 import { randomBytes } from 'crypto';
 import { spawn, type ChildProcess } from 'child_process';
 import { rmSync, writeFileSync } from 'fs';
@@ -118,8 +119,7 @@ async function pushFilesFromMac(
 
 async function openAuthenticatedPhone(page: Page): Promise<void> {
   const h = getHarness();
-  await page.goto(`${h.baseUrl}/?c=${h.pin}`);
-  await expect(page.locator('#conn-text')).toHaveText('Online');
+  await openPhoneViaQrWithApproval(page, h.baseUrl, h.localSecret);
 }
 
 test.describe('Phone v2.html Push & Upload Collapsible Groups', () => {

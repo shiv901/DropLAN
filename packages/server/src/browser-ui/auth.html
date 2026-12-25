@@ -236,11 +236,13 @@
       <h1>DropLAN</h1>
       <p class="subtitle">Enter the PIN to connect to your Mac</p>
 
-      <div class="pin-row" id="pinRow" role="group" aria-label="Connection PIN">
+      <div class="pin-row pin-row--6" id="pinRow" role="group" aria-label="Connection PIN">
         <input class="pin-box" id="p0" type="tel" inputmode="numeric" pattern="[0-9]*" maxlength="1" autocomplete="one-time-code" aria-label="PIN digit 1" />
         <input class="pin-box" id="p1" type="tel" inputmode="numeric" pattern="[0-9]*" maxlength="1" autocomplete="off" aria-label="PIN digit 2" />
         <input class="pin-box" id="p2" type="tel" inputmode="numeric" pattern="[0-9]*" maxlength="1" autocomplete="off" aria-label="PIN digit 3" />
         <input class="pin-box" id="p3" type="tel" inputmode="numeric" pattern="[0-9]*" maxlength="1" autocomplete="off" aria-label="PIN digit 4" />
+        <input class="pin-box" id="p4" type="tel" inputmode="numeric" pattern="[0-9]*" maxlength="1" autocomplete="off" aria-label="PIN digit 5" />
+        <input class="pin-box" id="p5" type="tel" inputmode="numeric" pattern="[0-9]*" maxlength="1" autocomplete="off" aria-label="PIN digit 6" />
       </div>
 
       <p class="status-msg" id="statusMsg" role="alert" aria-live="polite"></p>
@@ -268,7 +270,7 @@
         const successOverlay = document.getElementById('successOverlay');
 
         let boxes = Array.from(document.querySelectorAll('.pin-box'));
-        let pinLength = 4;
+        let pinLength = 6;
         let submitting = false;
         let lockoutUntil = 0;
         let lockoutTimer = null;
@@ -354,6 +356,11 @@
             });
 
             if (res.ok) {
+              const okData = await res.json().catch(() => ({}));
+              if (okData && okData.pending) {
+                window.location.href = '/';
+                return;
+              }
               successOverlay.classList.add('visible');
               successOverlay.setAttribute('aria-hidden', 'false');
               setTimeout(() => { window.location.href = '/'; }, 500);
@@ -450,7 +457,7 @@
           boxes = Array.from(pinRow.querySelectorAll('.pin-box'));
           wireBoxes();
           syncControlState();
-          setTimeout(() => { if (boxes[0] && !boxes[0].disabled) boxes[0].focus(); }, 80);
+          if (boxes[0] && !boxes[0].disabled) boxes[0].focus();
         }
 
         submitBtn.addEventListener('click', () => { void submit(); });
@@ -460,11 +467,15 @@
         fetch('/api/auth/config')
           .then((r) => (r.ok ? r.json() : null))
           .then((cfg) => {
-            if (cfg && cfg.pinLength === 6) renderBoxes(6);
+            if (cfg && (cfg.pinLength === 4 || cfg.pinLength === 6) && cfg.pinLength !== pinLength) {
+              renderBoxes(cfg.pinLength);
+            }
           })
           .catch(() => {});
 
-        setTimeout(() => { if (boxes[0] && !boxes[0].disabled) boxes[0].focus(); }, 80);
+        if (boxes[0] && !boxes[0].disabled && !boxes.some((b) => b.value)) {
+          boxes[0].focus();
+        }
       })();
     </script>
   </body>

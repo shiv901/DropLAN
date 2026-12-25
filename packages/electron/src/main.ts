@@ -23,12 +23,21 @@ import { basename, extname, join } from 'path';
 import { get as httpGet } from 'http';
 import { randomBytes } from 'crypto';
 import { networkInterfaces, hostname, homedir } from 'os';
-import { readFileSync, writeFileSync, mkdirSync, realpathSync, statSync, existsSync } from 'fs';
+import {
+  readFileSync,
+  writeFileSync,
+  mkdirSync,
+  chmodSync,
+  realpathSync,
+  statSync,
+  existsSync,
+} from 'fs';
 import { pathToFileURL } from 'url';
 import QRCode from 'qrcode';
 import type { ServerStatusMessage, ServerInfo, AppSettings } from '@droplan/types';
 import { openSafeExternalUrl } from './externalUrl';
 import { isAuthorizedLocalSecretCaller } from './security';
+import { syncSettingsToServer } from './settingsSync';
 import {
   openValidatedFileById,
   previewValidatedFileById,
@@ -120,7 +129,8 @@ function getExpectedClientFilePath(): string {
 const DEFAULT_SETTINGS: AppSettings = {
   downloadFolder: join(homedir(), 'Downloads', 'DropLAN'),
   launchAtLogin: false,
-  pinLength: 4,
+  pinLength: 6,
+  requireApproval: true,
   uiVersion: 'v2',
   toastPosition: 'top-right',
 };
@@ -129,11 +139,31 @@ function settingsPath(): string {
   return join(app.getPath('userData'), 'settings.json');
 }
 
+function tightenSettingsPermissions(): void {
+  try {
+    const dir = app.getPath('userData');
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    chmodSync(dir, 0o700);
+    const file = settingsPath();
+    if (existsSync(file)) {
+      chmodSync(file, 0o600);
+    }
+  } catch {
+    // Ignore permission errors on filesystems without POSIX modes
+  }
+}
+
 function loadSettings(): AppSettings {
+  tightenSettingsPermissions();
   try {
     const raw = readFileSync(settingsPath(), 'utf-8');
     const parsed = JSON.parse(raw) as Partial<AppSettings>;
-    return { ...DEFAULT_SETTINGS, ...parsed };
+    return {
+      ...DEFAULT_SETTINGS,
+      ...parsed,
+      pinLength: parsed.pinLength === 4 ? 4 : 6,
+      requireApproval: parsed.requireApproval !== false,
+    };
   } catch {
     return { ...DEFAULT_SETTINGS };
   }
@@ -143,8 +173,12 @@ function saveSettings(patch: Partial<AppSettings>): AppSettings {
   const current = loadSettings();
   const next: AppSettings = { ...current, ...patch };
   try {
-    mkdirSync(app.getPath('userData'), { recursive: true });
-    writeFileSync(settingsPath(), JSON.stringify(next, null, 2), 'utf-8');
+    const dir = app.getPath('userData');
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    chmodSync(dir, 0o700);
+    const file = settingsPath();
+    writeFileSync(file, JSON.stringify(next, null, 2), { encoding: 'utf-8', mode: 0o600 });
+    chmodSync(file, 0o600);
   } catch (err) {
     console.error('[electron] Failed to save settings:', err);
   }
@@ -310,29 +344,96 @@ function setupIpcHandlers(): void {
     };
   });
 
-  // Server info including QR code as data URL (recomputed dynamically for Wi-Fi changes)
-  ipcMain.handle('app:getServerInfo', async (): Promise<ServerInfo> => {
+  let devSettingsSynced = false;
+
+  async function ensureServerSettingsSynced(settings: AppSettings): Promise<void> {
+    const targetPinLength: 4 | 6 = settings.pinLength === 4 ? 4 : 6;
+    let needsSync = Boolean(process.env['VITE_DEV_SERVER_URL']) && !devSettingsSynced;
+    if (!needsSync) {
+      try {
+        const cfgRes = await fetch(`http://127.0.0.1:${SERVER_PORT}/api/auth/config`);
+        if (cfgRes.ok) {
+          const cfg = (await cfgRes.json()) as { pinLength?: number };
+          if (cfg.pinLength !== targetPinLength) {
+            needsSync = true;
+          }
+        }
+      } catch {
+        // Server not ready yet
+      }
+    }
+    if (!needsSync) return;
+    const ok = await syncSettingsToServer(settings, {
+      serverPort: SERVER_PORT,
+      localSecret: LOCAL_SECRET,
+    });
+    if (ok) {
+      devSettingsSynced = true;
+    }
+  }
+
+  async function buildServerInfo(mintQr: boolean): Promise<ServerInfo> {
     const settings = loadSettings();
+    await ensureServerSettingsSynced(settings);
     const currentLanUrl = `http://${getLanIp()}:${SERVER_PORT}`;
     const sessionCode = await fetchSessionCode();
-    // Never generate a QR code without a valid session PIN
-    const qrDataUrl = sessionCode
-      ? await QRCode.toDataURL(`${currentLanUrl}?c=${sessionCode}`, {
-          width: 200,
-          margin: 2,
-          color: { dark: '#ffffff', light: '#00000000' },
-        })
-      : '';
+    let qrDataUrl = '';
+    let qrExpiresAt: string | undefined;
+
+    // Mint single-use ?q= token via local-secret-gated server route; never embed PIN in URL
+    if (sessionCode && mintQr) {
+      try {
+        const res = await fetch(`http://127.0.0.1:${SERVER_PORT}/api/admin/qr`, {
+          method: 'POST',
+          headers: { 'x-droplan-token': LOCAL_SECRET },
+        });
+        if (res.ok) {
+          const data = (await res.json()) as { token?: string; expiresAt?: string };
+          if (data.token) {
+            qrExpiresAt = data.expiresAt;
+            qrDataUrl = await QRCode.toDataURL(
+              `${currentLanUrl}/?q=${encodeURIComponent(data.token)}`,
+              {
+                width: 200,
+                margin: 2,
+                color: { dark: '#ffffff', light: '#00000000' },
+              }
+            );
+          }
+        }
+      } catch {
+        // Server may not be ready yet
+      }
+    }
     const mdnsUrl = `http://${hostname()}.local:${SERVER_PORT}`;
     return {
       port: SERVER_PORT,
-      lanUrl: currentLanUrl, // clean URL shown in sidebar (without PIN)
-      qrDataUrl, // QR encodes lanUrl + ?c=PIN
+      lanUrl: currentLanUrl, // clean URL shown in sidebar (never includes token or PIN)
+      qrDataUrl,
+      ...(qrExpiresAt ? { qrExpiresAt } : {}),
       hostname: hostname(),
       sessionCode,
       mdnsUrl,
       downloadFolder: settings.downloadFolder,
     };
+  }
+
+  // Server info including QR code as data URL (recomputed dynamically for Wi-Fi changes)
+  ipcMain.handle('app:getServerInfo', async (): Promise<ServerInfo> => {
+    return buildServerInfo(true);
+  });
+
+  // Explicit QR refresh channel for collapsible QR panel expand & 60s rotation
+  ipcMain.handle('app:refreshQr', async (): Promise<ServerInfo> => {
+    return buildServerInfo(true);
+  });
+
+  ipcMain.handle('app:focusWindow', (): void => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
+    }
   });
 
   ipcMain.handle('app:quit', () => {
@@ -647,12 +748,29 @@ function setupIpcHandlers(): void {
     });
   });
 
-  // Show a native macOS notification (called by renderer on file:received)
-  ipcMain.handle('app:notify', (_event, { title, body }: { title: string; body: string }) => {
-    if (ElectronNotification.isSupported()) {
-      new ElectronNotification({ title, body, silent: false }).show();
+  // Show a native macOS notification (called by renderer on file:received / approval)
+  ipcMain.handle(
+    'app:notify',
+    (
+      _event,
+      { title, body, openApproval }: { title: string; body: string; openApproval?: boolean }
+    ) => {
+      if (ElectronNotification.isSupported()) {
+        const notif = new ElectronNotification({ title, body, silent: false });
+        if (openApproval) {
+          notif.on('click', () => {
+            if (mainWindow && !mainWindow.isDestroyed()) {
+              if (mainWindow.isMinimized()) mainWindow.restore();
+              mainWindow.show();
+              mainWindow.focus();
+              mainWindow.webContents.send('notification:open-approval', {});
+            }
+          });
+        }
+        notif.show();
+      }
     }
-  });
+  );
 
   // Update the Dock icon badge (file count). Empty string clears the badge.
   ipcMain.handle('app:setDockBadge', (_event, label: string) => {
@@ -715,6 +833,38 @@ function setupIpcHandlers(): void {
         }
       }
 
+      // Apply PIN length change immediately — rotates server PIN without disconnecting active sessions
+      if ('pinLength' in patch && (patch.pinLength === 4 || patch.pinLength === 6)) {
+        try {
+          await fetch(`http://127.0.0.1:${SERVER_PORT}/api/admin/pin-length`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-droplan-token': LOCAL_SECRET,
+            },
+            body: JSON.stringify({ pinLength: next.pinLength }),
+          });
+        } catch {
+          // Server may not be running yet — picked up on next start
+        }
+      }
+
+      // Apply device approval toggle immediately
+      if ('requireApproval' in patch && typeof patch.requireApproval === 'boolean') {
+        try {
+          await fetch(`http://127.0.0.1:${SERVER_PORT}/api/admin/require-approval`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-droplan-token': LOCAL_SECRET,
+            },
+            body: JSON.stringify({ requireApproval: next.requireApproval }),
+          });
+        } catch {
+          // Server may not be running yet — synced when server starts
+        }
+      }
+
       return next;
     }
   );
@@ -772,7 +922,8 @@ async function startProductionServer(): Promise<void> {
       ...process.env,
       PORT: String(SERVER_PORT),
       DOWNLOAD_FOLDER: settings.downloadFolder,
-      PIN_LENGTH: String(settings.pinLength),
+      PIN_LENGTH: String(settings.pinLength === 4 ? 4 : 6),
+      REQUIRE_APPROVAL: String(settings.requireApproval !== false),
       UI_VERSION: settings.uiVersion,
       DROPLAN_APP_VERSION: app.getVersion(),
       DROPLAN_LOCAL_SECRET: LOCAL_SECRET,
@@ -804,9 +955,15 @@ function setupEventHandlers(): void {
     setPowerSaveMode('sharing');
     setupIpcHandlers();
     const startup = async () => {
-      // In production (no Vite URL), start the Express server via utilityProcess
+      // In production (no Vite URL), start the Express server via utilityProcess;
+      // in dev mode, wait briefly for the external server and sync persisted settings before opening UI.
       if (!process.env['VITE_DEV_SERVER_URL']) {
         await startProductionServer();
+      } else if (await waitForUrl(`http://127.0.0.1:${SERVER_PORT}/api/health`, 10_000)) {
+        await syncSettingsToServer(loadSettings(), {
+          serverPort: SERVER_PORT,
+          localSecret: LOCAL_SECRET,
+        });
       }
       await createWindow();
     };

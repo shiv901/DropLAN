@@ -21,7 +21,11 @@ export function QRPanel({ connectedDevices = 0 }: Props): JSX.Element {
       const result = (await window.electron?.invoke('app:getServerInfo')) as ServerInfo | undefined;
       if (result?.qrDataUrl && result?.sessionCode) {
         setInfo((prev) =>
-          prev?.lanUrl === result.lanUrl && prev?.sessionCode === result.sessionCode ? prev : result
+          prev?.lanUrl === result.lanUrl &&
+          prev?.sessionCode === result.sessionCode &&
+          prev?.qrDataUrl === result.qrDataUrl
+            ? prev
+            : result
         );
         setError(false);
         return true;
@@ -57,9 +61,13 @@ export function QRPanel({ connectedDevices = 0 }: Props): JSX.Element {
     };
     window.addEventListener('focus', onNetworkOrFocus);
     window.addEventListener('online', onNetworkOrFocus);
+    const refreshTimer = setInterval(() => {
+      void refreshInfo();
+    }, 60_000);
 
     return () => {
       cancelled = true;
+      clearInterval(refreshTimer);
       window.removeEventListener('focus', onNetworkOrFocus);
       window.removeEventListener('online', onNetworkOrFocus);
     };

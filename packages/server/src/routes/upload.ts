@@ -37,6 +37,11 @@ import { AUTH_PHONES_ROOM, RENDERER_ROOM, emitToRooms } from '../utils/socketRoo
 import { isAuthorizedLocalRequest } from '../security/localAccess.js';
 import { resolveCookieDeviceId } from '../session.js';
 import { applyMacQuarantine } from '../utils/quarantine.js';
+import {
+  createSlidingRateLimiter,
+  UPLOAD_INIT_RATE_LIMIT_MAX,
+  UPLOAD_INIT_RATE_LIMIT_WINDOW_MS,
+} from '../utils/rateLimit.js';
 import { logger } from '../logger.js';
 import type { Server as SocketIOServer } from 'socket.io';
 
@@ -65,8 +70,11 @@ export interface UploadRouterOptions {
   sweepIntervalMs?: number;
 }
 
-function resolveUploadAttribution(req: Request): { deviceId?: string; deviceName?: string } {
-  const deviceId = resolveCookieDeviceId(req.headers.cookie);
+function resolveUploadAttribution(
+  req: Request,
+  now = Date.now()
+): { deviceId?: string; deviceName?: string } {
+  const deviceId = resolveCookieDeviceId(req.headers.cookie, now);
   if (!deviceId) return {};
   const known = getDevice(deviceId);
   const uaHeader = req.headers['user-agent'];
@@ -111,9 +119,9 @@ interface ChunkSession {
   lastActivityAt: number;
 }
 
-function isChunkOwner(req: Request, session: ChunkSession): boolean {
+function isChunkOwner(req: Request, session: ChunkSession, now = Date.now()): boolean {
   if (isAuthorizedLocalRequest(req) || !session.ownerDeviceId) return true;
-  return resolveCookieDeviceId(req.headers.cookie) === session.ownerDeviceId;
+  return resolveCookieDeviceId(req.headers.cookie, now) === session.ownerDeviceId;
 }
 
 const chunkSessions = new Map<string, ChunkSession>();
@@ -352,6 +360,11 @@ export function createUploadRouter(io: SocketIOServer, options: UploadRouterOpti
   const statfsFn = options.statfs ?? ((p: string) => statfsSync(p));
   const nowFn = options.now ?? (() => Date.now());
   const quarantineFn = options.quarantineFn ?? ((p: string) => applyMacQuarantine(p));
+  const uploadInitLimiter = createSlidingRateLimiter({
+    maxRequests: UPLOAD_INIT_RATE_LIMIT_MAX,
+    windowMs: UPLOAD_INIT_RATE_LIMIT_WINDOW_MS,
+    now: nowFn,
+  });
 
   const sweepTimer = setInterval(
     () => pruneIdleChunkSessions(nowFn()),
@@ -373,7 +386,20 @@ export function createUploadRouter(io: SocketIOServer, options: UploadRouterOpti
   router.post(
     '/upload',
     (req: Request, res: Response, next: NextFunction) => {
-      pruneIdleChunkSessions(nowFn());
+      const now = nowFn();
+      pruneIdleChunkSessions(now);
+      if (!isAuthorizedLocalRequest(req)) {
+        const callerDeviceId = resolveCookieDeviceId(req.headers.cookie, now) ?? 'unknown';
+        const rate = uploadInitLimiter.consume(callerDeviceId, now);
+        if (!rate.allowed) {
+          res.setHeader('Retry-After', String(rate.retryAfterSec));
+          res.status(429).json({
+            error: 'Too many uploads started — try again shortly',
+            retryAfter: rate.retryAfterSec,
+          });
+          return;
+        }
+      }
       const contentLenHeader = req.headers['content-length'];
       if (contentLenHeader !== undefined) {
         const lenStr = Array.isArray(contentLenHeader) ? contentLenHeader[0] : contentLenHeader;
@@ -592,7 +618,18 @@ export function createUploadRouter(io: SocketIOServer, options: UploadRouterOpti
         return;
       }
 
-      const callerDeviceId = resolveCookieDeviceId(req.headers.cookie);
+      const callerDeviceId = resolveCookieDeviceId(req.headers.cookie, nowFn());
+      if (!isAuthorizedLocalRequest(req)) {
+        const rate = uploadInitLimiter.consume(callerDeviceId ?? 'unknown', nowFn());
+        if (!rate.allowed) {
+          res.setHeader('Retry-After', String(rate.retryAfterSec));
+          res.status(429).json({
+            error: 'Too many uploads started — try again shortly',
+            retryAfter: rate.retryAfterSec,
+          });
+          return;
+        }
+      }
       if (callerDeviceId) {
         let devCount = 0;
         let devPendingBytes = 0;

@@ -14,6 +14,8 @@ const ALLOWED_INVOKE_CHANNELS: Set<keyof IpcInvokeChannels> = new Set([
   'app:getVersion',
   'app:openDevTools',
   'app:getServerInfo',
+  'app:refreshQr',
+  'app:focusWindow',
   'app:getLocalSecret',
   'app:openFile',
   'app:previewFile',
@@ -45,6 +47,7 @@ const ALLOWED_SEND_CHANNELS: Set<keyof IpcSendChannels> = new Set([
   'transfer:complete',
   'error:fatal',
   'file:received',
+  'notification:open-approval',
 ]);
 
 /**

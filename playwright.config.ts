@@ -18,14 +18,14 @@ export default defineConfig({
   projects: [
     {
       name: 'mobile-chromium',
-      testMatch: /push-groups\.spec\.ts/,
+      testMatch: /(push-groups|csp-batch3)\.spec\.ts/,
       use: {
         ...devices['Pixel 5'],
       },
     },
     {
       name: 'mobile-webkit',
-      testMatch: /push-groups\.spec\.ts/,
+      testMatch: /(push-groups|csp-batch3)\.spec\.ts/,
       use: {
         ...devices['iPhone 13'],
       },

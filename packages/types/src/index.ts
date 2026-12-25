@@ -45,6 +45,24 @@ export interface ConnectedDevice {
   name: string;
 }
 
+export interface PendingApprovalRequest {
+  id: string;
+  deviceId: string;
+  deviceName: string;
+  sourceIp: string;
+  createdAt: string;
+  expiresAt: string;
+}
+
+export interface PinChangedEvent {
+  reason: 'brute_force' | 'settings';
+}
+
+export interface SessionExpiredEvent {
+  reason: 'disconnected' | 'blocked' | 'expired';
+  message?: string;
+}
+
 export interface PushOfferSummary {
   token: string;
   name: string;

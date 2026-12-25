@@ -85,55 +85,152 @@ describe('Server Auth, QR Auto-Login & Browser UI', () => {
     process.env['DROPLAN_LOCAL_SECRET'] = localSecret;
 
     const { createApp } = await import('./server.js');
-    const { SESSION_CODE } = await import('./session.js');
+    const { SESSION_CODE, setRequireApproval } = await import('./session.js');
     const { setUploadDir } = await import('./routes/upload.js');
     setUploadDir(dir);
+    setRequireApproval(true);
     sessionCode = SESSION_CODE;
 
     const io = { emit() {} } as unknown as SocketIOServer;
     app = createApp(io, {} as HttpServer);
   });
 
+  async function mintQrAndRedeem(remoteIp: string, ua = 'Mozilla/5.0 (iPhone)') {
+    const qrRes = await callApp(app, {
+      method: 'POST',
+      url: '/api/admin/qr',
+      remoteIp: '127.0.0.1',
+      headers: { 'x-droplan-token': localSecret },
+    });
+    expect(qrRes.status).toBe(200);
+    const { token } = JSON.parse(qrRes.body) as { token: string };
+    const r1 = await callApp(app, {
+      method: 'GET',
+      url: `/?q=${encodeURIComponent(token)}`,
+      remoteIp,
+      headers: { 'User-Agent': ua },
+    });
+    return { token, res: r1 };
+  }
+
+  async function approveAllPendingAndExchange(
+    pendingCookie: string,
+    remoteIp: string
+  ): Promise<string> {
+    const listRes = await callApp(app, {
+      method: 'GET',
+      url: '/api/devices/pending',
+      remoteIp: '127.0.0.1',
+      headers: { 'x-droplan-token': localSecret },
+    });
+    expect(listRes.status).toBe(200);
+    const { pending } = JSON.parse(listRes.body) as { pending: Array<{ id: string }> };
+    expect(pending.length).toBeGreaterThan(0);
+    for (const p of pending) {
+      const appRes = await callApp(app, {
+        method: 'POST',
+        url: `/api/devices/${p.id}/approve`,
+        remoteIp: '127.0.0.1',
+        headers: { 'x-droplan-token': localSecret },
+      });
+      expect(appRes.status).toBe(200);
+    }
+    const pollRes = await callApp(app, {
+      method: 'GET',
+      url: '/api/auth/pending',
+      remoteIp,
+      headers: { Cookie: pendingCookie },
+    });
+    expect(pollRes.status).toBe(200);
+    expect(JSON.parse(pollRes.body).status).toBe('approved');
+    const setCookies = (pollRes.headers['set-cookie'] as string[]) ?? [];
+    const sessCookie = setCookies.find((c) => c.startsWith('droplan_sess='));
+    expect(sessCookie).toBeDefined();
+    return (sessCookie ?? '').split(';')[0] ?? pendingCookie;
+  }
+
   afterAll(() => {
     delete process.env['DROPLAN_LOCAL_SECRET'];
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it('auto-authenticates QR scan (?c=PIN) with SameSite=Lax cookies and redirects to /', async () => {
-    const r1 = await callApp(app, {
+  it('auto-authenticates single-use QR (?q=token) via pending approval with SameSite=Lax cookies and ignores static ?c=PIN', async () => {
+    const { clearAuthRateLimits, resetApprovalAndSessionState } = await import('./session.js');
+    clearAuthRateLimits();
+    resetApprovalAndSessionState();
+
+    // Static ?c=PIN must NEVER authenticate
+    const legacyRes = await callApp(app, {
       method: 'GET',
       url: `/?c=${sessionCode}`,
       remoteIp: '192.168.1.42',
     });
+    expect(legacyRes.status).toBe(200);
+    expect(legacyRes.headers['set-cookie']).toBeUndefined();
+    expect(legacyRes.body).toContain('id="pinRow"');
 
+    // Valid ?q=token grants a pending session, serves pending.html at /, then rotates on Mac approval
+    const { token, res: r1 } = await mintQrAndRedeem('192.168.1.42');
     expect(r1.status).toBe(302);
     expect(r1.headers['location']).toBe('/');
 
     const setCookies = r1.headers['set-cookie'];
     expect(Array.isArray(setCookies)).toBe(true);
-    const sessCookie = (setCookies as string[]).find((c) => c.startsWith('droplan_sess='));
-    expect(sessCookie).toBeDefined();
-    expect(sessCookie).toContain('SameSite=Lax');
+    const pendingCookie =
+      ((setCookies as string[]).find((c) => c.startsWith('droplan_sess=')) ?? '').split(';')[0] ??
+      '';
+    expect(pendingCookie).toContain('droplan_sess=');
 
-    const cookiePair = (sessCookie ?? '').split(';')[0] ?? '';
+    // Reusing the same QR token fails (single use)
+    const reuseRes = await callApp(app, {
+      method: 'GET',
+      url: `/?q=${encodeURIComponent(token)}`,
+      remoteIp: '192.168.1.43',
+    });
+    expect(reuseRes.status).toBe(401);
+
+    // Pending session sees pending.html at / and gets 403 { pending: true } on all data routes
+    const pendingPage = await callApp(app, {
+      method: 'GET',
+      url: '/',
+      remoteIp: '192.168.1.42',
+      headers: { Cookie: pendingCookie },
+    });
+    expect(pendingPage.status).toBe(200);
+    expect(pendingPage.body).toContain('Waiting for approval on your Mac');
+    const pendingFiles = await callApp(app, {
+      method: 'GET',
+      url: '/api/files',
+      remoteIp: '192.168.1.42',
+      headers: { Cookie: pendingCookie },
+    });
+    expect(pendingFiles.status).toBe(403);
+    expect(JSON.parse(pendingFiles.body)).toEqual({
+      error: 'Device approval required',
+      pending: true,
+    });
+
+    const approvedCookie = await approveAllPendingAndExchange(pendingCookie, '192.168.1.42');
+    expect(approvedCookie).not.toBe(pendingCookie);
+
     const r2 = await callApp(app, {
       method: 'GET',
       url: '/',
       remoteIp: '192.168.1.42',
-      headers: { Cookie: cookiePair },
+      headers: { Cookie: approvedCookie },
     });
     expect(r2.status).toBe(200);
     expect(r2.body).toContain('id="v2-bottom-nav"');
   });
 
-  it('rejects fallback 0000 PIN in QR URL and serves auth page', async () => {
+  it('rejects fallback 0000 in QR URL and serves auth page', async () => {
     const res = await callApp(app, {
       method: 'GET',
-      url: '/?c=0000',
-      remoteIp: '192.168.1.42',
+      url: '/?q=invalid-qr-token',
+      remoteIp: '192.168.1.44',
     });
 
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(401);
     expect(res.headers['set-cookie']).toBeUndefined();
     expect(res.body).toContain('id="pinRow"');
   });
@@ -178,6 +275,10 @@ describe('Server Auth, QR Auto-Login & Browser UI', () => {
     });
     expect(remoteFolder.status).toBe(401);
 
+    const { clearAuthRateLimits, resetApprovalAndSessionState } = await import('./session.js');
+    clearAuthRateLimits();
+    resetApprovalAndSessionState();
+
     const authRes = await callApp(app, {
       method: 'POST',
       url: '/api/auth',
@@ -185,7 +286,10 @@ describe('Server Auth, QR Auto-Login & Browser UI', () => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ code: sessionCode }),
     });
-    const authCookie = ((authRes.headers['set-cookie'] as string[])[0] ?? '').split(';')[0] ?? '';
+    expect(authRes.status).toBe(202);
+    const pendingCookie =
+      ((authRes.headers['set-cookie'] as string[])[0] ?? '').split(';')[0] ?? '';
+    const authCookie = await approveAllPendingAndExchange(pendingCookie, '192.168.1.42');
     const authedRemoteFolder = await callApp(app, {
       method: 'POST',
       url: '/api/admin/set-download-folder',
@@ -310,7 +414,7 @@ describe('Server Auth, QR Auto-Login & Browser UI', () => {
     ).toBe(403);
   });
 
-  it('exposes /api/auth/config and enforces rate-limiting on /api/auth and /?c=', async () => {
+  it('exposes /api/auth/config and enforces rate-limiting on /api/auth and /?q=', async () => {
     const cfgRes = await callApp(app, {
       method: 'GET',
       url: '/api/auth/config',
@@ -319,7 +423,7 @@ describe('Server Auth, QR Auto-Login & Browser UI', () => {
     expect(cfgRes.status).toBe(200);
     expect(JSON.parse(cfgRes.body)).toEqual({ pinLength: sessionCode.length });
 
-    const { clearAuthRateLimits } = await import('./session.js');
+    const { clearAuthRateLimits, mintQrToken } = await import('./session.js');
     clearAuthRateLimits();
 
     for (let i = 0; i < 5; i++) {
@@ -344,10 +448,11 @@ describe('Server Auth, QR Auto-Login & Browser UI', () => {
     expect(locked.status).toBe(429);
     expect(locked.headers['retry-after']).toBeDefined();
 
-    // Auto-auth /?c= is also locked out for that IP
+    // QR auto-auth /?q= is also locked out for that IP
+    const qrTok = mintQrToken().token;
     const lockedQr = await callApp(app, {
       method: 'GET',
-      url: `/?c=${sessionCode}`,
+      url: `/?q=${encodeURIComponent(qrTok)}`,
       remoteIp: '192.168.1.99',
     });
     expect(lockedQr.status).toBe(429);
@@ -355,7 +460,11 @@ describe('Server Auth, QR Auto-Login & Browser UI', () => {
     clearAuthRateLimits();
   });
 
-  it('authenticates via POST /api/auth with valid PIN and rejects wrong PIN', async () => {
+  it('authenticates via POST /api/auth with valid PIN after approval and rejects wrong PIN', async () => {
+    const { clearAuthRateLimits, resetApprovalAndSessionState } = await import('./session.js');
+    clearAuthRateLimits();
+    resetApprovalAndSessionState();
+
     const bad = await callApp(app, {
       method: 'POST',
       url: '/api/auth',
@@ -372,8 +481,9 @@ describe('Server Auth, QR Auto-Login & Browser UI', () => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ code: sessionCode }),
     });
-    expect(good.status).toBe(200);
-    const cookie = ((good.headers['set-cookie'] as string[])[0] ?? '').split(';')[0] ?? '';
+    expect(good.status).toBe(202);
+    const pendingCookie = ((good.headers['set-cookie'] as string[])[0] ?? '').split(';')[0] ?? '';
+    const cookie = await approveAllPendingAndExchange(pendingCookie, '192.168.1.42');
 
     const filesRes = await callApp(app, {
       method: 'GET',
@@ -385,6 +495,10 @@ describe('Server Auth, QR Auto-Login & Browser UI', () => {
   });
 
   it('switches browser UI between V1 and V2 without resetting session and guards admin endpoints', async () => {
+    const { clearAuthRateLimits, resetApprovalAndSessionState } = await import('./session.js');
+    clearAuthRateLimits();
+    resetApprovalAndSessionState();
+
     const authRes = await callApp(app, {
       method: 'POST',
       url: '/api/auth',
@@ -392,8 +506,10 @@ describe('Server Auth, QR Auto-Login & Browser UI', () => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ code: sessionCode }),
     });
-    expect(authRes.status).toBe(200);
-    const cookie = ((authRes.headers['set-cookie'] as string[])[0] ?? '').split(';')[0] ?? '';
+    expect(authRes.status).toBe(202);
+    const pendingCookie =
+      ((authRes.headers['set-cookie'] as string[])[0] ?? '').split(';')[0] ?? '';
+    const cookie = await approveAllPendingAndExchange(pendingCookie, '192.168.1.77');
 
     const remoteSet = await callApp(app, {
       method: 'POST',
@@ -936,6 +1052,24 @@ describe('Server Auth, QR Auto-Login & Browser UI', () => {
     }> = [
       { method: 'GET', url: '/api/session-code', okStatuses: [200] },
       { method: 'GET', url: '/api/devices', okStatuses: [200] },
+      { method: 'GET', url: '/api/devices/pending', okStatuses: [200] },
+      { method: 'POST', url: '/api/devices/nonexistent/approve', okStatuses: [404] },
+      { method: 'POST', url: '/api/devices/nonexistent/deny', okStatuses: [404] },
+      { method: 'POST', url: '/api/devices/nonexistent/block', okStatuses: [404] },
+      { method: 'POST', url: '/api/devices/nonexistent/disconnect', okStatuses: [404] },
+      { method: 'POST', url: '/api/admin/qr', okStatuses: [200] },
+      {
+        method: 'POST',
+        url: '/api/admin/pin-length',
+        body: JSON.stringify({ pinLength: 6 }),
+        okStatuses: [200],
+      },
+      {
+        method: 'POST',
+        url: '/api/admin/require-approval',
+        body: JSON.stringify({ requireApproval: true }),
+        okStatuses: [200],
+      },
       {
         method: 'POST',
         url: '/api/admin/set-download-folder',
@@ -1022,5 +1156,448 @@ describe('Server Auth, QR Auto-Login & Browser UI', () => {
     } finally {
       process.env['DROPLAN_LOCAL_SECRET'] = saved;
     }
+  });
+});
+
+describe('Security Batch 3 Integration (F-04, F-05, F-09, F-11)', () => {
+  let dir: string;
+  let nowMs: number;
+  let clientIpHeader: string | undefined;
+  let emittedEvents: Array<{ room: string; event: string; payload: unknown }>;
+  let app: Express;
+  let localSecret: string;
+
+  beforeAll(async () => {
+    dir = mkdtempSync(join(tmpdir(), 'droplan-batch3-test-'));
+    process.env['DOWNLOAD_FOLDER'] = dir;
+    localSecret = randomBytes(32).toString('hex');
+    process.env['DROPLAN_LOCAL_SECRET'] = localSecret;
+    nowMs = 1_000_000_000;
+    clientIpHeader = undefined;
+    emittedEvents = [];
+
+    const { createApp } = await import('./server.js');
+    const { setRequireApproval, clearAuthRateLimits, resetApprovalAndSessionState } =
+      await import('./session.js');
+    const { setUploadDir } = await import('./routes/upload.js');
+    setUploadDir(dir);
+    clearAuthRateLimits();
+    resetApprovalAndSessionState();
+    setRequireApproval(true);
+
+    const io = {
+      to: (room: string) => ({
+        emit: (event: string, payload: unknown) => {
+          emittedEvents.push({ room, event, payload });
+        },
+      }),
+      emit: (event: string, payload: unknown) => {
+        emittedEvents.push({ room: '*', event, payload });
+      },
+      sockets: { sockets: new Map() },
+    } as unknown as SocketIOServer;
+
+    app = createApp(io, {} as HttpServer, {
+      now: () => nowMs,
+      getClientAddress: (req) =>
+        (typeof req.headers['x-sim-ip'] === 'string' ? req.headers['x-sim-ip'] : undefined) ??
+        clientIpHeader,
+    });
+  });
+
+  afterAll(async () => {
+    const { setRequireApproval, clearAuthRateLimits, resetApprovalAndSessionState } =
+      await import('./session.js');
+    clearAuthRateLimits();
+    resetApprovalAndSessionState();
+    setRequireApproval(true);
+    delete process.env['DROPLAN_LOCAL_SECRET'];
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('enforces baseline security headers and strict SHA-256 CSP on every HTML page and API route', async () => {
+    const { createSession, resetApprovalAndSessionState, clearAuthRateLimits } =
+      await import('./session.js');
+    clearAuthRateLimits();
+    resetApprovalAndSessionState();
+
+    // 1. Pre-login surface & security headers
+    const health = await callApp(app, {
+      method: 'GET',
+      url: '/api/health',
+      remoteIp: '192.168.1.10',
+    });
+    expect(health.status).toBe(200);
+    expect(JSON.parse(health.body)).toEqual({ status: 'ok' });
+    expect(health.headers['x-content-type-options']).toBe('nosniff');
+    expect(health.headers['referrer-policy']).toBe('no-referrer');
+    expect(health.headers['x-frame-options']).toBe('DENY');
+    expect(health.headers['permissions-policy']).toBe('camera=(), microphone=(), geolocation=()');
+    expect(health.headers['cache-control']).toBe('no-store');
+
+    // /api/info and /api/status must reject unauthenticated callers
+    expect(
+      (await callApp(app, { method: 'GET', url: '/api/info', remoteIp: '192.168.1.10' })).status
+    ).toBe(401);
+    expect(
+      (await callApp(app, { method: 'GET', url: '/api/status', remoteIp: '192.168.1.10' })).status
+    ).toBe(401);
+
+    // auth.html CSP
+    const authPage = await callApp(app, { method: 'GET', url: '/', remoteIp: '192.168.1.10' });
+    expect(authPage.status).toBe(200);
+    expect(authPage.headers['cache-control']).toBe('no-store');
+    const authCsp = String(authPage.headers['content-security-policy'] ?? '');
+    expect(authCsp).toContain("default-src 'none'");
+    expect(authCsp).toContain("'sha256-");
+    expect(authCsp).not.toContain("'unsafe-inline'");
+    expect(authCsp).not.toContain("'unsafe-eval'");
+
+    // pending.html CSP
+    const pendingTok = createSession('pend-csp-dev', 'pending', nowMs);
+    const pendingPage = await callApp(app, {
+      method: 'GET',
+      url: '/',
+      remoteIp: '192.168.1.10',
+      headers: { Cookie: `droplan_sess=${pendingTok}` },
+    });
+    expect(pendingPage.status).toBe(200);
+    expect(pendingPage.body).toContain('Waiting for approval on your Mac');
+    const pendingCsp = String(pendingPage.headers['content-security-policy'] ?? '');
+    expect(pendingCsp).toContain("'sha256-");
+    expect(pendingCsp).not.toContain("'unsafe-inline'");
+
+    // v2.html & index.html CSP
+    const approvedTok = createSession('ok-csp-dev', 'approved', nowMs);
+    for (const ui of ['v2', 'v1'] as const) {
+      const page = await callApp(app, {
+        method: 'GET',
+        url: `/?ui=${ui}`,
+        remoteIp: '192.168.1.10',
+        headers: { Cookie: `droplan_sess=${approvedTok}` },
+      });
+      expect(page.status).toBe(200);
+      const csp = String(page.headers['content-security-policy'] ?? '');
+      expect(csp).toContain("default-src 'none'");
+      expect(csp).toContain("'sha256-");
+      expect(csp).not.toContain("'unsafe-inline'");
+      expect(csp).not.toContain("'unsafe-eval'");
+    }
+
+    // /api/info and /api/status work after approved session
+    const infoOk = await callApp(app, {
+      method: 'GET',
+      url: '/api/info',
+      remoteIp: '192.168.1.10',
+      headers: { Cookie: `droplan_sess=${approvedTok}` },
+    });
+    expect(infoOk.status).toBe(200);
+    expect(JSON.parse(infoOk.body).hostname).toBeTruthy();
+
+    const statusOk = await callApp(app, {
+      method: 'GET',
+      url: '/api/status',
+      remoteIp: '192.168.1.10',
+      headers: { Cookie: `droplan_sess=${approvedTok}` },
+    });
+    expect(statusOk.status).toBe(200);
+  });
+
+  it('handles approval deny, 60s timeout, block, phone guard on approval APIs, and live PIN length rotation', async () => {
+    const { getSessionCode, resetApprovalAndSessionState, clearAuthRateLimits } =
+      await import('./session.js');
+    clearAuthRateLimits();
+    resetApprovalAndSessionState();
+    emittedEvents.length = 0;
+
+    // Login -> pending
+    const pin = getSessionCode();
+    const authRes = await callApp(app, {
+      method: 'POST',
+      url: '/api/auth',
+      remoteIp: '192.168.1.55',
+      headers: { 'Content-Type': 'application/json', 'User-Agent': 'iPhone Safari' },
+      body: JSON.stringify({ code: pin }),
+    });
+    expect(authRes.status).toBe(202);
+    const pendingCookie =
+      ((authRes.headers['set-cookie'] as string[])[0] ?? '').split(';')[0] ?? '';
+
+    const pendingEvent = emittedEvents.find((e) => e.event === 'device:pending');
+    expect(pendingEvent?.room).toBe('renderer');
+    const reqId = (pendingEvent?.payload as { id: string }).id;
+
+    // Phone cannot access /api/info, /api/devices/pending, or approve itself
+    expect(
+      (
+        await callApp(app, {
+          method: 'GET',
+          url: '/api/info',
+          remoteIp: '192.168.1.55',
+          headers: { Cookie: pendingCookie },
+        })
+      ).status
+    ).toBe(403);
+    expect(
+      (
+        await callApp(app, {
+          method: 'POST',
+          url: `/api/devices/${reqId}/approve`,
+          remoteIp: '192.168.1.55',
+          headers: { Cookie: pendingCookie },
+        })
+      ).status
+    ).toBe(403);
+
+    // Deny -> pending status reports denied
+    const denyRes = await callApp(app, {
+      method: 'POST',
+      url: `/api/devices/${reqId}/deny`,
+      remoteIp: '127.0.0.1',
+      headers: { 'x-droplan-token': localSecret },
+    });
+    expect(denyRes.status).toBe(200);
+    const pollDenied = await callApp(app, {
+      method: 'GET',
+      url: '/api/auth/pending',
+      remoteIp: '192.168.1.55',
+      headers: { Cookie: pendingCookie },
+    });
+    expect(JSON.parse(pollDenied.body).status).toBe('denied');
+
+    // Cooldown prevents immediate retry within 30s, allowed after 31s
+    const retryTooSoon = await callApp(app, {
+      method: 'POST',
+      url: '/api/auth',
+      remoteIp: '192.168.1.55',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: pin }),
+    });
+    expect(retryTooSoon.status).toBe(429);
+
+    nowMs += 31_000;
+    const authRes2 = await callApp(app, {
+      method: 'POST',
+      url: '/api/auth',
+      remoteIp: '192.168.1.55',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: pin }),
+    });
+    expect(authRes2.status).toBe(202);
+    const pendingCookie2 =
+      ((authRes2.headers['set-cookie'] as string[])[0] ?? '').split(';')[0] ?? '';
+
+    // Advance 61s -> auto-expired
+    nowMs += 61_000;
+    const pollExpired = await callApp(app, {
+      method: 'GET',
+      url: '/api/auth/pending',
+      remoteIp: '192.168.1.55',
+      headers: { Cookie: pendingCookie2 },
+    });
+    expect(JSON.parse(pollExpired.body).status).toBe('expired');
+
+    // Retry from another IP -> Block -> permanently refused even with valid PIN
+    const authRes3 = await callApp(app, {
+      method: 'POST',
+      url: '/api/auth',
+      remoteIp: '192.168.1.66',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: pin }),
+    });
+    expect(authRes3.status).toBe(202);
+    const pendingList = JSON.parse(
+      (
+        await callApp(app, {
+          method: 'GET',
+          url: '/api/devices/pending',
+          remoteIp: '127.0.0.1',
+          headers: { 'x-droplan-token': localSecret },
+        })
+      ).body
+    ) as { pending: Array<{ id: string }> };
+    const blockId = pendingList.pending[0]!.id;
+    expect(
+      (
+        await callApp(app, {
+          method: 'POST',
+          url: `/api/devices/${blockId}/block`,
+          remoteIp: '127.0.0.1',
+          headers: { 'x-droplan-token': localSecret },
+        })
+      ).status
+    ).toBe(200);
+
+    nowMs += 31_000;
+    const blockedRetry = await callApp(app, {
+      method: 'POST',
+      url: '/api/auth',
+      remoteIp: '192.168.1.66',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: pin }),
+    });
+    expect(blockedRetry.status).toBe(403);
+
+    // Live PIN length toggle (6 -> 4 -> 4 idempotent -> 6)
+    const pinChange = await callApp(app, {
+      method: 'POST',
+      url: '/api/admin/pin-length',
+      remoteIp: '127.0.0.1',
+      headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
+      body: JSON.stringify({ pinLength: 4 }),
+    });
+    expect(pinChange.status).toBe(200);
+    const pin4 = getSessionCode();
+    expect(pin4).toMatch(/^\d{4}$/);
+
+    // Posting same active pinLength is idempotent (does not churn the PIN)
+    const sameLen = await callApp(app, {
+      method: 'POST',
+      url: '/api/admin/pin-length',
+      remoteIp: '127.0.0.1',
+      headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
+      body: JSON.stringify({ pinLength: 4 }),
+    });
+    expect(sameLen.status).toBe(200);
+    expect(getSessionCode()).toBe(pin4);
+
+    expect(
+      (
+        await callApp(app, {
+          method: 'POST',
+          url: '/api/admin/pin-length',
+          remoteIp: '127.0.0.1',
+          headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
+          body: JSON.stringify({ pinLength: 6 }),
+        })
+      ).status
+    ).toBe(200);
+  });
+
+  it('enforces multi-source brute-force global lockout and PIN rotation plus per-device message & upload rate limits', async () => {
+    const {
+      getSessionCode,
+      createSession,
+      resetApprovalAndSessionState,
+      clearAuthRateLimits,
+      GLOBAL_FAILURE_ROTATE_THRESHOLD,
+    } = await import('./session.js');
+    clearAuthRateLimits();
+    resetApprovalAndSessionState();
+    emittedEvents.length = 0;
+
+    const initialPin = getSessionCode();
+    // Send 20 failures in rapid succession from distinct IPs within 10m -> all return 401
+    for (let i = 0; i < 20; i++) {
+      nowMs += 500;
+      const r = await callApp(app, {
+        method: 'POST',
+        url: '/api/auth',
+        remoteIp: '127.0.0.1',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-sim-ip': `198.51.1.${i + 1}`,
+        },
+        body: JSON.stringify({ code: '000000' }),
+      });
+      expect(r.status).toBe(401);
+    }
+
+    // 21st failure triggers 60s global lockout immediately, locking out completely new sources
+    nowMs += 500;
+    const r21 = await callApp(app, {
+      method: 'POST',
+      url: '/api/auth',
+      remoteIp: '127.0.0.1',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-sim-ip': '198.51.1.99',
+      },
+      body: JSON.stringify({ code: '000000' }),
+    });
+    expect(r21.status).toBe(429);
+
+    const globalBlocked = await callApp(app, {
+      method: 'POST',
+      url: '/api/auth',
+      remoteIp: '127.0.0.1',
+      headers: { 'Content-Type': 'application/json', 'x-sim-ip': '203.0.113.5' },
+      body: JSON.stringify({ code: initialPin }),
+    });
+    expect(globalBlocked.status).toBe(429);
+
+    // Advance past lockout and keep failing from unique IPs until 50 failures in 1h rotates PIN
+    for (let i = 21; i < GLOBAL_FAILURE_ROTATE_THRESHOLD + 5; i++) {
+      nowMs += 61_000;
+      const res = await callApp(app, {
+        method: 'POST',
+        url: '/api/auth',
+        remoteIp: '127.0.0.1',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-sim-ip': `198.51.${Math.floor(i / 200) + 2}.${(i % 200) + 1}`,
+        },
+        body: JSON.stringify({ code: '000000' }),
+      });
+      if (res.status === 429) {
+        nowMs += 901_000;
+      }
+      if (getSessionCode() !== initialPin) break;
+    }
+    expect(getSessionCode()).not.toBe(initialPin);
+    expect(
+      emittedEvents.some(
+        (e) =>
+          e.room === 'renderer' &&
+          e.event === 'session:pin-changed' &&
+          (e.payload as { reason: string }).reason === 'brute_force'
+      )
+    ).toBe(true);
+
+    // Per-device POST /api/messages rate limit (30/min -> 31st returns 429)
+    const msgTok = createSession('msg-rate-dev', 'approved', nowMs);
+    for (let i = 0; i < 30; i++) {
+      const okRes = await callApp(app, {
+        method: 'POST',
+        url: '/api/messages',
+        remoteIp: '192.168.1.90',
+        headers: { 'Content-Type': 'application/json', Cookie: `droplan_sess=${msgTok}` },
+        body: JSON.stringify({ text: `m-${i}` }),
+      });
+      expect(okRes.status).toBe(200);
+    }
+    const overMsg = await callApp(app, {
+      method: 'POST',
+      url: '/api/messages',
+      remoteIp: '192.168.1.90',
+      headers: { 'Content-Type': 'application/json', Cookie: `droplan_sess=${msgTok}` },
+      body: JSON.stringify({ text: 'm-31' }),
+    });
+    expect(overMsg.status).toBe(429);
+
+    // Per-device upload initiation rate limit (60/min -> 61st returns 429)
+    const upTok = createSession('up-rate-dev', 'approved', nowMs);
+    for (let i = 0; i < 60; i++) {
+      const okUp = await callApp(app, {
+        method: 'POST',
+        url: '/api/upload',
+        remoteIp: '192.168.1.91',
+        headers: {
+          Cookie: `droplan_sess=${upTok}`,
+          'content-type': 'application/octet-stream',
+        },
+      });
+      expect(okUp.status).not.toBe(429);
+    }
+    const overUp = await callApp(app, {
+      method: 'POST',
+      url: '/api/upload',
+      remoteIp: '192.168.1.91',
+      headers: {
+        Cookie: `droplan_sess=${upTok}`,
+        'content-type': 'application/octet-stream',
+      },
+    });
+    expect(overUp.status).toBe(429);
   });
 });

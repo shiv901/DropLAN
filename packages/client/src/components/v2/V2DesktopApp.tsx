@@ -4,7 +4,9 @@ import {
   CircleAlert,
   FolderOpen,
   Laptop,
+  LogOut,
   Settings,
+  ShieldAlert,
   Smartphone,
   Square,
   Tablet,
@@ -34,6 +36,14 @@ interface Props {
   controller: DropLanController;
 }
 
+const MAX_SEEN_DEVICES = 50;
+
+function formatApprovalTime(iso: string): string {
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return '';
+  return dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
 function renderDeviceIcon(name: string): JSX.Element {
   if (/iPad|Tablet/i.test(name)) return <Tablet size={14} strokeWidth={2} />;
   if (/Mac|Windows|PC/i.test(name)) return <Laptop size={14} strokeWidth={2} />;
@@ -59,6 +69,7 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
     status,
     devices,
     connectedDevices,
+    pendingRequests = [],
     files,
     activeUploads,
     pushHistory,
@@ -69,6 +80,12 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
     clearError,
     isStopped,
     stopSharing,
+    refreshQr,
+    clearQrImage,
+    approvePendingRequest,
+    denyPendingRequest,
+    blockPendingRequest,
+    disconnectDevice,
     pushFilesToTarget,
     startSendToPhone,
     handlePickAndSend,
@@ -90,12 +107,19 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
       for (const dev of devices) {
         const idx = map.get(dev.id);
         if (idx === undefined) {
-          next.push({ id: dev.id, name: dev.name });
+          next.unshift({ id: dev.id, name: dev.name });
           changed = true;
         } else if (next[idx]?.name !== dev.name) {
           next[idx] = { id: dev.id, name: dev.name };
           changed = true;
         }
+      }
+      if (next.length > MAX_SEEN_DEVICES) {
+        const onlineIds = new Set(devices.map((d) => d.id));
+        const online = next.filter((d) => onlineIds.has(d.id));
+        const offline = next.filter((d) => !onlineIds.has(d.id));
+        const capped = [...online, ...offline].slice(0, MAX_SEEN_DEVICES);
+        return capped;
       }
       return changed ? next : prev;
     });
@@ -395,6 +419,8 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
             connectedDevices={connectedDevices}
             urlCopied={urlCopied}
             onCopyUrl={() => void handleCopyUrl()}
+            onRefreshQr={refreshQr}
+            onClearQr={clearQrImage}
           />
 
           {/* Connected & Session-Seen Devices (click toggles feed filter) */}
@@ -402,6 +428,49 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
             <div className="v2-block-head">
               <span className="v2-section-kicker">Devices</span>
             </div>
+
+            {pendingRequests.length > 0 && (
+              <div className="v2-approval-list" role="region" aria-label="Pending device approvals">
+                {pendingRequests.map((req) => (
+                  <div key={req.id} className="v2-approval-card">
+                    <div className="v2-approval-head">
+                      <ShieldAlert size={14} strokeWidth={2} className="v2-approval-icon" />
+                      <span className="v2-approval-title">Connection request</span>
+                    </div>
+                    <div className="v2-approval-device">{req.deviceName}</div>
+                    <div className="v2-approval-meta">
+                      <span>{req.sourceIp}</span>
+                      <span>·</span>
+                      <span>{formatApprovalTime(req.createdAt)}</span>
+                    </div>
+                    <div className="v2-approval-actions">
+                      <button
+                        type="button"
+                        className="v2-approval-btn v2-approval-btn--allow"
+                        onClick={() => void approvePendingRequest?.(req.id)}
+                      >
+                        Allow
+                      </button>
+                      <button
+                        type="button"
+                        className="v2-approval-btn"
+                        onClick={() => void denyPendingRequest?.(req.id)}
+                      >
+                        Deny
+                      </button>
+                      <button
+                        type="button"
+                        className="v2-approval-btn v2-approval-btn--block"
+                        onClick={() => void blockPendingRequest?.(req.id)}
+                      >
+                        Block
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
             {feedDevices.length === 0 ? (
               <div className="v2-empty-devices">
                 <p className="v2-empty-title">No phones connected</p>
@@ -412,7 +481,7 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
                 {feedDevices.map((d) => {
                   const selected = deviceFilter === d.id;
                   return (
-                    <li key={d.id}>
+                    <li key={d.id} className="v2-device-item">
                       <button
                         type="button"
                         className={`v2-device-row ${selected ? 'v2-device-row--active' : ''} ${d.online ? '' : 'v2-device-row--offline'}`}
@@ -436,6 +505,17 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
                           />
                         </span>
                       </button>
+                      {d.online && (
+                        <button
+                          type="button"
+                          className="v2-device-disconnect-btn"
+                          aria-label={`Disconnect ${d.name}`}
+                          title={`Disconnect ${d.name}`}
+                          onClick={() => void disconnectDevice?.(d.id)}
+                        >
+                          <LogOut size={13} strokeWidth={2} aria-hidden="true" />
+                        </button>
+                      )}
                     </li>
                   );
                 })}

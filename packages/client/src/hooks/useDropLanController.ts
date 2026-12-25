@@ -3,6 +3,8 @@ import { io as connectSocket, type Socket } from 'socket.io-client';
 import type {
   AppSettings,
   ConnectedDevice,
+  PendingApprovalRequest,
+  PinChangedEvent,
   PushOfferSummary,
   PushProgressEvent,
   PushStatusEvent,
@@ -119,6 +121,7 @@ export interface DropLanController {
   socket: Socket | null;
   devices: ConnectedDevice[];
   connectedDevices: number;
+  pendingRequests: PendingApprovalRequest[];
   files: ReceivedFile[];
   filesLoading: boolean;
   activeUploads: UploadProgress[];
@@ -143,6 +146,13 @@ export interface DropLanController {
   showError: (msg: string) => void;
   isStopped: boolean;
   stopSharing: () => Promise<void>;
+  refreshQr: () => Promise<void>;
+  clearQrImage: () => void;
+  refreshServerInfo: () => Promise<void>;
+  approvePendingRequest: (id: string) => Promise<void>;
+  denyPendingRequest: (id: string) => Promise<void>;
+  blockPendingRequest: (id: string) => Promise<void>;
+  disconnectDevice: (deviceId: string) => Promise<void>;
   pushFilesToTarget: (filePaths: string[], targetDeviceId: string) => Promise<void>;
   startSendToPhone: (filePaths: string[]) => void;
   handlePickAndSend: (targetDeviceId?: string) => Promise<void>;
@@ -263,6 +273,18 @@ export function createReceiveNotifier(opts: ReceiveCoalescerOptions): {
   };
 }
 
+const MAX_PUSH_HISTORY = 200;
+
+function pruneAndCapPushHistory(items: OutgoingPush[], now = Date.now()): OutgoingPush[] {
+  return items
+    .filter((p) => {
+      if (p.status !== 'waiting') return true;
+      const exp = Date.parse(p.expiresAt);
+      return Number.isNaN(exp) || exp > now;
+    })
+    .slice(0, MAX_PUSH_HISTORY);
+}
+
 /** Shared DropLAN desktop controller — preserves sockets, transfers & state across V1/V2 UI switches */
 export function useDropLanController(): DropLanController {
   const [serverInfo, setServerInfo] = useState<ServerInfo | null>(null);
@@ -274,7 +296,16 @@ export function useDropLanController(): DropLanController {
   const [filesLoading, setFilesLoading] = useState(true);
   const [socket, setSocket] = useState<Socket | null>(null);
   const [devices, setDevices] = useState<ConnectedDevice[]>([]);
-  const [pushHistory, setPushHistory] = useState<OutgoingPush[]>([]);
+  const [pendingRequests, setPendingRequests] = useState<PendingApprovalRequest[]>([]);
+  const [pushHistory, setPushHistoryState] = useState<OutgoingPush[]>([]);
+  const setPushHistory = useCallback(
+    (updater: OutgoingPush[] | ((prev: OutgoingPush[]) => OutgoingPush[])) => {
+      setPushHistoryState((prev) =>
+        pruneAndCapPushHistory(typeof updater === 'function' ? updater(prev) : updater)
+      );
+    },
+    []
+  );
   const [pickerPaths, setPickerPaths] = useState<string[] | null>(null);
   const [pushSending, setPushSending] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -374,12 +405,45 @@ export function useDropLanController(): DropLanController {
     window.addEventListener('focus', refreshOnWake);
     window.addEventListener('online', refreshOnWake);
 
+    const onOpenApproval = () => {
+      void window.electron?.invoke('app:focusWindow');
+    };
+    window.electron?.on?.('notification:open-approval', onOpenApproval);
+
     return () => {
       cancelled = true;
       window.removeEventListener('focus', refreshOnWake);
       window.removeEventListener('online', refreshOnWake);
+      window.electron?.removeListener?.('notification:open-approval', onOpenApproval);
     };
   }, [setUiVersion]);
+
+  const refreshServerInfo = useCallback(async () => {
+    try {
+      const info = (await window.electron?.invoke('app:getServerInfo')) as ServerInfo | undefined;
+      if (info?.port) {
+        setServerInfo(info);
+        setDownloadFolder(info.downloadFolder ?? null);
+      }
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  const refreshQr = useCallback(async () => {
+    try {
+      const info = (await window.electron?.invoke('app:refreshQr')) as ServerInfo | undefined;
+      if (info?.port) {
+        setServerInfo(info);
+      }
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  const clearQrImage = useCallback(() => {
+    setServerInfo((prev) => (prev && prev.qrDataUrl ? { ...prev, qrDataUrl: '' } : prev));
+  }, []);
 
   // Keep server's mobile UI version synced when dev server or settings updates
   useEffect(() => {
@@ -647,12 +711,57 @@ export function useDropLanController(): DropLanController {
     void localFetch(`http://localhost:${serverInfo.port}/api/devices`)
       .then((r) => (r.ok ? r.json() : null))
       .then((d: { devices?: ConnectedDevice[] } | null) => {
-        if (d?.devices) {
+        if (d?.devices && prevDevicesRef.current === null) {
           prevDevicesRef.current = d.devices;
           setDevices(d.devices);
         }
       })
       .catch(() => {});
+
+    void localFetch(`http://localhost:${serverInfo.port}/api/devices/pending`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { pending?: PendingApprovalRequest[] } | null) => {
+        if (Array.isArray(d?.pending)) {
+          setPendingRequests(d.pending);
+        }
+      })
+      .catch(() => {});
+
+    sock.on('device:pending', (req: PendingApprovalRequest) => {
+      setPendingRequests((prev) => (prev.some((p) => p.id === req.id) ? prev : [...prev, req]));
+      if (!isWindowFocused()) {
+        void (window.electron?.invoke as (ch: string, arg: unknown) => Promise<unknown>)(
+          'app:notify',
+          {
+            title: 'DropLAN — New device wants to connect',
+            body: `${req.deviceName} (${req.sourceIp})`,
+            openApproval: true,
+          }
+        );
+      }
+    });
+
+    sock.on('device:pending:resolved', ({ id }: { id: string }) => {
+      setPendingRequests((prev) => prev.filter((p) => p.id !== id));
+    });
+
+    sock.on('session:pin-changed', (evt?: PinChangedEvent) => {
+      void refreshServerInfo();
+      if (evt?.reason === 'brute_force') {
+        useUIStore.getState().addToast({
+          variant: 'warning',
+          message: 'PIN changed after repeated wrong attempts',
+          durationMs: 7000,
+        });
+        void (window.electron?.invoke as (ch: string, arg: unknown) => Promise<unknown>)(
+          'app:notify',
+          {
+            title: 'DropLAN Security',
+            body: 'PIN changed after repeated wrong attempts',
+          }
+        );
+      }
+    });
 
     void localFetch(`http://localhost:${serverInfo.port}/api/pushes`)
       .then((r) => (r.ok ? r.json() : null))
@@ -731,7 +840,7 @@ export function useDropLanController(): DropLanController {
       sock.disconnect();
       setSocket(null);
     };
-  }, [serverInfo?.port, showError]);
+  }, [serverInfo?.port, showError, refreshServerInfo]);
 
   const stopSharing = useCallback(async () => {
     if (!serverInfo?.port) return;
@@ -741,6 +850,64 @@ export function useDropLanController(): DropLanController {
       setStatus('stopped');
     }
   }, [serverInfo?.port]);
+
+  const approvePendingRequest = useCallback(
+    async (id: string) => {
+      if (!serverInfo?.port) return;
+      const res = await localFetch(
+        `http://localhost:${serverInfo.port}/api/devices/${encodeURIComponent(id)}/approve`,
+        { method: 'POST' }
+      ).catch(() => null);
+      setPendingRequests((prev) => prev.filter((p) => p.id !== id));
+      if (res?.ok) {
+        useUIStore.getState().addToast({ variant: 'success', message: 'Device approved' });
+      }
+    },
+    [serverInfo?.port]
+  );
+
+  const denyPendingRequest = useCallback(
+    async (id: string) => {
+      if (!serverInfo?.port) return;
+      await localFetch(
+        `http://localhost:${serverInfo.port}/api/devices/${encodeURIComponent(id)}/deny`,
+        { method: 'POST' }
+      ).catch(() => null);
+      setPendingRequests((prev) => prev.filter((p) => p.id !== id));
+    },
+    [serverInfo?.port]
+  );
+
+  const blockPendingRequest = useCallback(
+    async (id: string) => {
+      if (!serverInfo?.port) return;
+      const res = await localFetch(
+        `http://localhost:${serverInfo.port}/api/devices/${encodeURIComponent(id)}/block`,
+        { method: 'POST' }
+      ).catch(() => null);
+      setPendingRequests((prev) => prev.filter((p) => p.id !== id));
+      if (res?.ok) {
+        useUIStore
+          .getState()
+          .addToast({ variant: 'info', message: 'Device blocked for this session' });
+      }
+    },
+    [serverInfo?.port]
+  );
+
+  const disconnectDevice = useCallback(
+    async (deviceId: string) => {
+      if (!serverInfo?.port) return;
+      const res = await localFetch(
+        `http://localhost:${serverInfo.port}/api/devices/${encodeURIComponent(deviceId)}/disconnect`,
+        { method: 'POST' }
+      ).catch(() => null);
+      if (res?.ok) {
+        useUIStore.getState().addToast({ variant: 'info', message: 'Device disconnected' });
+      }
+    },
+    [serverInfo?.port]
+  );
 
   const isStopped = status === 'stopped';
 
@@ -1106,6 +1273,7 @@ export function useDropLanController(): DropLanController {
     socket,
     devices,
     connectedDevices,
+    pendingRequests,
     files,
     filesLoading,
     activeUploads,
@@ -1130,6 +1298,13 @@ export function useDropLanController(): DropLanController {
     showError,
     isStopped,
     stopSharing,
+    refreshQr,
+    clearQrImage,
+    refreshServerInfo,
+    approvePendingRequest,
+    denyPendingRequest,
+    blockPendingRequest,
+    disconnectDevice,
     pushFilesToTarget,
     startSendToPhone,
     handlePickAndSend,

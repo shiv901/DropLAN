@@ -1,26 +1,38 @@
 /**
  * requireAuth middleware
- * Validates session cookie on all phone-facing API routes.
+ * Validates approved session cookie on all phone-facing API routes.
+ * Pending sessions receive 403 { pending: true }.
  * Loopback requests are trusted only when carrying the valid per-launch local secret.
  */
 
 import type { Request, Response, NextFunction } from 'express';
-import { getSessionFromCookie, isValidSession } from '../session.js';
+import { getSessionFromCookie, isPendingSession, isValidSession } from '../session.js';
 import { isAuthorizedLocalRequest, isLocalhost } from '../security/localAccess.js';
 
 export { isLocalhost, isAuthorizedLocalRequest };
 
-export function requireAuth(req: Request, res: Response, next: NextFunction): void {
-  if (isAuthorizedLocalRequest(req)) {
-    next();
-    return;
-  }
+export function createRequireAuth(nowFn: () => number = () => Date.now()) {
+  return function requireAuth(req: Request, res: Response, next: NextFunction): void {
+    if (isAuthorizedLocalRequest(req)) {
+      next();
+      return;
+    }
 
-  const token = getSessionFromCookie(req.headers.cookie);
-  if (token && isValidSession(token)) {
-    next();
-    return;
-  }
+    const now = nowFn();
+    const token = getSessionFromCookie(req.headers.cookie);
+    if (token) {
+      if (isValidSession(token, now)) {
+        next();
+        return;
+      }
+      if (isPendingSession(token, now)) {
+        res.status(403).json({ error: 'Device approval required', pending: true });
+        return;
+      }
+    }
 
-  res.status(401).json({ error: 'Unauthorized', code: 'SESSION_REQUIRED' });
+    res.status(401).json({ error: 'Unauthorized', code: 'SESSION_REQUIRED' });
+  };
 }
+
+export const requireAuth = createRequireAuth();

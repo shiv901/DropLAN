@@ -13,6 +13,11 @@ import {
   validateMessageText,
 } from '../store/messageStore.js';
 import { AUTH_PHONES_ROOM, RENDERER_ROOM, emitToRooms } from '../utils/socketRooms.js';
+import {
+  createSlidingRateLimiter,
+  MESSAGE_RATE_LIMIT_MAX,
+  MESSAGE_RATE_LIMIT_WINDOW_MS,
+} from '../utils/rateLimit.js';
 import { logger } from '../logger.js';
 
 const CLIENT_ID_RE = /^[a-zA-Z0-9_-]{8,64}$/;
@@ -33,20 +38,30 @@ function emitToDeviceSockets(
 /**
  * Messages router — lightweight bidirectional text & clipboard sharing
  */
-export function createMessagesRouter(io: SocketIOServer): Router {
+export function createMessagesRouter(io: SocketIOServer, options?: { now?: () => number }): Router {
   const router = Router();
+  const nowFn = options?.now ?? (() => Date.now());
+  const messageRateLimiter = createSlidingRateLimiter({
+    maxRequests: MESSAGE_RATE_LIMIT_MAX,
+    windowMs: MESSAGE_RATE_LIMIT_WINDOW_MS,
+    now: nowFn,
+  });
 
   router.get('/messages', (req: Request, res: Response) => {
-    const hasPhoneSession = Boolean(getSessionDeviceId(getSessionFromCookie(req.headers.cookie)));
+    const now = nowFn();
+    const hasPhoneSession = Boolean(
+      getSessionDeviceId(getSessionFromCookie(req.headers.cookie), now)
+    );
     if (isAuthorizedLocalRequest(req) && !hasPhoneSession) {
       res.json({ messages: listMessagesForMac() });
       return;
     }
-    const deviceId = resolveCookieDeviceId(req.headers.cookie);
+    const deviceId = resolveCookieDeviceId(req.headers.cookie, now);
     res.json({ messages: listMessagesForDevice(deviceId) });
   });
 
   router.post('/messages', (req: Request, res: Response) => {
+    const now = nowFn();
     const body = (req.body ?? {}) as Partial<SendMessagePayload>;
     const validation = validateMessageText(body.text);
     if (!validation.ok) {
@@ -57,7 +72,9 @@ export function createMessagesRouter(io: SocketIOServer): Router {
     const clientId =
       typeof body.id === 'string' && CLIENT_ID_RE.test(body.id) ? body.id : undefined;
 
-    const hasPhoneSession = Boolean(getSessionDeviceId(getSessionFromCookie(req.headers.cookie)));
+    const hasPhoneSession = Boolean(
+      getSessionDeviceId(getSessionFromCookie(req.headers.cookie), now)
+    );
     if (isAuthorizedLocalRequest(req) && !hasPhoneSession) {
       const target =
         typeof body.targetDeviceId === 'string' &&
@@ -95,8 +112,18 @@ export function createMessagesRouter(io: SocketIOServer): Router {
       return;
     }
 
-    // Remote phone -> Mac
-    const deviceId = resolveCookieDeviceId(req.headers.cookie) ?? 'unknown';
+    // Remote phone -> Mac (rate-limited at 30 messages/min per device)
+    const deviceId = resolveCookieDeviceId(req.headers.cookie, now) ?? 'unknown';
+    const rate = messageRateLimiter.consume(deviceId, now);
+    if (!rate.allowed) {
+      res.setHeader('Retry-After', String(rate.retryAfterSec));
+      res.status(429).json({
+        error: 'Too many text sends — try again shortly',
+        retryAfter: rate.retryAfterSec,
+      });
+      return;
+    }
+
     const deviceName = getDevice(deviceId)?.name ?? 'Phone';
     const { message, duplicate } = addMessage({
       id: clientId,
@@ -119,7 +146,9 @@ export function createMessagesRouter(io: SocketIOServer): Router {
   });
 
   router.delete('/messages', (req: Request, res: Response) => {
-    const hasPhoneSession = Boolean(getSessionDeviceId(getSessionFromCookie(req.headers.cookie)));
+    const hasPhoneSession = Boolean(
+      getSessionDeviceId(getSessionFromCookie(req.headers.cookie), nowFn())
+    );
     if (hasPhoneSession) {
       res.status(403).json({ error: 'Forbidden' });
       return;

@@ -4,6 +4,7 @@ import { spawn, type ChildProcess } from 'child_process';
 import { createServer, type Server as HttpServer } from 'http';
 import { readFileSync, rmSync, writeFileSync } from 'fs';
 import { join } from 'path';
+import { openPhoneViaQrWithApproval } from './helpers/auth';
 
 interface ServerHarness {
   baseUrl: string;
@@ -198,8 +199,8 @@ window.__attackResult = (async () => {
     });
 
     try {
-      // Authenticate via QR URL and upload both payloads before opening V1 UI
-      await page.goto(`${droplan.baseUrl}/?c=${droplan.pin}`);
+      // Authenticate via single-use QR URL + approval and upload both payloads before opening V1 UI
+      await openPhoneViaQrWithApproval(page, droplan.baseUrl, droplan.localSecret);
 
       const cookieStr = (await page.context().cookies())
         .map((c) => `${c.name}=${c.value}`)

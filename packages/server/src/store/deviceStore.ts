@@ -25,6 +25,21 @@ export function inferDeviceName(ua: string | undefined): string {
   return 'Device';
 }
 
+export function inferBrowserName(ua: string | undefined): string | null {
+  if (!ua) return null;
+  if (/Edg\//i.test(ua) || /EdgiOS\//i.test(ua) || /EdgA\//i.test(ua)) return 'Edge';
+  if (/CriOS\//i.test(ua) || (/Chrome\//i.test(ua) && !/Chromium\//i.test(ua))) return 'Chrome';
+  if (/FxiOS\//i.test(ua) || /Firefox\//i.test(ua)) return 'Firefox';
+  if (/Safari\//i.test(ua) && !/Chrome\//i.test(ua) && !/CriOS\//i.test(ua)) return 'Safari';
+  return null;
+}
+
+export function inferDetailedDeviceName(ua: string | undefined): string {
+  const device = inferDeviceName(ua);
+  const browser = inferBrowserName(ua);
+  return browser ? `${device}, ${browser}` : device;
+}
+
 function toPublicDevice(entry: DeviceEntry): ConnectedDevice {
   return {
     id: entry.id,

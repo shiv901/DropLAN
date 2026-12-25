@@ -12,6 +12,8 @@ const EXPECTED_INVOKE_CHANNELS = [
   'app:getVersion',
   'app:openDevTools',
   'app:getServerInfo',
+  'app:refreshQr',
+  'app:focusWindow',
   'app:getLocalSecret',
   'app:openFile',
   'app:previewFile',
@@ -40,6 +42,7 @@ const EXPECTED_SEND_CHANNELS = [
   'transfer:complete',
   'error:fatal',
   'file:received',
+  'notification:open-approval',
 ] as const;
 
 describe('Electron IPC Security', () => {

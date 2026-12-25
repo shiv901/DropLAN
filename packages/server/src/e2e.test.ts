@@ -58,21 +58,35 @@ describe('End-to-End Real Server, Socket.IO & Edge-Case Flows', () => {
     localSecret = randomBytes(32).toString('hex');
     process.env['DROPLAN_LOCAL_SECRET'] = localSecret;
 
-    const { createApp, attachSocketHandlers, createSocketAllowRequest } =
-      await import('./server.js');
-    const { SESSION_CODE } = await import('./session.js');
+    const {
+      createApp,
+      attachSocketHandlers,
+      createSocketAllowRequest,
+      SOCKET_MAX_HTTP_BUFFER_BYTES,
+    } = await import('./server.js');
+    const { SESSION_CODE, setRequireApproval } = await import('./session.js');
     const { setUploadDir } = await import('./routes/upload.js');
     setUploadDir(dlDir);
+    setRequireApproval(true);
     pin = SESSION_CODE;
+
+    const getClientAddress = (req: {
+      headers: Record<string, string | string[] | undefined>;
+      socket?: { remoteAddress?: string };
+    }) =>
+      typeof req.headers['x-test-ip'] === 'string'
+        ? req.headers['x-test-ip']
+        : req.socket?.remoteAddress;
 
     let handler: ((req: never, res: never) => void) | null = null;
     httpServer = createServer((req, res) => handler?.(req as never, res as never));
     ioServer = new SocketIOServer(httpServer, {
-      allowRequest: createSocketAllowRequest(httpServer),
+      maxHttpBufferSize: SOCKET_MAX_HTTP_BUFFER_BYTES,
+      allowRequest: createSocketAllowRequest(httpServer, { getClientAddress }),
     });
-    const app = createApp(ioServer, httpServer);
+    const app = createApp(ioServer, httpServer, { getClientAddress });
     handler = app as unknown as (req: never, res: never) => void;
-    attachSocketHandlers(ioServer, httpServer);
+    attachSocketHandlers(ioServer, httpServer, { getClientAddress });
 
     await new Promise<void>((resolve) => {
       httpServer.listen(0, '127.0.0.1', () => resolve());
@@ -92,27 +106,72 @@ describe('End-to-End Real Server, Socket.IO & Edge-Case Flows', () => {
     rmSync(srcDir, { recursive: true, force: true });
   });
 
+  async function loginViaPinAndApprove(simIp: string): Promise<string> {
+    const authRes = await fetch(`${baseUrl}/api/auth`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-ip': simIp },
+      body: JSON.stringify({ code: pin }),
+    });
+    expect(authRes.status).toBe(202);
+    const pendingCookie = parseCookies(authRes);
+    const listRes = await fetch(`${baseUrl}/api/devices/pending`, {
+      headers: { 'x-droplan-token': localSecret },
+    });
+    const { pending } = (await listRes.json()) as { pending: Array<{ id: string }> };
+    for (const p of pending) {
+      await fetch(`${baseUrl}/api/devices/${p.id}/approve`, {
+        method: 'POST',
+        headers: { 'x-droplan-token': localSecret },
+      });
+    }
+    const pollRes = await fetch(`${baseUrl}/api/auth/pending`, {
+      headers: { Cookie: pendingCookie, 'x-test-ip': simIp },
+    });
+    expect(pollRes.status).toBe(200);
+    expect(((await pollRes.json()) as { status: string }).status).toBe('approved');
+    const approvedCookie = parseCookies(pollRes);
+    expect(approvedCookie).toContain('droplan_sess=');
+    return approvedCookie;
+  }
+
   it('verifies auth, multi-tab devices, chunked resume/409, suffix ranges, push revocation, messages & V1/V2 switching', async () => {
-    // 1. Auth flows: wrong PIN rejected, QR ?c=PIN & POST /api/auth succeed
+    // 1. Auth flows: wrong PIN rejected, static ?c=PIN ignored, single-use QR ?q=token & POST /api/auth + approval succeed
     const badAuth = await fetch(`${baseUrl}/api/auth`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'x-test-ip': '10.0.0.1' },
       body: JSON.stringify({ code: '0000' }),
     });
     expect(badAuth.status).toBe(401);
 
-    const qrRes = await fetch(`${baseUrl}/?c=${pin}`, { redirect: 'manual' });
+    const qrMint = await fetch(`${baseUrl}/api/admin/qr`, {
+      method: 'POST',
+      headers: { 'x-droplan-token': localSecret },
+    });
+    expect(qrMint.status).toBe(200);
+    const { token: qrTok } = (await qrMint.json()) as { token: string };
+    const qrRes = await fetch(`${baseUrl}/?q=${encodeURIComponent(qrTok)}`, {
+      redirect: 'manual',
+      headers: { 'x-test-ip': '10.0.0.2' },
+    });
     expect(qrRes.status).toBe(302);
-    const cookieA = parseCookies(qrRes);
+    const pendingCookieA = parseCookies(qrRes);
+    expect(pendingCookieA).toContain('droplan_sess=');
+    const pendListA = (await (
+      await fetch(`${baseUrl}/api/devices/pending`, { headers: { 'x-droplan-token': localSecret } })
+    ).json()) as { pending: Array<{ id: string }> };
+    for (const p of pendListA.pending) {
+      await fetch(`${baseUrl}/api/devices/${p.id}/approve`, {
+        method: 'POST',
+        headers: { 'x-droplan-token': localSecret },
+      });
+    }
+    const pollA = await fetch(`${baseUrl}/api/auth/pending`, {
+      headers: { Cookie: pendingCookieA, 'x-test-ip': '10.0.0.2' },
+    });
+    const cookieA = parseCookies(pollA);
     expect(cookieA).toContain('droplan_sess=');
 
-    const authB = await fetch(`${baseUrl}/api/auth`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code: pin }),
-    });
-    expect(authB.status).toBe(200);
-    const cookieB = parseCookies(authB);
+    const cookieB = await loginViaPinAndApprove('10.0.0.3');
 
     // 2. Real Socket.IO connections: renderer + unauthenticated phone (not counted) + multi-tab Phone A + Phone B
     const renderer = await connectClient(baseUrl, { type: 'renderer', token: localSecret });
@@ -406,18 +465,8 @@ describe('End-to-End Real Server, Socket.IO & Edge-Case Flows', () => {
   });
 
   it('verifies Phase 2 upload attribution, room privacy, duplicate rename, disk-seed reset & Trash registryOnly delete', async () => {
-    const authA = await fetch(`${baseUrl}/api/auth`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code: pin }),
-    });
-    const authB = await fetch(`${baseUrl}/api/auth`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code: pin }),
-    });
-    const cookieA = parseCookies(authA);
-    const cookieB = parseCookies(authB);
+    const cookieA = await loginViaPinAndApprove('10.0.0.4');
+    const cookieB = await loginViaPinAndApprove('10.0.0.5');
 
     const renderer = await connectClient(baseUrl, { type: 'renderer', token: localSecret });
     const phoneA = await connectClient(baseUrl, { type: 'phone', cookie: cookieA, ua: 'iPhone' });
@@ -587,18 +636,8 @@ describe('End-to-End Real Server, Socket.IO & Edge-Case Flows', () => {
   });
 
   it('verifies device-targeted push isolation, folder drop rejection, and messages 400/404/409 edge cases', async () => {
-    const authA = await fetch(`${baseUrl}/api/auth`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code: pin }),
-    });
-    const authB = await fetch(`${baseUrl}/api/auth`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code: pin }),
-    });
-    const cookieA = parseCookies(authA);
-    const cookieB = parseCookies(authB);
+    const cookieA = await loginViaPinAndApprove('10.0.0.6');
+    const cookieB = await loginViaPinAndApprove('10.0.0.7');
 
     const renderer = await connectClient(baseUrl, { type: 'renderer', token: localSecret });
     const phoneA = await connectClient(baseUrl, { type: 'phone', cookie: cookieA, ua: 'iPhone' });
@@ -803,5 +842,97 @@ describe('End-to-End Real Server, Socket.IO & Edge-Case Flows', () => {
     } finally {
       process.env['DROPLAN_LOCAL_SECRET'] = saved;
     }
+  });
+
+  it('enforces unauthenticated & pending Socket.IO caps, zero-room isolation, and Mac Disconnect revocation', async () => {
+    // Pending phone socket receives auth:pending (403) and joins zero broadcast rooms
+    const pendingRes = await fetch(`${baseUrl}/api/auth`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-ip': '10.0.1.5' },
+      body: JSON.stringify({ code: pin }),
+    });
+    expect(pendingRes.status).toBe(202);
+    const pendingCookie = parseCookies(pendingRes);
+
+    const pendingSock = connectSocket(baseUrl, {
+      transports: ['polling', 'websocket'],
+      query: { type: 'phone' },
+      extraHeaders: { Cookie: pendingCookie, 'x-test-ip': '10.0.1.5' },
+      reconnection: false,
+    });
+    const pendingPayload = await new Promise<{ status: number; pending: boolean }>((resolve) => {
+      pendingSock.once('auth:pending', resolve);
+    });
+    expect(pendingPayload).toEqual({ status: 403, pending: true });
+
+    let receivedRoomEvent = false;
+    pendingSock.on('file:received', () => {
+      receivedRoomEvent = true;
+    });
+
+    // Enforce max 5 unauthenticated/pending sockets per source (pendingSock is already #1 from 10.0.1.5)
+    const perIpSockets: ClientSocket[] = [];
+    for (let i = 0; i < 4; i++) {
+      const s = await new Promise<ClientSocket>((resolve, reject) => {
+        const sock = connectSocket(baseUrl, {
+          transports: ['polling', 'websocket'],
+          query: { type: 'phone' },
+          extraHeaders: { 'x-test-ip': '10.0.1.5' },
+          reconnection: false,
+        });
+        sock.once('connect', () => resolve(sock));
+        sock.once('connect_error', reject);
+      });
+      perIpSockets.push(s);
+    }
+    // 6th unauthenticated/pending socket from 10.0.1.5 is rejected
+    await expect(
+      new Promise<ClientSocket>((resolve, reject) => {
+        const sock = connectSocket(baseUrl, {
+          transports: ['polling', 'websocket'],
+          query: { type: 'phone' },
+          extraHeaders: { 'x-test-ip': '10.0.1.5' },
+          reconnection: false,
+        });
+        sock.once('connect', () => resolve(sock));
+        sock.once('connect_error', reject);
+      })
+    ).rejects.toThrow();
+
+    pendingSock.disconnect();
+    perIpSockets.forEach((s) => s.disconnect());
+    expect(receivedRoomEvent).toBe(false);
+
+    // Approve a device, connect socket, then Disconnect via Mac admin endpoint -> phone gets session:expired & loses auth
+    const cookie = await loginViaPinAndApprove('10.0.1.6');
+    const authedPhone = await connectClient(baseUrl, { type: 'phone', cookie, ua: 'iPhone' });
+    await new Promise((r) => setTimeout(r, 60));
+
+    const devsBody = (await (
+      await fetch(`${baseUrl}/api/devices`, { headers: { 'x-droplan-token': localSecret } })
+    ).json()) as { devices: Array<{ id: string }> };
+    const targetDev = devsBody.devices.find((d) => cookie.includes(d.id));
+    expect(targetDev).toBeDefined();
+    if (!targetDev) throw new Error('Expected device');
+
+    const expiredPromise = new Promise<{ reason: string; message?: string }>((resolve) => {
+      authedPhone.once('session:expired', resolve);
+    });
+    const disconnectPromise = new Promise<void>((resolve) => {
+      authedPhone.once('disconnect', () => resolve());
+    });
+
+    const discRes = await fetch(`${baseUrl}/api/devices/${targetDev.id}/disconnect`, {
+      method: 'POST',
+      headers: { 'x-droplan-token': localSecret },
+    });
+    expect(discRes.status).toBe(200);
+    const expiredEv = await expiredPromise;
+    expect(expiredEv.reason).toBe('disconnected');
+    await disconnectPromise;
+
+    // Revoked session can no longer call /api/files or reconnect without re-approval
+    const afterFiles = await fetch(`${baseUrl}/api/files`, { headers: { Cookie: cookie } });
+    expect(afterFiles.status).toBe(401);
   });
 });

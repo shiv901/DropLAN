@@ -33,7 +33,8 @@ npm run dev
 
 - Hot reload: Vite handles React changes automatically. Server/main changes require restarting `npm run dev`.
 - DevTools: Opens automatically in dev mode (detached window).
-- PIN logging: Logged once at server startup (`Session PIN: 4753`).
+- PIN logging: Logged once at server startup **only in dev runs** (`VITE_DEV_SERVER_URL` or `NODE_ENV=development`); packaged/production builds suppress PIN, QR tokens, and `DROPLAN_LOCAL_SECRET` from stdout logs.
+- Settings persistence: `userData` directory is created with mode `0o700` and `settings.json` written with mode `0o600`.
 
 ## Root Scripts Reference
 
@@ -87,6 +88,8 @@ xattr -cr /Applications/DropLAN.app
 | ---------------------- | ---------------- | ------------------------------------------------------------------------------------------ |
 | `SERVER_PORT`          | `3000`           | `packages/electron/src/main.ts`                                                            |
 | `PORT`                 | `3000`           | `packages/server/src/config.ts`                                                            |
+| `PIN_LENGTH`           | `6`              | Initial PIN digit count (`4 \| 6`; synced live via Settings)                               |
+| `REQUIRE_APPROVAL`     | `true`           | Initial Mac device-approval gate (`true \| false`; synced live via Settings)               |
 | `DROPLAN_LOCAL_SECRET` | (32-byte random) | Per-launch secret generated in `main.ts` / `scripts/dev.mjs` (`X-DropLAN-Token`)           |
 | `DROPLAN_APP_VERSION`  | (from Electron)  | `packages/server/src/version.ts` (packaged `utilityProcess` env)                           |
 | `DROPLAN_USER_DATA`    | (Electron app)   | `packages/electron/src/main.ts` (E2E isolated `userData` profile)                          |

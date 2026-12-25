@@ -494,7 +494,7 @@
         backdrop-filter: blur(8px);
         -webkit-backdrop-filter: blur(8px);
         z-index: 200;
-        display: flex;
+        display: none;
         align-items: center;
         justify-content: center;
         animation: fadein 0.2s ease;
@@ -539,6 +539,7 @@
       }
 
       .reconnect-reload-btn {
+        display: none;
         background: var(--accent);
         color: #fff;
         border: none;
@@ -986,13 +987,12 @@
     <div id="toast"></div>
 
     <!-- Reconnection overlay — shown when socket drops, hidden on reconnect -->
-    <div id="reconnect-overlay" style="display:none">
+    <div id="reconnect-overlay">
       <div class="reconnect-card">
         <div class="reconnect-spinner"></div>
         <p class="reconnect-title" id="reconnect-title">Connection lost</p>
         <p class="reconnect-subtitle" id="reconnect-subtitle">Reconnecting to DropLAN…</p>
-        <button class="reconnect-reload-btn" id="reconnect-reload-btn" style="display:none"
-          onclick="window.location.reload()">
+        <button class="reconnect-reload-btn" id="reconnect-reload-btn">
           Reload page
         </button>
       </div>
@@ -1857,14 +1857,15 @@
         );
       }
 
-      function showSessionExpiredOverlay() {
+      function showSessionExpiredOverlay(customMessage) {
         const overlay = document.getElementById('reconnect-overlay');
         const titleEl = document.getElementById('reconnect-title');
         const subtitleEl = document.getElementById('reconnect-subtitle');
         const reloadBtn = document.getElementById('reconnect-reload-btn');
         if (titleEl) titleEl.textContent = 'Session expired';
         if (subtitleEl) {
-          subtitleEl.textContent = 'DropLAN was restarted. Re-scan the QR code or tap Reload.';
+          subtitleEl.textContent =
+            customMessage || 'DropLAN was restarted. Re-scan the QR code or tap Reload.';
         }
         if (reloadBtn) reloadBtn.style.display = 'block';
         if (overlay) overlay.style.display = 'flex';
@@ -2457,6 +2458,9 @@
           const titleEl    = document.getElementById('reconnect-title');
           const subtitleEl = document.getElementById('reconnect-subtitle');
           const reloadBtn  = document.getElementById('reconnect-reload-btn');
+          if (reloadBtn) {
+            reloadBtn.addEventListener('click', () => window.location.reload());
+          }
           let reconnectAttempt = 0;
 
           function showReconnectOverlay(reason) {
@@ -2585,6 +2589,10 @@
           sock.on('messages:cleared', () => {
             messageList.length = 0;
             renderMessages();
+          });
+
+          sock.on('session:expired', (data) => {
+            showSessionExpiredOverlay(data && data.message ? data.message : undefined);
           });
 
         };
