@@ -25,9 +25,23 @@ When **Require approval for new devices** (default ON) is enabled, newly seen ph
 
 ## Strict Host Allowlist & Scoped Origin Policy (`F-01`, Zero Wildcard CORS)
 
-**Decision**: Removed global `Access-Control-Allow-Origin: *`, permissive `OPTIONS` handling, and Socket.IO `cors: { origin: '*' }`. Express and Socket.IO `allowRequest` enforce a strict `Host` header allowlist (IPv4/IPv6 literals, `localhost`, or `<os.hostname()>.local` matching the listening port → `421` otherwise) and scoped `Origin` checks (same-origin phones get zero CORS headers; foreign origins get `403` on mutations/preflights/sockets and zero CORS headers; loopback `Origin: null`/`file://` receives `Access-Control-Allow-Origin: null` and `VITE_DEV_SERVER_URL` receives its exact dev origin).
+**Decision**: Removed global `Access-Control-Allow-Origin: *`, permissive `OPTIONS` handling, and Socket.IO `cors: { origin: '*' }`. Express and Socket.IO `allowRequest` enforce a strict `Host` header allowlist (IPv4/IPv6 literals, `localhost`, or `<os.hostname()>.local` matching the listening port → `421` otherwise) and scoped `Origin` checks (same-origin phones get zero CORS headers; foreign origins including `Origin: null` and `file://` get `403` on mutations/preflights/sockets and zero CORS headers; loopback `app://droplan` and `VITE_DEV_SERVER_URL` receive their exact origin on loopback).
 
-**Why**: Defeats DNS rebinding across changing DHCP LAN IPs without hardcoding addresses, ensures foreign browser tabs cannot read responses (`null` from sandboxed iframes is still blocked by `X-DropLAN-Token`), and lets phone same-origin traffic work natively without CORS.
+**Why**: Defeats DNS rebinding across changing DHCP LAN IPs without hardcoding addresses, eliminates `file://`/`Origin: null` CORS exceptions (where sandboxed iframes on foreign sites also send `Origin: null`), and lets phone same-origin traffic work natively without CORS.
+
+---
+
+## Custom Privileged Protocol (`app://droplan`) & Electron `sandbox: true` (`F-07`)
+
+_(Superseded `sandbox: false` and `Origin: null` / `file://` decisions)_
+
+**Decision**:
+
+- Bundle `packages/electron/src/preload.ts` (and its static import `./security`) into a single CommonJS artifact (`dist/electron/preload.js`) using `esbuild` so the renderer no longer requires unbundled `require('./security')` at runtime, enabling `sandbox: true` in `BrowserWindow` `webPreferences` + `app.enableSandbox()` before `ready`.
+- Serve the non-dev Electron renderer over custom privileged scheme `app://droplan/index.html` (`protocol.registerSchemesAsPrivileged` + `protocol.handle('app', ...)`, symlink-contained in `clientDistRoot`), disable `GrantFileProtocolExtraPrivileges`, enforce strict `connect-src` (`127.0.0.1` + Vite dev), deny popups/permissions/external navigations, lock DevTools when `app.isPackaged`, and flip production fuses in `packages/electron/afterPack.mjs` (staging through `os.tmpdir()` on macOS so iCloud/FileProvider `com.apple.FinderInfo` on Desktop checkouts does not break `codesign --force --deep`).
+- Upgraded `electron` `27.3.11` → `45.8.2`, updated `app:readClipboard` / `app:writeClipboard` for Electron 45's async `clipboard` APIs, and switched renderer API/socket URLs in `packages/client` from `localhost` to `127.0.0.1` to match `connect-src` cleanly.
+
+**Why**: Runs the renderer inside full Chromium OS sandboxing, shuts off `ELECTRON_RUN_AS_NODE` / `NODE_OPTIONS` / `--inspect` / tampered-ASAR attacks (`EnableEmbeddedAsarIntegrityValidation: true` verified working unsigned on macOS arm64), and removes `file://` / `Origin: null` attack surface cleanly before any future main-process transport migration.
 
 ---
 
@@ -73,13 +87,9 @@ When **Require approval for new devices** (default ON) is enabled, newly seen ph
 
 ---
 
-## `sandbox: false` in BrowserWindow
+## Historical Note: Original `sandbox: false` & `file://` Decisions (Superseded in `F-07`)
 
-**Decision**: `sandbox: false` is set in the Electron `BrowserWindow` webPreferences.
-
-**Why**: The preload script uses `require('./security')` to import a local module. Electron's sandbox mode restricts `require` in preload scripts and caused this import to fail silently — `contextBridge.exposeInMainWorld` was never reached, so `window.electron` was `undefined` in the renderer and all IPC calls returned `undefined` via optional chaining.
-
-**Why it's still secure**: The real Electron security boundary is `contextIsolation: true` + `nodeIntegration: false`. `contextIsolation` ensures the renderer cannot access the preload's scope. `nodeIntegration: false` ensures the renderer cannot use Node APIs. `sandbox: false` only relaxes restrictions in the **preload**, which is trusted code we control.
+In early `0.x` on Electron 27, unbundled `require('./security')` forced `sandbox: false` and packaged builds loaded via `file://` (`Origin: null`). Both decisions are superseded by **Custom Privileged Protocol (`app://droplan`) & Electron `sandbox: true` (`F-07`)** above.
 
 ---
 
@@ -123,9 +133,9 @@ When **Require approval for new devices** (default ON) is enabled, newly seen ph
 
 ---
 
-## Scoped CORS Over Wildcard `*` (`F-01`)
+## Scoped CORS Over Wildcard `*` (`F-01`, Tightened in `F-07`)
 
-_(Superseded **CORS `*` Intentional**)_ Phone pages are served from the same HTTP origin as the server API (`http://{lanIp}:3000`) and do not require CORS headers. Wildcard `Access-Control-Allow-Origin: *` was removed and replaced with the strict `Host` allowlist + scoped Electron-only loopback CORS (`Access-Control-Allow-Origin: null` for `null`/`file://` on loopback, exact `VITE_DEV_SERVER_URL` in dev), with `X-DropLAN-Token` enforcing trust.
+_(Superseded **CORS `*` Intentional**)_ Phone pages are served from the same HTTP origin as the server API (`http://{lanIp}:3000`) and do not require CORS headers. Wildcard `Access-Control-Allow-Origin: *` was removed and replaced with the strict `Host` allowlist + scoped Electron-only loopback CORS (`app://droplan` in production/E2E, exact `VITE_DEV_SERVER_URL` in dev; `Origin: null`/`file://` rejected with `403`), with `X-DropLAN-Token` enforcing trust.
 
 ---
 
@@ -141,7 +151,7 @@ _(Superseded **CORS `*` Intentional**)_ Phone pages are served from the same HTT
 
 - PIN validation uses `crypto.timingSafeEqual` on short-lived LAN codes (not stored passwords), so `argon2` added an unused native install script without security benefit.
 - Express 5 resolves transitive `body-parser`/`proxy-addr` advisories and modernizes route/query handling; ESLint 10 flat config replaces legacy `.eslintrc.json`; explicit `esbuild` avoids relying on Vite's removed `esbuild` transitive hoist; React 19 & Zustand 5 stay current with zero `overrides` needed.
-- `typescript` stays on `6.0.3` (instead of `7.1.2`) until `typescript-eslint` raises its `<6.1.0` peer bound; `electron` (`27.3.11`) and `electron-builder` stay held for Batch 5 (`F-07`).
+- `typescript` stays on `6.0.3` (instead of `7.1.2`) until `typescript-eslint` raises its `<6.1.0` peer bound; `electron` (`45.8.2`), `electron-builder` (`^26.18.1`), and `@electron/fuses` (`^2.1.3`) were subsequently upgraded and locked down in `F-07`.
 
 ---
 

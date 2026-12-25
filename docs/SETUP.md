@@ -57,6 +57,7 @@ npm run dev
 | `npm run audit:deps`           | Run `npm audit --omit=dev --audit-level=high` on production dependencies                               |
 | `npm run version:set -- x.y.z` | Update `version` consistently across root and all workspace `package.json` files                       |
 | `npm run verify`               | Full offline quality gate: `type-check` → `lint` → `format:check` → `test` → `build` → `test:e2e`      |
+| `npm run verify:packaged`      | Verify packaged `.app` binary fuses (`@electron/fuses`), `RUN_AS_NODE` block & isolated launch         |
 | `npm run ci`                   | `npm run verify && npm run audit:deps`                                                                 |
 
 ## Versioning (Single Source of Truth)
@@ -74,7 +75,7 @@ At runtime:
 
 ## Unsigned Local Packaging (macOS)
 
-Local builds disable Apple Developer code signing, notarization, hardened runtime, and auto-update (`publish: null`, `identity: null`, `notarize: false`, `hardenedRuntime: false` in `packages/electron/electron-builder.yml`). Output lands in `packages/electron/dist/release/`.
+Local builds disable Apple Developer code signing, notarization, hardened runtime, and auto-update (`publish: null`, `identity: null`, `notarize: false`, `hardenedRuntime: false` in `packages/electron/electron-builder.yml`). `afterPack.mjs` flips all 6 Electron security fuses (`RunAsNode=off`, `EnableNodeOptionsEnvironmentVariable=off`, `EnableNodeCliInspectArguments=off`, `EnableEmbeddedAsarIntegrityValidation=on`, `OnlyLoadAppFromAsar=on`, `GrantFileProtocolExtraPrivileges=off`) and ad-hoc signs the bundle via an isolated `os.tmpdir()` stage so macOS iCloud/FileProvider `FinderInfo` xattrs in Desktop checkouts do not break `codesign`. Output lands in `packages/electron/dist/release/`; verify packaged `.app` integrity locally via `npm run verify:packaged`.
 
 If macOS Gatekeeper blocks a copied or downloaded unsigned `DropLAN.app` ("unidentified developer" or "app is damaged"), strip the quarantine attribute locally or right-click → **Open**:
 

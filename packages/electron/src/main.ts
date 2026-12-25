@@ -13,6 +13,8 @@ import {
   ipcMain,
   Menu,
   nativeImage,
+  protocol,
+  session,
   utilityProcess,
   shell,
   Notification as ElectronNotification,
@@ -32,12 +34,27 @@ import {
   statSync,
   existsSync,
 } from 'fs';
-import { pathToFileURL } from 'url';
 import QRCode from 'qrcode';
 import type { ServerStatusMessage, ServerInfo, AppSettings } from '@droplan/types';
 import { openSafeExternalUrl } from './externalUrl';
 import { isAuthorizedLocalSecretCaller } from './security';
 import { syncSettingsToServer } from './settingsSync';
+import {
+  evaluateRuntimeSecurity,
+  readFuseWireStateSync,
+  validateSecuritySettings,
+  type RuntimeGuardsSnapshot,
+  type RuntimeSecurityReport,
+} from './audit';
+import {
+  APP_ENTRY_URL,
+  APP_ORIGIN,
+  APP_PROTOCOL_SCHEME,
+  buildRendererCsp,
+  canOpenDevTools,
+  isAllowedNavigationUrl,
+  resolveAppProtocolAsset,
+} from './hardening';
 import {
   openValidatedFileById,
   previewValidatedFileById,
@@ -66,6 +83,55 @@ interface E2ENativeBridge {
   ) => Promise<Electron.MessageBoxReturnValue>;
   setWindowSize: (width: number, height: number) => void;
   quitApp: () => void;
+  getLastWebPreferences: () => Record<string, unknown> | undefined;
+  getSecurityReport: () => RuntimeSecurityReport;
+}
+
+const runtimeGuards: RuntimeGuardsSnapshot = {
+  willNavigate: false,
+  willRedirect: false,
+  windowOpen: false,
+  willAttachWebview: false,
+  permissionRequest: false,
+  permissionCheck: false,
+  csp: false,
+  devToolsDisabledInPackaged: false,
+};
+
+let lastAppliedWebPreferences: Record<string, unknown> | undefined;
+
+function readLiveWebPreferences(
+  wc: Electron.WebContents | undefined
+): Record<string, unknown> | undefined {
+  const withInternal = wc as
+    (Electron.WebContents & { getLastWebPreferences?: () => Record<string, unknown> }) | undefined;
+  if (withInternal && typeof withInternal.getLastWebPreferences === 'function') {
+    return withInternal.getLastWebPreferences();
+  }
+  return lastAppliedWebPreferences;
+}
+
+function collectRuntimeSecurityReport(): RuntimeSecurityReport {
+  const devUrl = process.env['VITE_DEV_SERVER_URL'];
+  const wp = readLiveWebPreferences(mainWindow?.webContents);
+  return evaluateRuntimeSecurity({
+    isPackaged: app.isPackaged,
+    appOrigin: devUrl ? new URL(devUrl).origin : APP_ORIGIN,
+    webPreferences: {
+      contextIsolation: wp?.['contextIsolation'] as boolean | undefined,
+      sandbox: wp?.['sandbox'] as boolean | undefined,
+      nodeIntegration: wp?.['nodeIntegration'] as boolean | undefined,
+      webSecurity: wp?.['webSecurity'] as boolean | undefined,
+      allowRunningInsecureContent: wp?.['allowRunningInsecureContent'] as boolean | undefined,
+      webviewTag: wp?.['webviewTag'] as boolean | undefined,
+      devTools: wp?.['devTools'] as boolean | undefined,
+    },
+    guards: {
+      ...runtimeGuards,
+      devToolsDisabledInPackaged: app.isPackaged ? !canOpenDevTools(app.isPackaged) : true,
+    },
+    fuses: readFuseWireStateSync(process.execPath),
+  });
 }
 
 const e2eNativeBridge: E2ENativeBridge | null = process.env['DROPLAN_USER_DATA']
@@ -78,6 +144,8 @@ const e2eNativeBridge: E2ENativeBridge | null = process.env['DROPLAN_USER_DATA']
       showMessageBox: (win, options) => dialog.showMessageBox(win, options),
       setWindowSize: (width, height) => mainWindow?.setSize(width, height),
       quitApp: () => app.quit(),
+      getLastWebPreferences: () => readLiveWebPreferences(mainWindow?.webContents),
+      getSecurityReport: () => collectRuntimeSecurityReport(),
     }
   : null;
 
@@ -111,10 +179,10 @@ const LOCAL_SECRET =
     ? process.env['DROPLAN_LOCAL_SECRET']
     : randomBytes(32).toString('hex');
 
-function getExpectedClientFilePath(): string {
+function getExpectedClientDistDir(): string {
   const candidate = app.isPackaged
-    ? join(process.resourcesPath, 'client', 'index.html')
-    : join(__dirname, '..', '..', 'packages', 'client', 'dist', 'index.html');
+    ? join(process.resourcesPath, 'client')
+    : join(__dirname, '..', '..', 'packages', 'client', 'dist');
   try {
     return existsSync(candidate) ? realpathSync(candidate) : candidate;
   } catch {
@@ -280,8 +348,112 @@ async function fetchSessionCode(): Promise<string> {
 /*  Window                                                              */
 /* ------------------------------------------------------------------ */
 
+function configureSessionHardening(devUrl?: string): void {
+  if (!devUrl) {
+    const clientDistRoot = getExpectedClientDistDir();
+    protocol.handle(APP_PROTOCOL_SCHEME, (request) => {
+      if (request.method !== 'GET' && request.method !== 'HEAD') {
+        return new Response('Method Not Allowed', { status: 405 });
+      }
+      const resolved = resolveAppProtocolAsset(request.url, clientDistRoot);
+      if (!resolved.ok) {
+        return new Response(resolved.status === 403 ? 'Forbidden' : 'Not Found', {
+          status: resolved.status,
+        });
+      }
+      const body =
+        request.method === 'HEAD' ? null : new Uint8Array(readFileSync(resolved.filePath));
+      return new Response(body, {
+        status: 200,
+        headers: {
+          'Content-Type': resolved.contentType,
+          'Cache-Control': 'no-store',
+        },
+      });
+    });
+  }
+
+  session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => {
+    callback(false);
+  });
+  runtimeGuards.permissionRequest = true;
+
+  session.defaultSession.setPermissionCheckHandler(() => false);
+  runtimeGuards.permissionCheck = true;
+
+  let devOrigin: string | undefined;
+  if (devUrl) {
+    try {
+      devOrigin = new URL(devUrl).origin;
+    } catch {
+      devOrigin = undefined;
+    }
+  }
+  const rendererOriginPrefix = `${devOrigin ?? APP_ORIGIN}/`;
+  const cspHeader = buildRendererCsp({
+    serverPort: SERVER_PORT,
+    devOrigin,
+    allowInlineStyle: Boolean(devOrigin),
+  });
+
+  session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
+    if (
+      !details.url.startsWith(rendererOriginPrefix) &&
+      details.url !== (devOrigin ?? APP_ORIGIN)
+    ) {
+      callback({ responseHeaders: details.responseHeaders });
+      return;
+    }
+    const headers: Record<string, string | string[]> = { ...(details.responseHeaders ?? {}) };
+    for (const key of Object.keys(headers)) {
+      if (key.toLowerCase() === 'content-security-policy') {
+        delete headers[key];
+      }
+    }
+    headers['Content-Security-Policy'] = [cspHeader];
+    callback({ responseHeaders: headers });
+  });
+  runtimeGuards.csp = true;
+}
+
+function installPackagedAppMenu(): void {
+  if (!app.isPackaged) return;
+  const template: Electron.MenuItemConstructorOptions[] = [
+    {
+      label: app.name,
+      submenu: [
+        { role: 'about' },
+        { type: 'separator' },
+        { role: 'hide' },
+        { role: 'hideOthers' },
+        { role: 'unhide' },
+        { type: 'separator' },
+        { role: 'quit' },
+      ],
+    },
+    {
+      label: 'Edit',
+      submenu: [
+        { role: 'undo' },
+        { role: 'redo' },
+        { type: 'separator' },
+        { role: 'cut' },
+        { role: 'copy' },
+        { role: 'paste' },
+        { role: 'selectAll' },
+      ],
+    },
+    {
+      label: 'Window',
+      submenu: [{ role: 'minimize' }, { role: 'close' }],
+    },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
 async function createWindow(): Promise<void> {
-  mainWindow = new BrowserWindow({
+  const devUrl = process.env['VITE_DEV_SERVER_URL'];
+  const windowOptions: Electron.BrowserWindowConstructorOptions = {
     width: 1100,
     height: 720,
     minWidth: 800,
@@ -292,17 +464,46 @@ async function createWindow(): Promise<void> {
     trafficLightPosition: { x: 16, y: 16 },
     webPreferences: {
       contextIsolation: true,
-      // sandbox:false is required so the preload's require('./security') resolves correctly.
-      // Security is maintained by contextIsolation:true + nodeIntegration:false.
-      sandbox: false,
+      sandbox: true,
       nodeIntegration: false,
       webSecurity: true,
+      allowRunningInsecureContent: false,
+      webviewTag: false,
+      devTools: canOpenDevTools(app.isPackaged),
       preload: join(__dirname, 'preload.js'),
     },
-  });
+  };
+  const precheck = validateSecuritySettings(windowOptions);
+  if (!precheck.valid) {
+    throw new Error(`Unsafe BrowserWindow configuration: ${precheck.violations.join('; ')}`);
+  }
+  lastAppliedWebPreferences = windowOptions.webPreferences as Record<string, unknown>;
 
-  // In dev: load Vite dev server. In production: load from extraResources.
-  const devUrl = process.env['VITE_DEV_SERVER_URL'];
+  mainWindow = new BrowserWindow(windowOptions);
+
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  runtimeGuards.windowOpen = true;
+
+  mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
+    if (!isAllowedNavigationUrl(targetUrl, { devUrl })) {
+      event.preventDefault();
+    }
+  });
+  runtimeGuards.willNavigate = true;
+
+  mainWindow.webContents.on('will-redirect', (event, targetUrl) => {
+    if (!isAllowedNavigationUrl(targetUrl, { devUrl })) {
+      event.preventDefault();
+    }
+  });
+  runtimeGuards.willRedirect = true;
+
+  mainWindow.webContents.on('will-attach-webview', (event) => {
+    event.preventDefault();
+  });
+  runtimeGuards.willAttachWebview = true;
+
+  // In dev: load Vite dev server. In production / E2E: load custom app://droplan protocol.
   if (devUrl) {
     let retries = 0;
     mainWindow.webContents.on('did-fail-load', (_e, errorCode, _desc, validatedURL) => {
@@ -318,10 +519,11 @@ async function createWindow(): Promise<void> {
     });
     await waitForUrl(devUrl);
     void mainWindow.loadURL(devUrl);
-    mainWindow.webContents.openDevTools({ mode: 'detach' });
+    if (canOpenDevTools(app.isPackaged)) {
+      mainWindow.webContents.openDevTools({ mode: 'detach' });
+    }
   } else {
-    // extraResources puts the client build at Resources/client/
-    void mainWindow.loadFile(getExpectedClientFilePath());
+    void mainWindow.loadURL(APP_ENTRY_URL);
   }
 
   mainWindow.on('closed', () => {
@@ -447,7 +649,6 @@ function setupIpcHandlers(): void {
   ipcMain.handle('app:getLocalSecret', (event): string => {
     const win = mainWindow;
     const devUrl = process.env['VITE_DEV_SERVER_URL'];
-    const expectedFileUrl = devUrl ? undefined : pathToFileURL(getExpectedClientFilePath()).href;
     const authorized = isAuthorizedLocalSecretCaller({
       hasMainWindow: Boolean(win),
       mainWindowDestroyed: Boolean(win?.isDestroyed()),
@@ -457,7 +658,7 @@ function setupIpcHandlers(): void {
       senderFrameEqualsMainFrame: Boolean(win && event.senderFrame === win.webContents.mainFrame),
       senderFrameUrl: event.senderFrame?.url,
       devOrigin: devUrl,
-      expectedClientFileUrl: expectedFileUrl,
+      expectedAppUrl: devUrl ? undefined : APP_ENTRY_URL,
     });
     if (!authorized) {
       throw new Error('Unauthorized IPC caller');
@@ -466,6 +667,9 @@ function setupIpcHandlers(): void {
   });
 
   ipcMain.handle('app:openDevTools', () => {
+    if (!canOpenDevTools(app.isPackaged)) {
+      throw new Error('DevTools are disabled in packaged builds');
+    }
     if (mainWindow?.webContents) {
       mainWindow.webContents.toggleDevTools();
     }
@@ -892,12 +1096,12 @@ function setupIpcHandlers(): void {
     return result.filePaths;
   });
 
-  ipcMain.handle('app:readClipboard', (): string => {
-    return clipboard.readText();
+  ipcMain.handle('app:readClipboard', async (): Promise<string> => {
+    return await clipboard.readText();
   });
 
-  ipcMain.handle('app:writeClipboard', (_event, text: string): void => {
-    clipboard.writeText(typeof text === 'string' ? text : '');
+  ipcMain.handle('app:writeClipboard', async (_event, text: string): Promise<void> => {
+    await clipboard.writeText(typeof text === 'string' ? text : '');
   });
 }
 
@@ -953,6 +1157,8 @@ function setupEventHandlers(): void {
 
   app.on('ready', () => {
     setPowerSaveMode('sharing');
+    configureSessionHardening(process.env['VITE_DEV_SERVER_URL']);
+    installPackagedAppMenu();
     setupIpcHandlers();
     const startup = async () => {
       // In production (no Vite URL), start the Express server via utilityProcess;
@@ -966,6 +1172,9 @@ function setupEventHandlers(): void {
         });
       }
       await createWindow();
+      runtimeGuards.devToolsDisabledInPackaged = app.isPackaged
+        ? !canOpenDevTools(app.isPackaged)
+        : true;
     };
     startup().catch((err: unknown) => {
       console.error('[electron] Startup failed:', err);
@@ -991,6 +1200,20 @@ function setupEventHandlers(): void {
   });
 }
 
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: APP_PROTOCOL_SCHEME,
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+      stream: true,
+    },
+  },
+]);
+
+app.enableSandbox();
 setupEventHandlers();
 
 export { mainWindow };

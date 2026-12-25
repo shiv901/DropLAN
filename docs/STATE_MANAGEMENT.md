@@ -112,7 +112,7 @@ All V2 phone state lives in memory for the lifetime of the browser tab (closing 
 
 ### Invoke channels (renderer → main) & Preload Helpers
 
-- Preload (`packages/electron/src/preload.ts`) additionally exposes `getPathForFile(file: File): string` (`webUtils?.getPathForFile` with Electron 27 `File.path` fallback) for OS file drops without granting Node access.
+- Preload (`packages/electron/src/preload.ts`) is bundled with `esbuild` so `sandbox: true` stays enabled and additionally exposes `getPathForFile(file: File): string` (`webUtils?.getPathForFile` on Electron 45, with legacy fallback) for OS file drops without granting Node access.
 
 ```ts
 'app:getServerInfo'      → ServerInfo

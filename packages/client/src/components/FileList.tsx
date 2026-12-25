@@ -278,7 +278,7 @@ export function FileList({
     };
   }, [visibleFiles, thumbnails]);
 
-  const baseUrl = `http://localhost:${serverPort}`;
+  const baseUrl = `http://127.0.0.1:${serverPort}`;
 
   const fetchFiles = useCallback(async () => {
     try {

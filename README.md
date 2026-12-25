@@ -143,7 +143,7 @@ DropLAN/
 │   │       ├── hooks/          Shared controller & Transfers feed/grouping selectors
 │   │       ├── stores/         Zustand app, transfer & UI/toast stores
 │   │       └── utils/          fileActions, localAuth, targetResolver, time, url
-│   └── electron/               Electron 27 main process, preload & packaging
+│   └── electron/               Electron 45 main process, hardening, bundled preload & packaging
 │       └── src/
 │           ├── main.ts         App lifecycle, server fork, IPC handlers, Settings & PowerSave
 │           ├── fileIpc.ts      fileId resolution, lstat/realpath checks & dangerous-type guard
@@ -160,7 +160,7 @@ DropLAN/
 
 | Layer        | Technology                                      | Purpose                                             |
 | ------------ | ----------------------------------------------- | --------------------------------------------------- |
-| Desktop      | Electron 27                                     | Native macOS shell, Finder/Quick Look & Trash       |
+| Desktop      | Electron 45                                     | Native macOS shell, Finder/Quick Look & Trash       |
 | UI Framework | React 19 + Vite 8                               | Desktop renderer (V2 default + V1 fallback)         |
 | Styling & UI | Vanilla CSS + `lucide-react` + offline webfonts | Custom dark UI (Montserrat + JetBrains Mono)        |
 | State        | Zustand + React Query                           | Desktop UI & server state                           |
@@ -175,7 +175,7 @@ DropLAN/
 
 DropLAN is designed for **trusted local networks** (home / small office). Key protections documented in [docs/SECURITY.md](docs/SECURITY.md) & [docs/AUDIT.md](docs/AUDIT.md):
 
-- **Renderer isolation**: `contextIsolation: true`, `nodeIntegration: false`, strict IPC allowlists in [security.ts](packages/electron/src/security.ts), and main-window/main-frame checks on `app:getLocalSecret`.
+- **Renderer isolation & runtime hardening (`F-07`)**: `sandbox: true` (`app.enableSandbox()` + esbuild-bundled preload), `contextIsolation: true`, `nodeIntegration: false`, custom `app://droplan` renderer origin (no `Origin: null` or `file://` exceptions), strict renderer CSP, navigation/window/permission locks, packaged DevTools lockout, 6 flipped security fuses (`afterPack.mjs`), and live runtime security evaluation in [audit.ts](packages/electron/src/audit.ts).
 - **No bare loopback trust (`F-01`)**: Local admin/renderer endpoints and `type=renderer` sockets require a per-launch 32-byte `DROPLAN_LOCAL_SECRET` verified with SHA-256 `crypto.timingSafeEqual` (fail-closed when unset), strict `Host` header allowlists (`421`), and scoped `Origin`/CORS (`403` on foreign origins, zero `*`).
 - **ID-based file IPCs & macOS quarantine (`F-06`)**: Download-folder IPCs pass `fileId` resolved via localhost `/api/files/:id/location` and re-validated (`lstatSync` + `realpathSync` containment) in main; received uploads get macOS `com.apple.quarantine` (`xattr`) and trigger a native `"This file can run code"` confirmation on **Open** (Quick Look **Preview** and **Reveal in Finder** stay prompt-free).
 - **Symlink & stream hardening (`F-06`, `F-08`)**: `seedFromDisk`/`fs.watch` ignore non-regular files/symlinks via `lstatSync`; downloads/pushes open with `O_RDONLY | O_NOFOLLOW` + `fstat`; chunk uploads validate offsets/bounds (`16 MiB` / `totalSize`), disk headroom, and quotas.
@@ -203,7 +203,7 @@ DropLAN is designed for **trusted local networks** (home / small office). Key pr
 - [ ] **Request-to-connect approval & device nicknames**
 - [ ] **Auto folder `.zip` compression** before Send to Phone
 - [x] **Dependency advisory upgrades & ASAR/CI cleanup (`F-10`)** — Express 5, React 19, Vite 8, Vitest 5, ESLint 10, `audit:deps` = 0
-- [ ] **Electron LTS upgrade & fuse hardening (`F-07`)**
+- [x] **Electron 45 upgrade & runtime/fuse hardening (`F-07`)** — `sandbox: true`, `app://droplan`, navigation/permission/CSP locks, 6 flipped fuses & `verify:packaged`
 - [ ] Windows / Linux builds & local HTTPS exploration
 
 ---
@@ -211,17 +211,20 @@ DropLAN is designed for **trusted local networks** (home / small office). Key pr
 ## 🧪 Testing
 
 ```bash
-# Run all Vitest unit & integration tests (39 files, 295 tests)
+# Run all Vitest unit & integration tests (40 files, 299 tests)
 npm test
 
 # Watch mode
 npm run test:watch
 
-# Run Playwright E2E suite (25 tests: mobile Chromium/WebKit, Electron Mac, security)
+# Run Playwright E2E suite (26 tests: mobile Chromium/WebKit, Electron Mac, security)
 npm run test:e2e
 
 # Full offline verification gate (type-check + lint + format + test + build + e2e)
 npm run verify
+
+# Verify packaged DropLAN.app binary fuses, RUN_AS_NODE block & startup
+npm run verify:packaged
 ```
 
 ---
@@ -230,11 +233,11 @@ npm run verify
 
 See [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) for the active & resolved list, including:
 
-| Issue                                                                 | Notes / Workaround                                                                     |
-| --------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| Remaining dev-only advisories in `electron` / `electron-builder`      | Deferred to Batch 5 (`F-07`); runtime `npm run audit:deps` reports **0** advisories    |
-| Text/clipboard history & outgoing push status clear on app restart    | Received files persist on disk (`~/Downloads/DropLAN/` re-seeded at startup) by design |
-| Unsigned local macOS builds trigger Gatekeeper prompt if moved/copied | Right-click → Open or see [docs/SETUP.md](docs/SETUP.md)                               |
+| Issue                                                                      | Notes / Workaround                                                                                                     |
+| -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Remaining dev-only advisories in `electron-builder` packaging dependencies | Deferred/upstream transitive (`tar`, `minimatch`, `semver`); `electron` (`45.8.2`) & runtime `audit:deps` report **0** |
+| Text/clipboard history & outgoing push status clear on app restart         | Received files persist on disk (`~/Downloads/DropLAN/` re-seeded at startup) by design                                 |
+| Unsigned local macOS builds trigger Gatekeeper prompt if moved/copied      | Right-click → Open or see [docs/SETUP.md](docs/SETUP.md)                                                               |
 
 ---
 

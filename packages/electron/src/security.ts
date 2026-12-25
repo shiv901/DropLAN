@@ -88,13 +88,13 @@ export interface LocalSecretCallerCheck {
   senderFrameEqualsMainFrame: boolean;
   senderFrameUrl: string | undefined;
   devOrigin?: string;
-  expectedClientFileUrl?: string;
+  expectedAppUrl?: string;
 }
 
 /**
  * Authorize callers of `app:getLocalSecret`:
  * restricts access exclusively to the main window's active main frame at the app's own URL.
- * Rejects child windows, subframes/iframes, and unexpected origins or file paths.
+ * Rejects child windows, subframes/iframes, file://, and unexpected origins or paths.
  */
 export function isAuthorizedLocalSecretCaller(input: LocalSecretCallerCheck): boolean {
   if (!input.hasMainWindow || input.mainWindowDestroyed) {
@@ -126,14 +126,16 @@ export function isAuthorizedLocalSecretCaller(input: LocalSecretCallerCheck): bo
     }
   }
 
-  if (input.expectedClientFileUrl) {
+  if (input.expectedAppUrl) {
     try {
-      const expectedFile = new URL(input.expectedClientFileUrl);
+      const expectedApp = new URL(input.expectedAppUrl);
       return (
-        frameUrl.protocol === 'file:' &&
-        expectedFile.protocol === 'file:' &&
-        frameUrl.pathname === expectedFile.pathname &&
-        frameUrl.search === ''
+        expectedApp.protocol === 'app:' &&
+        frameUrl.protocol === 'app:' &&
+        frameUrl.hostname.toLowerCase() === expectedApp.hostname.toLowerCase() &&
+        frameUrl.pathname === expectedApp.pathname &&
+        frameUrl.search === '' &&
+        frameUrl.hash === ''
       );
     } catch {
       return false;

@@ -1014,34 +1014,43 @@ describe('Server Auth, QR Auto-Login & Browser UI', () => {
     expect(foreignPostPush.status).toBe(403);
     expect(foreignPostPush.headers['access-control-allow-origin']).toBeUndefined();
 
-    // 3. Packaged renderer Origin: null / file:// over loopback gets Access-Control-Allow-Origin: null; off loopback rejected
+    // 3. Packaged renderer Origin: app://droplan over loopback gets ACAO: app://droplan; null, file://, and remote app:// rejected
+    const loopbackAppOrigin = await callApp(app, {
+      method: 'OPTIONS',
+      url: '/api/files',
+      remoteIp: '127.0.0.1',
+      headers: { host: '127.0.0.1:3000', origin: 'app://droplan' },
+    });
+    expect(loopbackAppOrigin.status).toBe(204);
+    expect(loopbackAppOrigin.headers['access-control-allow-origin']).toBe('app://droplan');
+    expect(loopbackAppOrigin.headers['vary']).toBe('Origin');
+
     const loopbackNullOrigin = await callApp(app, {
       method: 'OPTIONS',
       url: '/api/files',
       remoteIp: '127.0.0.1',
       headers: { host: '127.0.0.1:3000', origin: 'null' },
     });
-    expect(loopbackNullOrigin.status).toBe(204);
-    expect(loopbackNullOrigin.headers['access-control-allow-origin']).toBe('null');
-    expect(loopbackNullOrigin.headers['vary']).toBe('Origin');
+    expect(loopbackNullOrigin.status).toBe(403);
+    expect(loopbackNullOrigin.headers['access-control-allow-origin']).toBeUndefined();
 
     const loopbackFileOrigin = await callApp(app, {
-      method: 'GET',
-      url: '/api/health',
+      method: 'OPTIONS',
+      url: '/api/files',
       remoteIp: '127.0.0.1',
       headers: { host: '127.0.0.1:3000', origin: 'file://' },
     });
-    expect(loopbackFileOrigin.status).toBe(200);
-    expect(loopbackFileOrigin.headers['access-control-allow-origin']).toBe('null');
+    expect(loopbackFileOrigin.status).toBe(403);
+    expect(loopbackFileOrigin.headers['access-control-allow-origin']).toBeUndefined();
 
-    const remoteNullOrigin = await callApp(app, {
+    const remoteAppOrigin = await callApp(app, {
       method: 'OPTIONS',
       url: '/api/files',
       remoteIp: '192.168.1.42',
-      headers: { host: '192.168.1.5:3000', origin: 'null' },
+      headers: { host: '192.168.1.5:3000', origin: 'app://droplan' },
     });
-    expect(remoteNullOrigin.status).toBe(403);
-    expect(remoteNullOrigin.headers['access-control-allow-origin']).toBeUndefined();
+    expect(remoteAppOrigin.status).toBe(403);
+    expect(remoteAppOrigin.headers['access-control-allow-origin']).toBeUndefined();
 
     // 4. Every loopback-trusting route returns 401 without secret and works with valid secret
     const loopbackTargets: Array<{

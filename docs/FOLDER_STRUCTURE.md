@@ -87,15 +87,17 @@ droplan/
 │   │   └── vite.config.ts
 │   │
 │   ├── electron/
+│   │   ├── afterPack.mjs          ← electron-builder hook flipping 6 production Electron fuses (staged on macOS)
 │   │   └── src/
-│   │       ├── main.ts            ← lifecycle, IPC handlers, fetchSessionCode, QR gen
+│   │       ├── main.ts            ← lifecycle, IPC handlers, app://droplan protocol, fetchSessionCode, QR gen
+│   │       ├── hardening.ts       ← CSP builder, navigation/redirect allowlist & app:// asset resolver
 │   │       ├── fileIpc.ts         ← fileId lookup + main-process realpath/lstat & dangerous-open guard
-│   │       ├── preload.ts         ← contextBridge: exposes window.electron to renderer
+│   │       ├── preload.ts         ← contextBridge: exposes window.electron to renderer (esbuild-bundled)
 │   │       ├── settingsSync.ts    ← syncs persisted settings.json (PIN length, approval, folder) on dev/restart
 │   │       ├── security.ts        ← IPC channel allowlists & app:getLocalSecret frame guard
 │   │       ├── externalUrl.ts     ← URL scheme validation & http confirmation dialog
-│   │       └── audit.ts           ← security audit helpers
-│   │   └── package.json
+│   │       └── audit.ts           ← live runtime WebPreferences, guard & Electron fuse audit helpers
+│   │   └── package.json           ← build: tsc + esbuild bundle preload.js for sandbox: true
 │   │
 │   └── types/
 │       └── src/
@@ -116,8 +118,15 @@ droplan/
 │   ├── mac-transfers.spec.ts      ← Mac V2 Transfers feed, alignment, groups, Composer, QR timers, IPC & restart
 │   ├── security-batch1.spec.ts    ← Hostile cross-origin attack, F-02 bad-% upload & F-03 V1 XSS regression
 │   ├── security-batch2.spec.ts    ← F-06 quarantine/Quick Look/dangerous Open/V1 regression & F-08 symlink/413/507
-│   └── security-batch3.spec.ts    ← F-04/F-05/F-09/F-11 E2E (6-digit PIN, approval, Disconnect, ?q=, 0600, logs)
+│   ├── security-batch3.spec.ts    ← F-04/F-05/F-09/F-11 E2E (6-digit PIN, approval, Disconnect, ?q=, 0600, logs)
+│   └── security-batch4.spec.ts    ← F-07 E2E (sandbox, app://droplan CSP, nav/popup/permission locks, runtime audit)
 ├── playwright.config.ts           ← Playwright mobile Chromium/WebKit, Electron & security projects
+├── scripts/
+│   ├── clean.mjs                  ← workspace build artifact cleaner
+│   ├── dev.mjs                    ← local secret generator + concurrently launcher
+│   ├── free-ports.mjs             ← DropLAN-owned port guard
+│   ├── verify-packaged.mjs        ← post-package binary fuse, RUN_AS_NODE & DropLAN.app smoke check
+│   └── version-set.mjs            ← aligns version across all workspaces
 ├── build/                         ← electron-builder output (.dmg, .app)
 ├── package.json                   ← workspace root; dev/build/package scripts
 └── tsconfig.json                  ← base TS config

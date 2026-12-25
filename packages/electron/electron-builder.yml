@@ -3,9 +3,9 @@ productName: DropLAN
 copyright: Copyright © 2026
 publish: null
 
-# electron-builder needs an exact version (not a semver range like ^27.0.0)
+# electron-builder needs an exact version (not a semver range like ^45.8.2)
 # Pin to whatever is installed in node_modules
-electronVersion: "27.3.11"
+electronVersion: "45.8.2"
 
 # Override package.json fields inside the packaged bundle.
 # The monorepo main is "../../dist/electron/main.js" (correct for dev),
@@ -17,6 +17,8 @@ extraMetadata:
 directories:
   output: dist/release
   buildResources: build
+
+afterPack: ./afterPack.mjs
 
 # Main Electron entry — from: paths are relative to packages/electron/
 files:

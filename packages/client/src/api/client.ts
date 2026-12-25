@@ -8,7 +8,7 @@ import { getLocalSecret, LOCAL_SECRET_HEADER } from '../utils/localAuth';
 class ApiClient {
   private client: AxiosInstance;
 
-  constructor(baseURL: string = 'http://localhost:3000') {
+  constructor(baseURL: string = 'http://127.0.0.1:3000') {
     this.client = axios.create({
       baseURL,
       headers: {

@@ -323,9 +323,18 @@ export function useDropLanController(): DropLanController {
   const speedTrackersRef = useRef<Map<string, SpeedTracker>>(new Map());
   const pushSpeedTrackersRef = useRef<Map<string, SpeedTracker>>(new Map());
   const prevDevicesRef = useRef<ConnectedDevice[] | null>(null);
-  const pushMetaRef = useRef<Map<string, { name: string; status: string; notifiedDone?: boolean }>>(
-    new Map()
-  );
+  const pushMetaRef = useRef<
+    Map<
+      string,
+      {
+        name: string;
+        status: string;
+        notifiedDone?: boolean;
+        deviceId?: string;
+        deviceName?: string;
+      }
+    >
+  >(new Map());
   const errorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const connectedDevices = devices.length;
 
@@ -447,7 +456,7 @@ export function useDropLanController(): DropLanController {
   // Keep server's mobile UI version synced when dev server or settings updates
   useEffect(() => {
     if (!serverInfo?.port) return;
-    void localFetch(`http://localhost:${serverInfo.port}/api/admin/set-ui-version`, {
+    void localFetch(`http://127.0.0.1:${serverInfo.port}/api/admin/set-ui-version`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ uiVersion }),
@@ -458,7 +467,7 @@ export function useDropLanController(): DropLanController {
   useEffect(() => {
     if (!serverInfo?.port) return;
 
-    const sock = connectSocket(`http://localhost:${serverInfo.port}`, {
+    const sock = connectSocket(`http://127.0.0.1:${serverInfo.port}`, {
       reconnectionAttempts: Infinity,
       reconnectionDelayMax: 5000,
       transports: ['websocket', 'polling'],
@@ -573,7 +582,7 @@ export function useDropLanController(): DropLanController {
       setFiles(nextFiles ?? []);
     });
 
-    void localFetch(`http://localhost:${serverInfo.port}/api/files`)
+    void localFetch(`http://127.0.0.1:${serverInfo.port}/api/files`)
       .then((r) => (r.ok ? r.json() : null))
       .then((d: { files?: ReceivedFile[] } | null) => {
         if (d?.files) setFiles(d.files);
@@ -667,6 +676,8 @@ export function useDropLanController(): DropLanController {
             name: pushName,
             status: 'downloaded',
             notifiedDone: true,
+            deviceId,
+            deviceName,
           });
         } else {
           if (meta?.status === 'sending' && isWindowFocused()) {
@@ -707,7 +718,7 @@ export function useDropLanController(): DropLanController {
       }
     );
 
-    void localFetch(`http://localhost:${serverInfo.port}/api/devices`)
+    void localFetch(`http://127.0.0.1:${serverInfo.port}/api/devices`)
       .then((r) => (r.ok ? r.json() : null))
       .then((d: { devices?: ConnectedDevice[] } | null) => {
         if (d?.devices && prevDevicesRef.current === null) {
@@ -717,7 +728,7 @@ export function useDropLanController(): DropLanController {
       })
       .catch(() => {});
 
-    void localFetch(`http://localhost:${serverInfo.port}/api/devices/pending`)
+    void localFetch(`http://127.0.0.1:${serverInfo.port}/api/devices/pending`)
       .then((r) => (r.ok ? r.json() : null))
       .then((d: { pending?: PendingApprovalRequest[] } | null) => {
         if (Array.isArray(d?.pending)) {
@@ -762,7 +773,7 @@ export function useDropLanController(): DropLanController {
       }
     });
 
-    void localFetch(`http://localhost:${serverInfo.port}/api/pushes`)
+    void localFetch(`http://127.0.0.1:${serverInfo.port}/api/pushes`)
       .then((r) => (r.ok ? r.json() : null))
       .then((d: { pushes?: PushOfferSummary[] } | null) => {
         if (d?.pushes) {
@@ -774,7 +785,7 @@ export function useDropLanController(): DropLanController {
       })
       .catch(() => {});
 
-    void localFetch(`http://localhost:${serverInfo.port}/api/messages`)
+    void localFetch(`http://127.0.0.1:${serverInfo.port}/api/messages`)
       .then((r) => (r.ok ? r.json() : null))
       .then((d: { messages?: SharedMessage[] } | null) => {
         if (d?.messages) setMessages(d.messages);
@@ -844,7 +855,7 @@ export function useDropLanController(): DropLanController {
   const stopSharing = useCallback(async () => {
     if (!serverInfo?.port) return;
     try {
-      await localFetch(`http://localhost:${serverInfo.port}/api/shutdown`, { method: 'POST' });
+      await localFetch(`http://127.0.0.1:${serverInfo.port}/api/shutdown`, { method: 'POST' });
     } catch {
       setStatus('stopped');
     }
@@ -854,7 +865,7 @@ export function useDropLanController(): DropLanController {
     async (id: string) => {
       if (!serverInfo?.port) return;
       const res = await localFetch(
-        `http://localhost:${serverInfo.port}/api/devices/${encodeURIComponent(id)}/approve`,
+        `http://127.0.0.1:${serverInfo.port}/api/devices/${encodeURIComponent(id)}/approve`,
         { method: 'POST' }
       ).catch(() => null);
       setPendingRequests((prev) => prev.filter((p) => p.id !== id));
@@ -869,7 +880,7 @@ export function useDropLanController(): DropLanController {
     async (id: string) => {
       if (!serverInfo?.port) return;
       await localFetch(
-        `http://localhost:${serverInfo.port}/api/devices/${encodeURIComponent(id)}/deny`,
+        `http://127.0.0.1:${serverInfo.port}/api/devices/${encodeURIComponent(id)}/deny`,
         { method: 'POST' }
       ).catch(() => null);
       setPendingRequests((prev) => prev.filter((p) => p.id !== id));
@@ -881,7 +892,7 @@ export function useDropLanController(): DropLanController {
     async (id: string) => {
       if (!serverInfo?.port) return;
       const res = await localFetch(
-        `http://localhost:${serverInfo.port}/api/devices/${encodeURIComponent(id)}/block`,
+        `http://127.0.0.1:${serverInfo.port}/api/devices/${encodeURIComponent(id)}/block`,
         { method: 'POST' }
       ).catch(() => null);
       setPendingRequests((prev) => prev.filter((p) => p.id !== id));
@@ -898,7 +909,7 @@ export function useDropLanController(): DropLanController {
     async (deviceId: string) => {
       if (!serverInfo?.port) return;
       const res = await localFetch(
-        `http://localhost:${serverInfo.port}/api/devices/${encodeURIComponent(deviceId)}/disconnect`,
+        `http://127.0.0.1:${serverInfo.port}/api/devices/${encodeURIComponent(deviceId)}/disconnect`,
         { method: 'POST' }
       ).catch(() => null);
       if (res?.ok) {
@@ -916,7 +927,7 @@ export function useDropLanController(): DropLanController {
       setPushSending(true);
       const batchId = `batch-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       try {
-        const res = await localFetch(`http://localhost:${serverInfo.port}/api/push`, {
+        const res = await localFetch(`http://127.0.0.1:${serverInfo.port}/api/push`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ filePaths, targetDeviceId }),
@@ -945,6 +956,19 @@ export function useDropLanController(): DropLanController {
           return;
         }
         const created = (data.pushes ?? []).map((p) => {
+          const existingMeta = pushMetaRef.current.get(p.token);
+          if (existingMeta?.status === 'downloaded') {
+            pushMetaRef.current.set(p.token, { ...existingMeta, name: p.name });
+            return {
+              ...p,
+              status: 'downloaded' as const,
+              pct: 100,
+              sent: p.size,
+              downloadedBy: existingMeta.deviceName,
+              downloadedByDeviceId: existingMeta.deviceId,
+              batchId,
+            };
+          }
           pushMetaRef.current.set(p.token, { name: p.name, status: 'waiting' });
           return { ...p, status: 'waiting' as const, batchId };
         });
@@ -1028,7 +1052,7 @@ export function useDropLanController(): DropLanController {
         )
       );
       if (serverInfo?.port) {
-        await localFetch(`http://localhost:${serverInfo.port}/api/push/${push.token}`, {
+        await localFetch(`http://127.0.0.1:${serverInfo.port}/api/push/${push.token}`, {
           method: 'DELETE',
         }).catch(() => {});
         useUIStore.getState().addToast({
@@ -1058,7 +1082,7 @@ export function useDropLanController(): DropLanController {
       if (serverInfo?.port) {
         await Promise.all(
           tokens.map((token) =>
-            localFetch(`http://localhost:${serverInfo.port}/api/push/${token}`, {
+            localFetch(`http://127.0.0.1:${serverInfo.port}/api/push/${token}`, {
               method: 'DELETE',
             }).catch(() => {})
           )
@@ -1078,7 +1102,7 @@ export function useDropLanController(): DropLanController {
       if (!serverInfo?.port || targets.length === 0) {
         return { total: 0, deletedCount: 0, deletedIds: [], failed: [] };
       }
-      const baseUrl = `http://localhost:${serverInfo.port}`;
+      const baseUrl = `http://127.0.0.1:${serverInfo.port}`;
       const res = await deleteFilesBatch(targets, (t) => trashAndRemoveOne(baseUrl, t));
       const deletedSet = new Set(res.deletedIds);
       if (deletedSet.size > 0) {
@@ -1107,7 +1131,7 @@ export function useDropLanController(): DropLanController {
           ? crypto.randomUUID()
           : `msg-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       try {
-        const res = await localFetch(`http://localhost:${serverInfo.port}/api/messages`, {
+        const res = await localFetch(`http://127.0.0.1:${serverInfo.port}/api/messages`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ id, text, targetDeviceId }),
@@ -1213,7 +1237,7 @@ export function useDropLanController(): DropLanController {
 
   const clearAllMessages = useCallback(async () => {
     if (!serverInfo?.port) return;
-    await localFetch(`http://localhost:${serverInfo.port}/api/messages`, {
+    await localFetch(`http://127.0.0.1:${serverInfo.port}/api/messages`, {
       method: 'DELETE',
     }).catch(() => {});
     setMessages([]);

@@ -19,7 +19,7 @@
 
 | Layer         | Technology                                                  |
 | ------------- | ----------------------------------------------------------- |
-| Desktop app   | Electron 27                                                 |
+| Desktop app   | Electron 45                                                 |
 | Desktop UI    | React 19 + Vite 8 + TypeScript 6                            |
 | Local server  | Express 5 + Socket.IO 4 + Multer 2.5                        |
 | Build tooling | TypeScript, `npm workspaces`, `esbuild`, `electron-builder` |

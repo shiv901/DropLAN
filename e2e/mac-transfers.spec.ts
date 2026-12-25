@@ -358,6 +358,7 @@ test.describe('Mac Desktop V2 Transfers Feed (Electron + Real Server)', () => {
           headers: { Cookie: phoneB.cookieHeader, 'User-Agent': androidUa },
         });
         expect(dlRes.status).toBe(200);
+        await dlRes.arrayBuffer();
       }
       const sentFileCard = win
         .locator('.v2-feed-card--sent')

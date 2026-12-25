@@ -250,24 +250,6 @@ export function validateOrigin(input: OriginValidationInput): OriginValidationRe
 
   const loopback = isLocalhost(input.remoteIp);
 
-  // Packaged / file:// renderer origin — strictly loopback-only, reflected as `null`.
-  if (input.origin === 'null' || input.origin === 'file://') {
-    if (!loopback) {
-      return {
-        allowedForNonGet: false,
-        corsOrigin: null,
-        isSameOrigin: false,
-        isRendererOrigin: false,
-      };
-    }
-    return {
-      allowedForNonGet: true,
-      corsOrigin: 'null',
-      isSameOrigin: false,
-      isRendererOrigin: true,
-    };
-  }
-
   let parsedOrigin: URL;
   try {
     parsedOrigin = new URL(input.origin);
@@ -280,11 +262,18 @@ export function validateOrigin(input: OriginValidationInput): OriginValidationRe
     };
   }
 
+  const canonicalProtocol = parsedOrigin.protocol.toLowerCase();
+  const isHttp = canonicalProtocol === 'http:';
+  const isAppOrigin = canonicalProtocol === 'app:';
+  const validPath = isAppOrigin
+    ? parsedOrigin.pathname === '' || parsedOrigin.pathname === '/'
+    : parsedOrigin.pathname === '/';
+
   if (
-    parsedOrigin.protocol !== 'http:' ||
+    (!isHttp && !isAppOrigin) ||
     parsedOrigin.username !== '' ||
     parsedOrigin.password !== '' ||
-    parsedOrigin.pathname !== '/' ||
+    !validPath ||
     parsedOrigin.search !== '' ||
     parsedOrigin.hash !== ''
   ) {
@@ -296,8 +285,26 @@ export function validateOrigin(input: OriginValidationInput): OriginValidationRe
     };
   }
 
-  const canonicalOrigin = `${parsedOrigin.protocol}//${parsedOrigin.host}`.toLowerCase();
+  const canonicalOrigin = `${canonicalProtocol}//${parsedOrigin.host}`.toLowerCase();
   if (input.origin.toLowerCase() !== canonicalOrigin) {
+    return {
+      allowedForNonGet: false,
+      corsOrigin: null,
+      isSameOrigin: false,
+      isRendererOrigin: false,
+    };
+  }
+
+  // Packaged / custom-protocol Electron renderer origin (`app://droplan`) — strictly loopback-only
+  if (isAppOrigin) {
+    if (loopback && canonicalOrigin === 'app://droplan') {
+      return {
+        allowedForNonGet: true,
+        corsOrigin: 'app://droplan',
+        isSameOrigin: false,
+        isRendererOrigin: true,
+      };
+    }
     return {
       allowedForNonGet: false,
       corsOrigin: null,

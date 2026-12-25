@@ -101,7 +101,7 @@ describe('Electron IPC Security', () => {
       senderFrameEqualsMainFrame: true,
       senderFrameUrl: 'http://127.0.0.1:5173/',
       devOrigin: 'http://127.0.0.1:5173',
-      expectedClientFileUrl: undefined,
+      expectedAppUrl: undefined,
     };
 
     const packagedBase = {
@@ -111,13 +111,12 @@ describe('Electron IPC Security', () => {
       mainWebContentsId: 1,
       hasSenderFrame: true,
       senderFrameEqualsMainFrame: true,
-      senderFrameUrl: 'file:///Applications/DropLAN.app/Contents/Resources/client/index.html',
+      senderFrameUrl: 'app://droplan/index.html',
       devOrigin: undefined,
-      expectedClientFileUrl:
-        'file:///Applications/DropLAN.app/Contents/Resources/client/index.html',
+      expectedAppUrl: 'app://droplan/index.html',
     };
 
-    it('authorizes main window main frame at dev origin or packaged file URL', () => {
+    it('authorizes main window main frame at dev origin or app://droplan URL', () => {
       expect(isAuthorizedLocalSecretCaller(devBase)).toBe(true);
       expect(isAuthorizedLocalSecretCaller(packagedBase)).toBe(true);
     });
@@ -139,7 +138,7 @@ describe('Electron IPC Security', () => {
       expect(isAuthorizedLocalSecretCaller({ ...packagedBase, hasSenderFrame: false })).toBe(false);
     });
 
-    it('rejects foreign origins, arbitrary file:// URLs, and query tampering', () => {
+    it('rejects foreign origins, file:// URLs, wrong app hosts, and query tampering', () => {
       expect(
         isAuthorizedLocalSecretCaller({ ...devBase, senderFrameUrl: 'https://evil.example/' })
       ).toBe(false);
@@ -147,13 +146,21 @@ describe('Electron IPC Security', () => {
         isAuthorizedLocalSecretCaller({ ...devBase, senderFrameUrl: 'http://127.0.0.1:5174/' })
       ).toBe(false);
       expect(
-        isAuthorizedLocalSecretCaller({ ...packagedBase, senderFrameUrl: 'file:///tmp/evil.html' })
+        isAuthorizedLocalSecretCaller({
+          ...packagedBase,
+          senderFrameUrl: 'file:///Applications/DropLAN.app/Contents/Resources/client/index.html',
+        })
       ).toBe(false);
       expect(
         isAuthorizedLocalSecretCaller({
           ...packagedBase,
-          senderFrameUrl:
-            'file:///Applications/DropLAN.app/Contents/Resources/client/index.html?evil=1',
+          senderFrameUrl: 'app://other/index.html',
+        })
+      ).toBe(false);
+      expect(
+        isAuthorizedLocalSecretCaller({
+          ...packagedBase,
+          senderFrameUrl: 'app://droplan/index.html?evil=1',
         })
       ).toBe(false);
     });

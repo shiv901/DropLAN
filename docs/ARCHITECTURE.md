@@ -41,10 +41,13 @@ droplan/                          ← npm workspace root
 │   │       │   ├── FileList.tsx  ← received files list
 │   │       │   └── StatusBar.tsx ← connection status
 │   │       └── index.css         ← all styles (vanilla CSS)
-│   ├── electron/                 ← Electron main + preload
+│   ├── electron/                 ← Electron 45 main process, hardening & bundled preload
 │   │   └── src/
-│   │       ├── main.ts           ← lifecycle, IPC handlers, QR generation
-│   │       └── preload.ts        ← contextBridge surface
+│   │       ├── main.ts           ← lifecycle, IPC handlers, app://droplan protocol, QR gen
+│   │       ├── hardening.ts      ← CSP builder, navigation allowlist & app://droplan asset resolver
+│   │       ├── security.ts       ← IPC channel allowlists & app:getLocalSecret frame guard
+│   │       ├── audit.ts          ← live WebPreferences, guard & Electron fuse evaluation
+│   │       └── preload.ts        ← contextBridge surface (bundled with security.ts for sandbox)
 │   └── types/                    ← shared TypeScript contracts
 │       └── src/
 │           ├── ipc.ts            ← IPC channel + payload types
@@ -71,12 +74,12 @@ Electron loads React from Vite. Server is a **separate process** — Electron do
 ### Production (packaged `.app`)
 
 ```
-electron main.ts
-  └─ utilityProcess.fork(Resources/server/main.js)
-  └─ BrowserWindow.loadFile(Resources/client/index.html)
+electron main.ts (app.enableSandbox())
+  └─ utilityProcess.fork(Resources/server/server.cjs)
+  └─ BrowserWindow.loadURL('app://droplan/index.html') via protocol.handle('app') → Resources/client/
 ```
 
-Electron forks the server as a utility process and loads the built React bundle.
+Electron forks the server as a utility process and serves the built React bundle over custom protocol `app://droplan` with OS sandboxing and production fuses enabled (`afterPack.mjs`).
 
 ## Communication Layers
 
