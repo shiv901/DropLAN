@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
+import { useEffect, useRef, useState, type JSX, type MouseEvent as ReactMouseEvent } from 'react';
 import { ArrowDownLeft, ArrowUpRight, Check, ChevronRight, Files, X } from 'lucide-react';
 import type { ConnectedDevice, ReceivedFile, TransferItem } from '@droplan/types';
 import type { TransferGroupEntry } from '../../hooks/useActivityFeed';

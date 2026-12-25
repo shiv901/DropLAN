@@ -23,8 +23,7 @@ export async function trashAndRemoveOne(
   if (useTrashIpc) {
     try {
       const trashRes = (await window.electron?.invoke('app:trashFile', target.id)) as
-        | { ok?: boolean; error?: string }
-        | undefined;
+        { ok?: boolean; error?: string } | undefined;
       if (trashRes && !trashRes.ok) {
         return { ok: false, error: trashRes.error ?? 'Could not move to Trash' };
       }
@@ -102,8 +101,7 @@ export async function openDownloadFolderSafe(
 ): Promise<{ ok: boolean; error?: string }> {
   try {
     const res = (await invokeFn('app:openDownloadFolder')) as
-      | { ok?: boolean; error?: string }
-      | undefined;
+      { ok?: boolean; error?: string } | undefined;
     if (res && res.ok === false) {
       return { ok: false, error: res.error ?? 'Could not open download folder' };
     }

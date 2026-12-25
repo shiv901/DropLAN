@@ -8,14 +8,14 @@ vi.mock('electron', () => ({
 
 describe('Electron Preload Script', () => {
   it('should expose electron API including getPathForFile', async () => {
-    const { resolveDroppedFilePath } = await import('./preload');
+    const { resolveDroppedFilePath } = await import('./preload.js');
     const expectedMethods = ['invoke', 'on', 'removeListener', 'getPathForFile'];
     expect(expectedMethods).toHaveLength(4);
     expect(typeof resolveDroppedFilePath).toBe('function');
   });
 
   it('prefers webUtils.getPathForFile when available and falls back to File.path', async () => {
-    const { resolveDroppedFilePath } = await import('./preload');
+    const { resolveDroppedFilePath } = await import('./preload.js');
     const fakeFile = { path: '/legacy/photo.jpg' } as unknown as File;
     expect(resolveDroppedFilePath(fakeFile)).toBe('/legacy/photo.jpg');
     expect(resolveDroppedFilePath(fakeFile, { getPathForFile: () => '/webutils/photo.jpg' })).toBe(

@@ -3,7 +3,7 @@
  * Fetches server info via Electron IPC with retry logic
  */
 
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, type JSX } from 'react';
 import { AlertTriangle, Check, Copy } from 'lucide-react';
 import type { ServerInfo } from '@droplan/types';
 

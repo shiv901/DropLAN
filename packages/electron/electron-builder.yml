@@ -24,8 +24,26 @@ files:
     to: .
     filter:
       - '**/*.js'
+  # Include compiled @droplan/types runtime entrypoints (even when dist/ is gitignored)
+  - from: ../types/dist
+    to: node_modules/@droplan/types/dist
+    filter:
+      - '**/*.js'
+      - '**/*.mjs'
+  - from: ../types
+    to: node_modules/@droplan/types
+    filter:
+      - 'package.json'
   # electron-builder requires package.json to be present in the asar bundle
   - package.json
+  - '!node_modules/@types/**'
+  - '!node_modules/@droplan/types/src/**'
+  - '!node_modules/@droplan/types/tsconfig*.json'
+  - '!node_modules/**/*.map'
+  - '!node_modules/**/*.test.*'
+  - '!node_modules/**/*.spec.*'
+  - '!node_modules/**/*.d.ts'
+  - '!node_modules/**/__tests__/**'
 
 # Bundle server + client as extra resources inside the .app bundle
 # Accessible at runtime via process.resourcesPath
@@ -34,10 +52,14 @@ extraResources:
     to: server/server.cjs
   - from: ../../dist/server/browser-ui
     to: server/browser-ui
-  - from: ../../node_modules/socket.io/client-dist
-    to: client-dist
+    filter:
+      - '**/*'
+      - '!**/*.map'
   - from: ../../packages/client/dist
     to: client
+    filter:
+      - '**/*'
+      - '!**/*.map'
 
 # macOS
 mac:

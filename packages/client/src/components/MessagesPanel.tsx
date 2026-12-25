@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState, type JSX } from 'react';
 import { Check, Clipboard, Copy, MessageSquare, Send, Smartphone, Trash2 } from 'lucide-react';
 import type { ConnectedDevice, SharedMessage } from '@droplan/types';
 import { resolveTargetDeviceId } from '../utils/targetResolver';

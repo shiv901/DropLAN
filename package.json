@@ -4,7 +4,7 @@
   "description": "Secure local-network file transfer application",
   "private": true,
   "engines": {
-    "node": ">=20",
+    "node": ">=22",
     "npm": ">=9"
   },
   "workspaces": [
@@ -23,8 +23,8 @@
     "prepackage:mac:intel": "npm run prepackage:mac",
     "package:mac:intel": "cd packages/electron && ../../node_modules/.bin/electron-builder --mac --x64",
     "package:mac:legacy": "npm run package:mac:intel",
-    "lint": "eslint . --ext .ts,.tsx",
-    "lint:fix": "eslint . --ext .ts,.tsx --fix",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
     "format": "prettier --write \"**/*.{ts,tsx,json,md}\"",
     "format:check": "prettier --check \"**/*.{ts,tsx,json,md}\"",
     "test": "vitest run",
@@ -39,13 +39,15 @@
     "ci": "npm run verify && npm run audit:deps"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.66.1",
-    "@typescript-eslint/eslint-plugin": "^7.0.0",
-    "@typescript-eslint/parser": "^7.0.0",
-    "concurrently": "^8.2.0",
-    "eslint": "^8.56.0",
-    "prettier": "^3.1.0",
-    "typescript": "^5.3.0",
-    "vitest": "^1.1.0"
+    "concurrently": "^10.1.0",
+    "esbuild": "^0.28.2",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.1",
+    "prettier": "^3.10.3",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.77.0",
+    "vitest": "^5.1.2"
   }
 }

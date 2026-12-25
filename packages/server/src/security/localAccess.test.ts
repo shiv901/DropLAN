@@ -1,6 +1,11 @@
 import { randomBytes } from 'crypto';
 import { describe, expect, it } from 'vitest';
-import { isValidLocalSecret, validateHostHeader, validateOrigin } from './localAccess.js';
+import {
+  isValidLocalSecret,
+  readRouteParam,
+  validateHostHeader,
+  validateOrigin,
+} from './localAccess.js';
 
 describe('localAccess security validators', () => {
   describe('validateHostHeader', () => {
@@ -212,6 +217,14 @@ describe('localAccess security validators', () => {
     it('fails closed when server secret is missing', () => {
       expect(isValidLocalSecret('', '')).toBe(false);
       expect(isValidLocalSecret(secret, '')).toBe(false);
+    });
+  });
+
+  describe('readRouteParam', () => {
+    it('returns strings as-is and coerces undefined or arrays to empty string', () => {
+      expect(readRouteParam('abc123')).toBe('abc123');
+      expect(readRouteParam(undefined)).toBe('');
+      expect(readRouteParam(['a', 'b'])).toBe('');
     });
   });
 });

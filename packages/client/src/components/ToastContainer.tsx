@@ -1,3 +1,4 @@
+import type { JSX } from 'react';
 import { AlertCircle, AlertTriangle, CheckCircle2, Info, X } from 'lucide-react';
 import type { ToastPosition } from '@droplan/types';
 import { useUIStore, type ToastItem, type ToastVariant } from '../stores/uiStore';

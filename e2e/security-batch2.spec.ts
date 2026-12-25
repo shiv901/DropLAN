@@ -24,8 +24,7 @@ async function closeElectronApp(app: ElectronApplication | null): Promise<void> 
     await Promise.race([
       app.evaluate(() => {
         const bridge = (globalThis as Record<string, unknown>)['__droplanE2E'] as
-          | { quitApp?: () => void }
-          | undefined;
+          { quitApp?: () => void } | undefined;
         bridge?.quitApp?.();
       }),
       new Promise<void>((resolve) => setTimeout(resolve, 1500)),

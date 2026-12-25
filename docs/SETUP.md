@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- Node.js `>=20` (see `.nvmrc`: `nvm use`)
+- Node.js `>=22` (see `.nvmrc`: `nvm use`)
 - npm `>=9`
 - macOS (Apple Silicon primary; Intel supported via `package:mac:intel`). Windows/Linux: untested.
 
@@ -47,7 +47,7 @@ npm run dev
 | `npm run package:mac:intel`    | Runs `prepackage:mac:intel` (`clean && build`), then builds unsigned macOS x64 `.app` and `.dmg`       |
 | `npm run package:mac:legacy`   | Alias for `npm run package:mac:intel`                                                                  |
 | `npm run type-check`           | Type-check all workspaces (including tests) via `tsconfig.typecheck.json` + `e2e/tsconfig.json`        |
-| `npm run lint` / `lint:fix`    | Run ESLint across `.ts` and `.tsx` files                                                               |
+| `npm run lint` / `lint:fix`    | Run ESLint (`eslint.config.mjs`) across `.ts`, `.tsx`, and `.mjs` files                                |
 | `npm run format` / `:check`    | Check or write Prettier formatting across `.ts`, `.tsx`, `.json`, `.md`                                |
 | `npm test`                     | Run Vitest once (`vitest run`) across all unit/integration suites and exit                             |
 | `npm run test:watch`           | Run Vitest in interactive watch mode                                                                   |
@@ -99,6 +99,7 @@ xattr -cr /Applications/DropLAN.app
 
 Files received from phones land in `~/Downloads/DropLAN/` (created on first run; external drops detected via `fs.watch`). On macOS, `fs.watch` emits `'rename'` for both creations and deletions, so the watcher calls `seedFromDisk()` to reconcile.
 
-## `argon2` Dependency
+## Continuous Integration (`.github/`)
 
-`argon2` is listed in `packages/server/package.json` for future credential/PIN hashing enhancements.
+- `.github/workflows/ci.yml`: Runs `npm ci`, `type-check`, `lint`, `format:check`, `npm test`, `build`, and `npm run audit:deps` on `ubuntu-latest` for every push and PR, plus an optional `macos-latest` E2E job (`e2e:install` + `npm run test:e2e`) on `push` to `main` and manual `workflow_dispatch`.
+- `.github/dependabot.yml`: Weekly `npm` updates (grouped `minor` + `patch`) and `github-actions` updates.

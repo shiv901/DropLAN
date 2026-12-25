@@ -34,7 +34,7 @@ import {
 } from '../store/fileStore.js';
 import { getDevice, inferDeviceName } from '../store/deviceStore.js';
 import { AUTH_PHONES_ROOM, RENDERER_ROOM, emitToRooms } from '../utils/socketRooms.js';
-import { isAuthorizedLocalRequest } from '../security/localAccess.js';
+import { isAuthorizedLocalRequest, readRouteParam } from '../security/localAccess.js';
 import { resolveCookieDeviceId } from '../session.js';
 import { applyMacQuarantine } from '../utils/quarantine.js';
 import {
@@ -315,7 +315,7 @@ function trackProgress(
         const header = chunk.toString('utf8', 0, Math.min(chunk.length, 512));
         const match = /filename="([^"]+)"/.exec(header);
         if (match?.[1]) {
-          let decoded = match[1];
+          let decoded: string;
           try {
             decoded = decodeURIComponent(match[1]);
           } catch {
@@ -508,7 +508,7 @@ export function createUploadRouter(io: SocketIOServer, options: UploadRouterOpti
    * Probe how many verified bytes exist for a resumable upload.
    */
   router.get('/upload/chunk/:uploadId', (req: Request, res: Response) => {
-    const uploadId = req.params['uploadId'] ?? '';
+    const uploadId = readRouteParam(req.params['uploadId']);
     if (!UPLOAD_ID_RE.test(uploadId)) {
       res.status(400).json({ error: 'Invalid uploadId' });
       return;
@@ -954,7 +954,7 @@ export function createUploadRouter(io: SocketIOServer, options: UploadRouterOpti
    * Cancel & clean up a failed or cancelled chunked upload.
    */
   router.delete('/upload/chunk/:uploadId', (req: Request, res: Response) => {
-    const uploadId = req.params['uploadId'] ?? '';
+    const uploadId = readRouteParam(req.params['uploadId']);
     if (!UPLOAD_ID_RE.test(uploadId)) {
       res.status(400).json({ error: 'Invalid uploadId' });
       return;

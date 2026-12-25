@@ -33,7 +33,7 @@ droplan/                          ← npm workspace root
 │   │           ├── index.html     ← V1 phone fallback
 │   │           ├── pending.html   ← pending device approval wait/cancel screen
 │   │           └── auth.html      ← phone PIN entry page
-│   ├── client/                   ← React 18 + Vite (Electron renderer)
+│   ├── client/                   ← React 19 + Vite 8 (Electron renderer)
 │   │   └── src/
 │   │       ├── App.tsx           ← root; IPC polling, socket, unread badge
 │   │       ├── components/

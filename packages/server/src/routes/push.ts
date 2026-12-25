@@ -2,7 +2,11 @@ import { Router, type Request, type Response } from 'express';
 import { existsSync } from 'fs';
 import type { Server as SocketIOServer } from 'socket.io';
 import type { PushProgressEvent, PushStatusEvent } from '@droplan/types';
-import { isAuthorizedLocalRequest, requireLocalAdmin } from '../security/localAccess.js';
+import {
+  isAuthorizedLocalRequest,
+  readRouteParam,
+  requireLocalAdmin,
+} from '../security/localAccess.js';
 import { resolveCookieDeviceId } from '../session.js';
 import { getDevice, getDeviceSockets, listDevices } from '../store/deviceStore.js';
 import {
@@ -101,7 +105,7 @@ export function createPushRouter(io: SocketIOServer, options?: { now?: () => num
   });
 
   router.get('/push/:token', (req: Request, res: Response) => {
-    const token = req.params['token'] ?? '';
+    const token = readRouteParam(req.params['token']);
     if (!TOKEN_RE.test(token)) {
       res.status(404).json({ error: 'Push offer not found' });
       return;
@@ -173,7 +177,7 @@ export function createPushRouter(io: SocketIOServer, options?: { now?: () => num
     if (!requireLocalAdmin(req, res)) {
       return;
     }
-    const token = req.params['token'] ?? '';
+    const token = readRouteParam(req.params['token']);
     const removed = revokePushOffer(token);
     if (!removed) {
       res.status(404).json({ error: 'Push offer not found' });

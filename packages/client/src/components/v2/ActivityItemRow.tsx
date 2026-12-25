@@ -1,4 +1,4 @@
-import { useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
+import { useRef, useState, type JSX, type MouseEvent as ReactMouseEvent } from 'react';
 import type { ActivityItem, ConnectedDevice, ReceivedFile } from '@droplan/types';
 import { ArrowDownLeft, ArrowUpRight, Check, Copy, ExternalLink, X } from 'lucide-react';
 import { FileTypeIcon } from '../FileTypeIcon';

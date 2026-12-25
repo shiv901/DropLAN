@@ -392,8 +392,7 @@ export function useDropLanController(): DropLanController {
       void (async () => {
         try {
           const info = (await window.electron?.invoke('app:getServerInfo')) as
-            | ServerInfo
-            | undefined;
+            ServerInfo | undefined;
           if (info?.port && !cancelled) {
             setServerInfo(info);
           }

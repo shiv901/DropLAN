@@ -47,7 +47,7 @@ DropLAN is a macOS desktop app that turns your Mac into a private local transfer
 
 ### Prerequisites
 
-- **Node.js 20+** (see `.nvmrc`) — [download](https://nodejs.org/)
+- **Node.js 22+** (see `.nvmrc`) — [download](https://nodejs.org/)
 - **npm 9+** — included with Node.js
 - **macOS** (Apple Silicon / Intel)
 
@@ -126,7 +126,7 @@ DropLAN/
 ├── scripts/                    dev launcher, port guard, clean & version-set tooling
 ├── packages/
 │   ├── types/                  Shared contracts, IPC types & filename/extension safety helpers
-│   ├── server/                 Express 4 + Socket.IO 4 + Multer server & vanilla phone UIs
+│   ├── server/                 Express 5 + Socket.IO 4 + Multer server & vanilla phone UIs
 │   │   └── src/
 │   │       ├── server.ts       HTTP server, Host/Origin/CORS guards & Socket.IO setup
 │   │       ├── session.ts      PIN, rate limiting, sessions & HMAC-signed device cookies
@@ -136,7 +136,7 @@ DropLAN/
 │   │       ├── store/          fileStore (disk seed + fs.watch), deviceStore, pushStore, messageStore
 │   │       ├── utils/          pathContainment, quarantine, streamFile (O_NOFOLLOW), socketRooms
 │   │       └── browser-ui/     v2.html (default mobile UI), index.html (V1 fallback), auth.html
-│   ├── client/                 React 18 + Vite 5 Electron renderer
+│   ├── client/                 React 19 + Vite 8 Electron renderer
 │   │   └── src/
 │   │       ├── components/v2/  V2 Transfers workspace (ActivityFeed, GroupCards, Composer, QR)
 │   │       ├── components/v1/  Frozen V1 classic layout fallback (Settings switcher)
@@ -161,10 +161,10 @@ DropLAN/
 | Layer        | Technology                                      | Purpose                                             |
 | ------------ | ----------------------------------------------- | --------------------------------------------------- |
 | Desktop      | Electron 27                                     | Native macOS shell, Finder/Quick Look & Trash       |
-| UI Framework | React 18 + Vite 5                               | Desktop renderer (V2 default + V1 fallback)         |
+| UI Framework | React 19 + Vite 8                               | Desktop renderer (V2 default + V1 fallback)         |
 | Styling & UI | Vanilla CSS + `lucide-react` + offline webfonts | Custom dark UI (Montserrat + JetBrains Mono)        |
 | State        | Zustand + React Query                           | Desktop UI & server state                           |
-| Backend      | Express 4 + Socket.IO 4 + Multer                | Streaming file/text API & real-time events          |
+| Backend      | Express 5 + Socket.IO 4 + Multer                | Streaming file/text API & real-time events          |
 | Mobile UI    | Plain HTML / CSS / ES JS                        | Zero-dependency phone UI served directly by Express |
 | Language     | TypeScript (strict)                             | Shared contracts & type safety across workspaces    |
 | Testing      | Vitest + Playwright                             | Unit, integration & cross-browser/Electron E2E      |
@@ -202,7 +202,8 @@ DropLAN is designed for **trusted local networks** (home / small office). Key pr
 - [ ] **Native Kotlin Android APK** — background Socket.IO service, NSD discovery & system share-sheet integration (plus persistent paired tokens)
 - [ ] **Request-to-connect approval & device nicknames**
 - [ ] **Auto folder `.zip` compression** before Send to Phone
-- [ ] **Dependency advisory upgrades (`F-10`) & Electron LTS / fuse hardening (`F-07`)**
+- [x] **Dependency advisory upgrades & ASAR/CI cleanup (`F-10`)** — Express 5, React 19, Vite 8, Vitest 5, ESLint 10, `audit:deps` = 0
+- [ ] **Electron LTS upgrade & fuse hardening (`F-07`)**
 - [ ] Windows / Linux builds & local HTTPS exploration
 
 ---
@@ -210,7 +211,7 @@ DropLAN is designed for **trusted local networks** (home / small office). Key pr
 ## 🧪 Testing
 
 ```bash
-# Run all Vitest unit & integration tests (39 files, 292 tests)
+# Run all Vitest unit & integration tests (39 files, 294 tests)
 npm test
 
 # Watch mode
@@ -229,18 +230,18 @@ npm run verify
 
 See [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) for the active & resolved list, including:
 
-| Issue                                                                 | Notes / Workaround                                                                          |
-| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `npm run audit:deps` reports transitive runtime advisories            | Tracked for dependency upgrades (`F-10`); `npm run verify` serves as the offline check gate |
-| Text/clipboard history & outgoing push status clear on app restart    | Received files persist on disk (`~/Downloads/DropLAN/` re-seeded at startup) by design      |
-| Unsigned local macOS builds trigger Gatekeeper prompt if moved/copied | Right-click → Open or see [docs/SETUP.md](docs/SETUP.md)                                    |
+| Issue                                                                 | Notes / Workaround                                                                     |
+| --------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| Remaining dev-only advisories in `electron` / `electron-builder`      | Deferred to Batch 5 (`F-07`); runtime `npm run audit:deps` reports **0** advisories    |
+| Text/clipboard history & outgoing push status clear on app restart    | Received files persist on disk (`~/Downloads/DropLAN/` re-seeded at startup) by design |
+| Unsigned local macOS builds trigger Gatekeeper prompt if moved/copied | Right-click → Open or see [docs/SETUP.md](docs/SETUP.md)                               |
 
 ---
 
 ## 🤝 Contributing
 
 1. Fork the repo
-2. Run `npm run verify` (and `npm run ci` once runtime advisories are resolved) before committing
+2. Run `npm run ci` (`npm run verify && npm run audit:deps`) before committing
 3. Branch naming: `feature/`, `fix/`, `docs/`
 4. PRs welcome!
 

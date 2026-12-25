@@ -2,6 +2,8 @@
  * DropLANLogo — SVG logo matching the app icon (WiFi arc + water drop, purple gradient)
  * Used in the titlebar to keep visual identity consistent with the .app icon.
  */
+import type { JSX } from 'react';
+
 export function DropLANLogo({ size = 22 }: { size?: number }): JSX.Element {
   return (
     <svg

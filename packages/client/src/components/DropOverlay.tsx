@@ -1,4 +1,4 @@
-import { useState, type DragEvent } from 'react';
+import { useState, type DragEvent, type JSX } from 'react';
 import { Send, Smartphone, Users, WifiOff } from 'lucide-react';
 import type { ConnectedDevice } from '@droplan/types';
 

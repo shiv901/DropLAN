@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, type JSX } from 'react';
 import { ArrowRight, Laptop, Radio, Smartphone, Tablet, X } from 'lucide-react';
 import type { ConnectedDevice } from '@droplan/types';
 

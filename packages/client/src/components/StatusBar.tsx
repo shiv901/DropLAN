@@ -2,6 +2,8 @@
  * StatusBar — shows server connection status
  */
 
+import type { JSX } from 'react';
+
 interface Props {
   status: 'disconnected' | 'connecting' | 'connected' | 'stopped';
   port: number | null;

@@ -102,7 +102,7 @@ function queryPidCwd(pid) {
 }
 
 function queryPortListeners(port) {
-  let pidOut = '';
+  let pidOut;
   try {
     pidOut = execFileSync('lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-Fp'], {
       encoding: 'utf8',
@@ -114,7 +114,7 @@ function queryPortListeners(port) {
 
   const pids = parseLsofPids(pidOut);
   return pids.map((pid) => {
-    let command = '';
+    let command;
     try {
       command = execFileSync('ps', ['-p', String(pid), '-o', 'command='], {
         encoding: 'utf8',

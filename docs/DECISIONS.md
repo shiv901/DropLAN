@@ -129,9 +129,19 @@ _(Superseded **CORS `*` Intentional**)_ Phone pages are served from the same HTT
 
 ---
 
-## `argon2` Package in `server/package.json` — Currently Unused
+## Unused Packages Removed & Toolchain Upgrades (`F-10`)
 
-`argon2` is listed in `packages/server/package.json` dependencies but is not imported anywhere. It was anticipated for hashing the session PIN before comparison, but the current implementation compares the PIN in plain text (`code.trim() === SESSION_CODE`). This is acceptable because the PIN is a short-lived, low-entropy value already visible to anyone near the Mac screen. If PIN security is hardened in the future, `argon2` is already available.
+**Decision**:
+
+- Removed unused `argon2`, `uuid`, and `zod` from `packages/server`, removed unused `tailwindcss`/`postcss`/`autoprefixer` (plus legacy `postcss.config.js` / `tailwind.config.js`) from `packages/client` (DropLAN uses vanilla CSS), and moved `@types/multer` and `@types/qrcode` into `devDependencies`.
+- Upgraded server runtime (`express` 5 with shared `readRouteParam`, `multer` 2.5, `socket.io` 4.8.4), build/test tooling (`typescript` 6.0.3 with `node16` / explicit `rootDir` & `types`, `eslint` 10 flat config in `eslint.config.mjs` + unified `typescript-eslint`, `vite` 8, `vitest` 5, `concurrently` 10, explicit `esbuild` `0.28.2` devDependency), and client (`react`/`react-dom` 19, `zustand` 5).
+- Bumped `engines.node` and `.nvmrc` to `>=22` / `22` to satisfy `vite@8`, `vitest@5`, and `concurrently@10`.
+
+**Why**:
+
+- PIN validation uses `crypto.timingSafeEqual` on short-lived LAN codes (not stored passwords), so `argon2` added an unused native install script without security benefit.
+- Express 5 resolves transitive `body-parser`/`proxy-addr` advisories and modernizes route/query handling; ESLint 10 flat config replaces legacy `.eslintrc.json`; explicit `esbuild` avoids relying on Vite's removed `esbuild` transitive hoist; React 19 & Zustand 5 stay current with zero `overrides` needed.
+- `typescript` stays on `6.0.3` (instead of `7.1.2`) until `typescript-eslint` raises its `<6.1.0` peer bound; `electron` (`27.3.11`) and `electron-builder` stay held for Batch 5 (`F-07`).
 
 ---
 

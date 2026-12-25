@@ -6,7 +6,7 @@
  * Real-time updates via Socket.IO (file:received / file:removed events)
  */
 
-import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
+import { useEffect, useState, useCallback, useMemo, useRef, type JSX } from 'react';
 import type { Socket } from 'socket.io-client';
 import type { ReceivedFile } from '@droplan/types';
 import {
@@ -49,12 +49,7 @@ export function isMediaThumbnailSupported(filename: string): boolean {
 }
 
 export type FileSortOption =
-  | 'date-desc'
-  | 'date-asc'
-  | 'name-asc'
-  | 'name-desc'
-  | 'size-desc'
-  | 'size-asc';
+  'date-desc' | 'date-asc' | 'name-asc' | 'name-desc' | 'size-desc' | 'size-asc';
 
 const SORT_COMPARATORS: Record<FileSortOption, (a: ReceivedFile, b: ReceivedFile) => number> = {
   'date-desc': (a, b) => new Date(b.receivedAt).getTime() - new Date(a.receivedAt).getTime(),
@@ -345,8 +340,7 @@ export function FileList({
     if (useTrashIpc) {
       try {
         const trashRes = (await window.electron?.invoke('app:trashFile', target.id)) as
-          | { ok?: boolean; error?: string }
-          | undefined;
+          { ok?: boolean; error?: string } | undefined;
         if (trashRes && !trashRes.ok) {
           return { ok: false, error: trashRes.error ?? 'Could not move to Trash' };
         }

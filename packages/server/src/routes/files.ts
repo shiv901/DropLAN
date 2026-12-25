@@ -12,7 +12,11 @@ import { listFiles, getFile, removeFile } from '../store/fileStore.js';
 import { UPLOAD_DIR } from './upload.js';
 import { resolveContainedRegularFile } from '../utils/pathContainment.js';
 import { streamFileWithRange } from '../utils/streamFile.js';
-import { isAuthorizedLocalRequest, requireLocalAdmin } from '../security/localAccess.js';
+import {
+  isAuthorizedLocalRequest,
+  readRouteParam,
+  requireLocalAdmin,
+} from '../security/localAccess.js';
 import { AUTH_PHONES_ROOM, RENDERER_ROOM, emitToRooms } from '../utils/socketRooms.js';
 import { logger } from '../logger.js';
 
@@ -50,7 +54,7 @@ export function createFilesRouter(io?: SocketIOServer): Router {
     if (!requireLocalAdmin(req, res)) {
       return;
     }
-    const file = getFile(req.params['id'] ?? '');
+    const file = getFile(readRouteParam(req.params['id']));
     if (!file) {
       res.status(404).json({ error: 'File not found' });
       return;
@@ -68,7 +72,7 @@ export function createFilesRouter(io?: SocketIOServer): Router {
    * Streams the file to the client with proper headers for resume support
    */
   router.get('/files/:id/download', (req: Request, res: Response) => {
-    const file = getFile(req.params['id'] ?? '');
+    const file = getFile(readRouteParam(req.params['id']));
 
     if (!file) {
       res.status(404).json({ error: 'File not found' });
@@ -93,7 +97,7 @@ export function createFilesRouter(io?: SocketIOServer): Router {
     if (!requireLocalAdmin(req, res)) {
       return;
     }
-    const file = getFile(req.params['id'] ?? '');
+    const file = getFile(readRouteParam(req.params['id']));
 
     if (!file) {
       res.status(404).json({ error: 'File not found' });

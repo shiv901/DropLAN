@@ -264,7 +264,7 @@ describe('V1 and V2 Desktop Shells', () => {
     const g = globalThis as { window?: unknown };
     const prevWin = g.window;
     g.window = { electron: { invoke: vi.fn(async () => null) } };
-    let html = '';
+    let html: string;
     try {
       html = renderToStaticMarkup(
         <V2DesktopApp

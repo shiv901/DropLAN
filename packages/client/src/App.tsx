@@ -3,6 +3,7 @@
  * Owns shared business logic/sockets via useDropLanController and isolates V1/V2 shells.
  */
 
+import type { JSX } from 'react';
 import { SendToPhoneModal } from './components/SendToPhoneModal';
 import { SettingsDrawer } from './components/SettingsDrawer';
 import { V1DesktopApp } from './components/v1/V1DesktopApp';

@@ -69,6 +69,7 @@ import {
   isValidLocalSecret,
   LOCAL_SECRET_HEADER,
   normalizeDevOrigin,
+  readRouteParam,
   requireLocalAdmin,
   validateHostHeader,
   validateOrigin,
@@ -472,7 +473,7 @@ export function createApp(
     if (!requireLocalAdmin(req, res)) {
       return;
     }
-    const id = req.params['id'] ?? '';
+    const id = readRouteParam(req.params['id']);
     const outcome = approvePendingRequestById(id, nowFn());
     if (!outcome) {
       res.status(404).json({ error: 'Pending request not found or expired' });
@@ -490,7 +491,7 @@ export function createApp(
     if (!requireLocalAdmin(req, res)) {
       return;
     }
-    const id = req.params['id'] ?? '';
+    const id = readRouteParam(req.params['id']);
     const denied = denyPendingRequestById(id, nowFn());
     if (!denied) {
       res.status(404).json({ error: 'Pending request not found or expired' });
@@ -508,7 +509,7 @@ export function createApp(
     if (!requireLocalAdmin(req, res)) {
       return;
     }
-    const id = req.params['id'] ?? '';
+    const id = readRouteParam(req.params['id']);
     const pendingMatch = getPendingRequestById(id, nowFn());
     if (pendingMatch && pendingMatch.status === 'pending') {
       const blocked = blockPendingRequestById(id, nowFn());
@@ -573,7 +574,7 @@ export function createApp(
     if (!requireLocalAdmin(req, res)) {
       return;
     }
-    const id = req.params['id'] ?? '';
+    const id = readRouteParam(req.params['id']);
     const sockIds = getDeviceSockets(id);
     const revokedSessions = revokeSessionsForDevice(id);
     unapproveDevice(id);

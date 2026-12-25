@@ -11,8 +11,7 @@ export interface ValidatedDownloadFile {
 }
 
 export type ResolveFileResult =
-  | ({ ok: true } & ValidatedDownloadFile)
-  | { ok: false; error: string };
+  ({ ok: true } & ValidatedDownloadFile) | { ok: false; error: string };
 
 export interface FileIpcDeps {
   fetchFileLocation: (fileId: string) => Promise<{ id?: string; diskPath?: string } | null>;
@@ -37,7 +36,7 @@ export async function resolveAndValidateDownloadFile(
     return { ok: false, error: 'Invalid file ID' };
   }
 
-  let location: { id?: string; diskPath?: string } | null = null;
+  let location: { id?: string; diskPath?: string } | null;
   try {
     location = await deps.fetchFileLocation(fileId);
   } catch {

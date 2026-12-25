@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type JSX } from 'react';
 import { ArrowUpFromLine, ChevronDown, ChevronRight } from 'lucide-react';
 import { formatBytes, formatSpeed, type UploadProgress } from '../hooks/useDropLanController';
 

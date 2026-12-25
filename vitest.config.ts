@@ -10,10 +10,12 @@ export default defineConfig({
       reporter: ['text', 'json', 'html'],
       include: ['packages/*/src/**/*.ts'],
       exclude: ['packages/*/src/**/*.test.ts'],
-      lines: 80,
-      functions: 80,
-      branches: 80,
-      statements: 80,
+      thresholds: {
+        lines: 80,
+        functions: 80,
+        branches: 80,
+        statements: 80,
+      },
     },
   },
 });

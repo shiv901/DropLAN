@@ -2,19 +2,15 @@
 
 ## Active
 
-- **Production dependency advisories (`npm run audit:deps`)**: Existing runtime dependencies (`axios`, `express`/`body-parser`/`proxy-addr`, `multer`, `socket.io`/`engine.io`/`ws`, `zod`) report high/critical advisories in `npm audit --omit=dev --audit-level=high`, causing `npm run ci` (`verify && audit:deps`) to exit non-zero after `npm run verify` passes until runtime dependencies are upgraded separately.
+- **Dev-only advisories in Electron toolchain (`npm audit` = `10` total: `7` moderate, `3` high, `0` critical)**: All remaining advisories are in `electron` (`27.3.11` + `extract-zip` / `tar`) and `electron-builder` (`26.18.0` / `^26.15.2` + `app-builder-lib`, `dmg-builder`, `@electron/universal`, `electron-builder-squirrel-windows`, `minimatch`, `semver`), intentionally held for Batch 5 (`F-07`). Runtime `npm run audit:deps` reports **0** vulnerabilities across all severities.
+- **`electron@27` postinstall on Node 26**: On Node `26.x`, `electron@27.3.11`'s `extract-zip@2.0.1` postinstall can exit early without finishing `Electron.app` extraction after a clean `node_modules` wipe. Use `.nvmrc` Node `22` (`nvm use`) cleanly, or extract the cached `electron-v27.3.11-darwin-arm64.zip` into `node_modules/electron/dist` with `printf 'Electron.app/Contents/MacOS/Electron' > node_modules/electron/path.txt`.
 
-### Outdated Tooling Majors (Held Intentionally)
+### Held-Back Packages
 
-Do not bump these blindly without a dedicated migration test pass:
-
-| Package / Toolchain                                    | Current             | Latest               | Upgrade Risk & Migration Notes                                                                                                                            |
-| ------------------------------------------------------ | ------------------- | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `eslint` + `@typescript-eslint/{eslint-plugin,parser}` | `8.57.1` / `7.18.0` | `10.17.0` / `8.77.0` | ESLint 9+ removes `.eslintrc.json` by default (`eslint.config.js` flat config required) and tightens TypeScript-ESLint v8 rule defaults.                  |
-| `vitest`                                               | `1.6.1`             | `5.1.2`              | Major runner/pool/coverage config changes (`coverage.lines` → `coverage.thresholds`), API deprecations across mocks/timers, and Vite coupling updates.    |
-| `vite`                                                 | `5.4.21`            | `8.4.5`              | Bundler & Rolldown/esbuild pipeline shifts, `@vitejs/plugin-react` major bump, Node engine requirements, and CSS/asset build changes.                     |
-| `electron`                                             | `27.3.11`           | `45.8.2`             | Chromium/Node ABI jumps, native `argon2` rebuilds, `webUtils.getPathForFile` removal of legacy `File.path`, and stricter security/IPC defaults.           |
-| `typescript`                                           | `5.9.3`             | `7.1.2`              | Compiler behavior/module-resolution updates and native TS 7 compiler/flag deprecations requiring full strict re-verification across all workspaces + E2E. |
+| Package                                        | Pinned / Current                              | Latest              | Reason Held                                                                                                                                        |
+| ---------------------------------------------- | --------------------------------------------- | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `electron`, `electron-builder` (`@electron/*`) | `27.3.11` (`^27.0.0`), `26.18.0` (`^26.15.2`) | `45.8.2`, `26.18.0` | Excluded from `F-10` by scope; scheduled for Batch 5 (`F-07`) with `preload` bundling (`sandbox: true`), navigation guards, and `@electron/fuses`. |
+| `typescript`                                   | `6.0.3`                                       | `7.1.2`             | Held at `6.0.3` because `typescript-eslint@8.77.0` (`@typescript-eslint/parser`) specifies peer dependency `typescript: ">=4.8.4 <6.1.0"`.         |
 
 ---
 

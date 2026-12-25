@@ -2,6 +2,10 @@
 
 ```
 droplan/
+├── .github/
+│   ├── workflows/ci.yml           ← Ubuntu verification + audit & macOS Playwright E2E workflow
+│   ├── dependabot.yml             ← weekly npm (minor/patch grouped) & GitHub Actions updates
+│   └── copilot-instructions.md    ← short pointer to GEMINI.md & docs/
 ├── docs/                          ← project documentation (this folder)
 ├── packages/
 │   ├── server/

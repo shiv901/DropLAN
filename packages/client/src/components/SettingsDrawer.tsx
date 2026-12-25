@@ -7,7 +7,7 @@
  *  3. PIN mode — None (request-to-connect) / 4-digit / 6-digit (takes effect on restart)
  */
 
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, type JSX } from 'react';
 import { Check, X } from 'lucide-react';
 import type { AppSettings, ToastPosition, UiVersion } from '@droplan/types';
 
@@ -38,8 +38,7 @@ export function SettingsDrawer({ open, onClose, onSettingsChange }: Props): JSX.
       try {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const next = (await (window.electron?.invoke as any)('app:saveSettings', patch)) as
-          | AppSettings
-          | undefined;
+          AppSettings | undefined;
         if (next) {
           setSettings(next);
           onSettingsChange?.(next);

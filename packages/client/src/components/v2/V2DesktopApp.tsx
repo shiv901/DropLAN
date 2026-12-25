@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type DragEvent } from 'react';
+import { useEffect, useMemo, useState, type DragEvent, type JSX } from 'react';
 import {
   AlertTriangle,
   CircleAlert,
@@ -185,8 +185,7 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
 
   const handleOpenExternalUrl = async (url: string) => {
     const res = (await window.electron?.invoke('app:openExternal', url)) as
-      | { ok?: boolean; cancelled?: boolean; error?: string }
-      | undefined;
+      { ok?: boolean; cancelled?: boolean; error?: string } | undefined;
     if (res && !res.ok && !res.cancelled) {
       useUIStore
         .getState()
@@ -307,8 +306,7 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
     if (window.electron) {
       try {
         const check = (await window.electron.invoke('app:validateDropPaths', resolvedPaths)) as
-          | { validPaths?: string[]; rejectedNames?: string[] }
-          | undefined;
+          { validPaths?: string[]; rejectedNames?: string[] } | undefined;
         validPaths = check?.validPaths ?? [];
         rejectedNames = check?.rejectedNames ?? [];
       } catch (err) {

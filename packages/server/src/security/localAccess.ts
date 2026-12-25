@@ -109,7 +109,6 @@ export function validateHostHeader(
     return { valid: false };
   }
 
-  let parsedHostname = '';
   let port = 80;
 
   if (hostHeader.startsWith('[')) {
@@ -128,7 +127,7 @@ export function validateHostHeader(
     if (!Number.isInteger(port) || port < 1 || port > 65535 || port !== options.expectedPort) {
       return { valid: false };
     }
-    parsedHostname = `[${ipv6.toLowerCase()}]`;
+    const parsedHostname = `[${ipv6.toLowerCase()}]`;
     return {
       valid: true,
       hostname: ipv6.toLowerCase(),
@@ -346,4 +345,12 @@ export function validateOrigin(input: OriginValidationInput): OriginValidationRe
     isSameOrigin: false,
     isRendererOrigin: false,
   };
+}
+
+/**
+ * Safely extract a single string route parameter under Express 5 (`string | string[]`).
+ * Array-typed params return `''` so callers fail validation rather than guessing.
+ */
+export function readRouteParam(value: string | string[] | undefined): string {
+  return typeof value === 'string' ? value : '';
 }

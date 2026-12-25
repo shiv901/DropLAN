@@ -1,4 +1,4 @@
-import { useMemo, useState, type DragEvent } from 'react';
+import { useMemo, useState, type DragEvent, type JSX } from 'react';
 import { ChevronDown, Clipboard, Paperclip, Send, Smartphone, Users } from 'lucide-react';
 import type { ConnectedDevice } from '@droplan/types';
 import { MAX_MESSAGE_BYTES } from '../MessagesPanel';

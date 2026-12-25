@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react';
 import { Inbox, Search, Send, Trash2 } from 'lucide-react';
 import type { ActivityItem, ConnectedDevice, ReceivedFile } from '@droplan/types';
 import {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, type JSX, type KeyboardEvent } from 'react';
 import { Check, Copy, QrCode } from 'lucide-react';
 import type { ConnectedDevice, ServerInfo } from '@droplan/types';
 import { useUIStore } from '../../stores/uiStore';
