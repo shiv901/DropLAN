@@ -318,7 +318,11 @@ test.describe('Mac Desktop V2 Transfers Feed (Electron + Real Server)', () => {
       await expect(helloMenu).toHaveCount(0);
       await expect(moreBtnHello).toBeFocused();
 
+      await win.setViewportSize({ width: 1200, height: 720 });
       const feedScroll = win.locator('.v2-feed-scroll');
+      await expect
+        .poll(async () => (await feedScroll.boundingBox())?.width ?? 0)
+        .toBeGreaterThan(720);
       const feedBoxWide = await feedScroll.boundingBox();
       const recBoxWide = await receivedCard.boundingBox();
       expect(feedBoxWide).not.toBeNull();
@@ -472,13 +476,8 @@ test.describe('Mac Desktop V2 Transfers Feed (Electron + Real Server)', () => {
         expect(sentBoxWide.width).toBeLessThanOrEqual(feedBoxWide.width * 0.8 + 2);
       }
 
-      // Narrow BrowserWindow width so feed container < 720px -> assert 100% card width fallback
-      await boot.app.evaluate(() => {
-        const bridge = (globalThis as Record<string, unknown>)['__droplanE2E'] as {
-          setWindowSize: (width: number, height: number) => void;
-        };
-        bridge.setWindowSize(820, 720);
-      });
+      // Narrow viewport so feed container <= 720px -> assert 100% card width fallback
+      await win.setViewportSize({ width: 820, height: 720 });
       await expect
         .poll(async () => {
           const fb = await feedScroll.boundingBox();
@@ -487,13 +486,8 @@ test.describe('Mac Desktop V2 Transfers Feed (Electron + Real Server)', () => {
         })
         .toBeGreaterThan(0.92);
 
-      // Restore 1100px wide window and Cancel all on the sent group
-      await boot.app.evaluate(() => {
-        const bridge = (globalThis as Record<string, unknown>)['__droplanE2E'] as {
-          setWindowSize: (width: number, height: number) => void;
-        };
-        bridge.setWindowSize(1100, 720);
-      });
+      // Restore 1200px wide viewport and Cancel all on the sent group
+      await win.setViewportSize({ width: 1200, height: 720 });
       await sentGroup.getByRole('button', { name: 'Cancel all files in group' }).click();
       await expect(sentGroup).toContainText('Cancelled');
 
