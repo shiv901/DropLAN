@@ -46,7 +46,7 @@ npm run dev
 | `npm run package:mac`          | Runs `prepackage:mac` (`clean && build`), then builds unsigned macOS arm64 `.app` and `.dmg`           |
 | `npm run package:mac:intel`    | Runs `prepackage:mac:intel` (`clean && build`), then builds unsigned macOS x64 `.app` and `.dmg`       |
 | `npm run package:mac:legacy`   | Alias for `npm run package:mac:intel`                                                                  |
-| `npm run type-check`           | Type-check all workspaces (including tests) via `tsconfig.typecheck.json` + `e2e/tsconfig.json`        |
+| `npm run type-check`           | Build `@droplan/types`, then type-check all workspaces (including tests) + `e2e/tsconfig.json`         |
 | `npm run lint` / `lint:fix`    | Run ESLint (`eslint.config.mjs`) across `.ts`, `.tsx`, and `.mjs` files                                |
 | `npm run format` / `:check`    | Check or write Prettier formatting across `.ts`, `.tsx`, `.json`, `.md`                                |
 | `npm test`                     | Run Vitest once (`vitest run`) across all unit/integration suites and exit                             |

@@ -32,7 +32,7 @@
     "test:ui": "vitest --ui",
     "e2e:install": "playwright install chromium webkit",
     "test:e2e": "npm run build && playwright test",
-    "type-check": "npm run type-check --workspaces && tsc --noEmit -p e2e/tsconfig.json",
+    "type-check": "npm run build --workspace=packages/types && npm run type-check --workspaces && tsc --noEmit -p e2e/tsconfig.json",
     "audit:deps": "npm audit --omit=dev --audit-level=high",
     "version:set": "node scripts/version-set.mjs",
     "verify": "npm run type-check && npm run lint && npm run format:check && npm test && npm run build && npm run test:e2e",
