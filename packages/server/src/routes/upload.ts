@@ -476,25 +476,28 @@ export function createUploadRouter(io: SocketIOServer, options: UploadRouterOpti
           const attribution = resolveUploadAttribution(req);
           const received = [];
           for (const f of uploadedFiles) {
-            unmarkUploading(f.path);
-            await quarantineFn(f.path);
-            const safeDisplayName = sanitizeName(f.originalname);
-            const stored = registerFile({
-              name: safeDisplayName,
-              size: f.size,
-              diskPath: f.path,
-              ...attribution,
-            });
+            try {
+              await quarantineFn(f.path);
+              const safeDisplayName = sanitizeName(f.originalname);
+              const stored = registerFile({
+                name: safeDisplayName,
+                size: f.size,
+                diskPath: f.path,
+                ...attribution,
+              });
 
-            logger.info(`File received: ${stored.name} (${stored.size} bytes) → ${f.path}`);
-            emitFileReceived(io, stored);
+              logger.info(`File received: ${stored.name} (${stored.size} bytes) → ${f.path}`);
+              emitFileReceived(io, stored);
 
-            received.push({
-              id: stored.id,
-              name: stored.name,
-              size: stored.size,
-              receivedAt: stored.receivedAt,
-            });
+              received.push({
+                id: stored.id,
+                name: stored.name,
+                size: stored.size,
+                receivedAt: stored.receivedAt,
+              });
+            } finally {
+              unmarkUploading(f.path);
+            }
           }
 
           res.json({ uploaded: received });
@@ -882,6 +885,7 @@ export function createUploadRouter(io: SocketIOServer, options: UploadRouterOpti
       const finalName = uniqueFilename(UPLOAD_DIR, session.fileName);
       const destPath = join(UPLOAD_DIR, finalName);
 
+      let stored;
       markUploading(destPath);
       try {
         try {
@@ -894,20 +898,20 @@ export function createUploadRouter(io: SocketIOServer, options: UploadRouterOpti
             throw renameErr;
           }
         }
+
+        chunkSessions.delete(uploadId);
+        await quarantineFn(destPath);
+
+        const attribution = resolveUploadAttribution(req);
+        stored = registerFile({
+          name: finalName,
+          size: session.totalSize,
+          diskPath: destPath,
+          ...attribution,
+        });
       } finally {
         unmarkUploading(destPath);
       }
-
-      chunkSessions.delete(uploadId);
-      await quarantineFn(destPath);
-
-      const attribution = resolveUploadAttribution(req);
-      const stored = registerFile({
-        name: finalName,
-        size: session.totalSize,
-        diskPath: destPath,
-        ...attribution,
-      });
 
       logger.info(`Chunked file received: ${stored.name} (${stored.size} bytes) → ${destPath}`);
 

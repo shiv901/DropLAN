@@ -808,4 +808,41 @@ describe('Upload Routes', () => {
     });
     expect(ninth.status).toBe(429);
   });
+
+  it('keeps files marked uploading through quarantine and registration to prevent fs.watch race', async () => {
+    const { io } = createMockIo();
+    const seenUploadingDuringQuarantine: Array<{ path: string; uploading: boolean }> = [];
+    const raceApp = express();
+    raceApp.use(express.json());
+    raceApp.use(
+      '/api',
+      createUploadRouter(io, {
+        quarantineFn: async (filePath: string) => {
+          seenUploadingDuringQuarantine.push({
+            path: filePath,
+            uploading: isUploading(filePath),
+          });
+          return true;
+        },
+      })
+    );
+
+    const token = createSession('dev-race');
+    const { boundary, body } = buildMultipart('race.command', Buffer.from('#!/bin/sh\n'));
+    const res = await dispatch(raceApp, {
+      method: 'POST',
+      url: '/api/upload',
+      remoteIp: '192.168.1.41',
+      headers: {
+        cookie: `droplan_sess=${token}`,
+        'Content-Type': `multipart/form-data; boundary=${boundary}`,
+      },
+      body,
+    });
+    expect(res.status).toBe(200);
+    expect(seenUploadingDuringQuarantine).toHaveLength(1);
+    expect(seenUploadingDuringQuarantine[0]?.uploading).toBe(true);
+    const finalizedPath = seenUploadingDuringQuarantine[0]?.path ?? '';
+    expect(isUploading(finalizedPath)).toBe(false);
+  });
 });

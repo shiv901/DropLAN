@@ -211,7 +211,7 @@ DropLAN is designed for **trusted local networks** (home / small office). Key pr
 ## 🧪 Testing
 
 ```bash
-# Run all Vitest unit & integration tests (39 files, 294 tests)
+# Run all Vitest unit & integration tests (39 files, 295 tests)
 npm test
 
 # Watch mode

@@ -8,39 +8,18 @@ import {
 import { randomBytes } from 'crypto';
 import { createServer } from 'net';
 import { createRequire } from 'module';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'fs';
+import { mkdtempSync, mkdirSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
 import { io as connectSocket, type Socket as ClientSocket } from 'socket.io-client';
-import { authenticatePhoneHttpWithApproval } from './helpers/auth';
+import {
+  authenticatePhoneHttpWithApproval,
+  closeElectronApp,
+  removeDirWithRetry,
+} from './helpers/auth';
 
 const require = createRequire(__filename);
 const electronExecutablePath = require('electron') as unknown as string;
-
-async function closeElectronApp(app: ElectronApplication | null): Promise<void> {
-  if (!app) return;
-  const proc = app.process();
-  try {
-    await Promise.race([
-      app.evaluate(() => {
-        const bridge = (globalThis as Record<string, unknown>)['__droplanE2E'] as
-          { quitApp?: () => void } | undefined;
-        bridge?.quitApp?.();
-      }),
-      new Promise<void>((resolve) => setTimeout(resolve, 1500)),
-    ]);
-  } catch {
-    /* process may already be exiting */
-  }
-  if (proc && proc.exitCode === null) {
-    try {
-      proc.kill('SIGKILL');
-    } catch {
-      /* ignore */
-    }
-  }
-  await Promise.race([app.close().catch(() => {}), new Promise<void>((r) => setTimeout(r, 1000))]);
-}
 
 interface PhoneClient {
   cookieHeader: string;
@@ -602,9 +581,9 @@ test.describe('Mac Desktop V2 Transfers Feed (Electron + Real Server)', () => {
     } finally {
       for (const p of phones) p.close();
       await closeElectronApp(electronApp);
-      rmSync(userDataDir, { recursive: true, force: true });
-      rmSync(dlDir, { recursive: true, force: true });
-      rmSync(srcDir, { recursive: true, force: true });
+      removeDirWithRetry(userDataDir);
+      removeDirWithRetry(dlDir);
+      removeDirWithRetry(srcDir);
     }
   });
 
@@ -661,8 +640,8 @@ test.describe('Mac Desktop V2 Transfers Feed (Electron + Real Server)', () => {
     } finally {
       for (const p of phones) p.close();
       await closeElectronApp(electronApp);
-      rmSync(userDataDir, { recursive: true, force: true });
-      rmSync(dlDir, { recursive: true, force: true });
+      removeDirWithRetry(userDataDir);
+      removeDirWithRetry(dlDir);
     }
   });
 });

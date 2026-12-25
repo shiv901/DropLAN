@@ -12,35 +12,15 @@ import { createServer } from 'net';
 import { createRequire } from 'module';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { authenticatePhoneHttpWithApproval, openPhoneViaQrWithApproval } from './helpers/auth';
+import {
+  authenticatePhoneHttpWithApproval,
+  closeElectronApp,
+  openPhoneViaQrWithApproval,
+  removeDirWithRetry,
+} from './helpers/auth';
 
 const require = createRequire(__filename);
 const electronExecutablePath = require('electron') as unknown as string;
-
-async function closeElectronApp(app: ElectronApplication | null): Promise<void> {
-  if (!app) return;
-  const proc = app.process();
-  try {
-    await Promise.race([
-      app.evaluate(() => {
-        const bridge = (globalThis as Record<string, unknown>)['__droplanE2E'] as
-          { quitApp?: () => void } | undefined;
-        bridge?.quitApp?.();
-      }),
-      new Promise<void>((resolve) => setTimeout(resolve, 1500)),
-    ]);
-  } catch {
-    /* ignore */
-  }
-  if (proc && proc.exitCode === null) {
-    try {
-      proc.kill('SIGKILL');
-    } catch {
-      /* ignore */
-    }
-  }
-  await Promise.race([app.close().catch(() => {}), new Promise<void>((r) => setTimeout(r, 1000))]);
-}
 
 async function allocateFreePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -455,9 +435,9 @@ test.describe('Security Batch 2 E2E (F-06 & F-08)', () => {
       expect(existsSync(join(dlDir, 'safe-note.txt'))).toBe(false);
     } finally {
       await closeElectronApp(electronApp);
-      rmSync(userDataDir, { recursive: true, force: true });
-      rmSync(dlDir, { recursive: true, force: true });
-      rmSync(outsideDir, { recursive: true, force: true });
+      removeDirWithRetry(userDataDir);
+      removeDirWithRetry(dlDir);
+      removeDirWithRetry(outsideDir);
     }
   });
 

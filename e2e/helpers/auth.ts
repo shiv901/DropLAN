@@ -1,4 +1,45 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type ElectronApplication, type Page } from '@playwright/test';
+import { rmSync } from 'fs';
+
+export async function closeElectronApp(app: ElectronApplication | null): Promise<void> {
+  if (!app) return;
+  const proc = app.process();
+  try {
+    await Promise.race([
+      app.evaluate(() => {
+        const bridge = (globalThis as Record<string, unknown>)['__droplanE2E'] as
+          { quitApp?: () => void } | undefined;
+        bridge?.quitApp?.();
+      }),
+      new Promise<void>((resolve) => setTimeout(resolve, 1500)),
+    ]);
+  } catch {
+    /* process may already be exiting */
+  }
+  await Promise.race([app.close().catch(() => {}), new Promise<void>((r) => setTimeout(r, 1500))]);
+  if (proc && proc.exitCode === null && proc.signalCode === null) {
+    try {
+      proc.kill('SIGKILL');
+    } catch {
+      /* ignore */
+    }
+    await new Promise<void>((resolve) => {
+      if (proc.exitCode !== null || proc.signalCode !== null) {
+        resolve();
+        return;
+      }
+      const timer = setTimeout(resolve, 1500);
+      proc.once('exit', () => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+  }
+}
+
+export function removeDirWithRetry(dirPath: string): void {
+  rmSync(dirPath, { recursive: true, force: true, maxRetries: 12, retryDelay: 150 });
+}
 
 export async function mintQrToken(baseUrl: string, localSecret: string): Promise<string> {
   const res = await fetch(`${baseUrl}/api/admin/qr`, {
