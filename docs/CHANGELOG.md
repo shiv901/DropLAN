@@ -4,7 +4,11 @@ All notable changes in chronological order. Most recent first.
 
 ---
 
-## [Unreleased] — Security Fix Batch 1 (`F-01`–`F-03`), Batch 2 (`F-06`, `F-08`), Batch 3 (`F-04`, `F-05`, `F-09`, `F-11`), Dependency/CI Cleanup (`F-10`) & Batch 5 (`F-07`)
+## [Unreleased] — Security Fix Batch 1 (`F-01`–`F-03`), Batch 2 (`F-06`, `F-08`), Batch 3 (`F-04`, `F-05`, `F-09`, `F-11`), Dependency/CI Cleanup (`F-10`), Batch 5 (`F-07`) & Post-Fix Re-audit
+
+- **Post-Fix Security & Performance Re-audit (`docs/AUDIT.md` Section 8)**:
+  - Verified all original hypotheses (`H1`–`H12`) and new attack surfaces (approval bypass, QR single-use replay, pending Socket.IO/API isolation, strict SHA-256 CSP, IPC `fileId` traversal spoofing, packaged fuses & `ELECTRON_RUN_AS_NODE=1` blocking) against live `dist/server/server.cjs` and packaged `DropLAN.app` with **0 regressions** (`F-04` HTTP plaintext noted as partially fixed pending local TLS; all code-level fixes confirmed intact).
+  - Re-measured packaged Electron `45.8.2` startup/RSS and `2 GiB` streaming upload/download performance, documented low/info observations (`R-01` `downloadFolder` path validation on `set-download-folder`, `R-02` `8` transitive dev-only advisories), consolidated explicit residual risks, and recorded the full `npm run verify` pass (`40/40` Vitest files / `299/299` tests, `26/26` Playwright E2E).
 
 - **Electron 45 Upgrade & Runtime Hardening (`F-07`)**:
   - **Electron & packaging toolchain upgrade**: Upgraded `electron` `27.3.11` → `45.8.2`, `electron-builder` → `^26.18.1`, and added `@electron/fuses` `^2.1.3`. Updated `app:readClipboard` and `app:writeClipboard` IPC handlers in `packages/electron/src/main.ts` for Electron 45's async `clipboard` APIs.
