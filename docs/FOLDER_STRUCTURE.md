@@ -110,6 +110,16 @@ droplan/
 │           ├── safety.ts          ← shared sanitizeFileName & dangerous-extension classifier
 │           └── index.ts           ← SharedMessage, ActivityItem, upload/push/device types
 │
+├── android/                       ← native Kotlin + Jetpack Compose Android app (outside workspaces)
+│   ├── gradle/libs.versions.toml  ← pinned AGP 9.5.3, Kotlin 2.5.0, Compose BOM 2026.12.00, OkHttp 5.5.1
+│   ├── app/src/main/java/com/droplan/android/
+│   │   ├── data/                  ← Models, DropLanRepository, DownloadsSaver
+│   │   ├── network/               ← DropLanHttpClient, DropLanSocketClient, PairUriParser, MdnsDiscovery, ReconnectController, DeviceNameProvider
+│   │   ├── security/              ← SpkiPinningTls, KeystoreTokenStore, FilenameSanitizer
+│   │   └── ui/                    ← PairingScreen (CameraX+ZXing), TransfersScreen, MacFilesScreen, Components, DropLanTheme
+│   ├── app/src/test/              ← JVM unit tests (SPKI pinning, URI parsing, sanitizer, Keystore store, reconnect, grouping)
+│   └── app/src/androidTest/       ← Keystore hardware encryption & emulator DropLanE2ETest against real Node server
+│
 ├── dist/                          ← compiled output (gitignored)
 │   ├── server/
 │   │   └── browser-ui/            ← copied from packages/server/src/browser-ui/
@@ -128,9 +138,11 @@ droplan/
 │   └── android-protocol.spec.ts   ← Pinned HTTPS :3443 TLS SPKI, pairing/approval, transfers, restart & Forget E2E
 ├── playwright.config.ts           ← Playwright mobile Chromium/WebKit, Electron & security projects
 ├── scripts/
+│   ├── android-gradle.mjs         ← builds debug/release Android APKs and installs via ADB
 │   ├── clean.mjs                  ← workspace build artifact cleaner
 │   ├── dev.mjs                    ← local secret generator + concurrently launcher
 │   ├── free-ports.mjs             ← DropLAN-owned port guard
+│   ├── test-android.mjs           ← Android JVM unit + headless emulator E2E orchestrator
 │   ├── verify-packaged.mjs        ← post-package binary fuse, RUN_AS_NODE & DropLAN.app smoke check
 │   └── version-set.mjs            ← aligns version across all workspaces
 ├── build/                         ← electron-builder output (.dmg, .app)

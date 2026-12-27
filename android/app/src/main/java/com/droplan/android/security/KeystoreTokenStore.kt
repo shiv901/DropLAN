@@ -1,0 +1,140 @@
+package com.droplan.android.security
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import com.droplan.android.data.StoredPairing
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.io.File
+import java.security.KeyStore
+import java.util.UUID
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+interface AeadCipher {
+    fun encrypt(plaintext: ByteArray): ByteArray
+    fun decrypt(ciphertextWithIv: ByteArray): ByteArray
+}
+
+/**
+ * Hardware-backed AndroidKeyStore AES-256-GCM cipher.
+ * Key never leaves Keystore; files live under `context.noBackupFilesDir`.
+ */
+class AndroidKeystoreAeadCipher(
+    private val keyAlias: String = "droplan_pairing_aes_v1"
+) : AeadCipher {
+    private val gcmTagBits = 128
+    private val ivBytes = 12
+
+    private fun getOrCreateKey(): SecretKey {
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val existing = ks.getKey(keyAlias, null) as? SecretKey
+        if (existing != null) return existing
+
+        val generator = KeyGenerator.getInstance(
+            KeyProperties.KEY_ALGORITHM_AES,
+            "AndroidKeyStore"
+        )
+        val spec = KeyGenParameterSpec.Builder(
+            keyAlias,
+            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+        )
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .setUserAuthenticationRequired(false)
+            .setRandomizedEncryptionRequired(true)
+            .build()
+        generator.init(spec)
+        return generator.generateKey()
+    }
+
+    override fun encrypt(plaintext: ByteArray): ByteArray {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+        val iv = cipher.iv
+        require(iv.size == ivBytes) { "Unexpected GCM IV length: ${iv.size}" }
+        val encrypted = cipher.doFinal(plaintext)
+        return ByteArray(iv.size + encrypted.size).also { out ->
+            System.arraycopy(iv, 0, out, 0, iv.size)
+            System.arraycopy(encrypted, 0, out, iv.size, encrypted.size)
+        }
+    }
+
+    override fun decrypt(ciphertextWithIv: ByteArray): ByteArray {
+        require(ciphertextWithIv.size > ivBytes + 16) { "Ciphertext truncated" }
+        val iv = ciphertextWithIv.copyOfRange(0, ivBytes)
+        val payload = ciphertextWithIv.copyOfRange(ivBytes, ciphertextWithIv.size)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(gcmTagBits, iv))
+        return cipher.doFinal(payload)
+    }
+}
+
+/**
+ * Encrypted local store for paired device token & stable `installId`, excluded from Android backups.
+ */
+class KeystoreTokenStore(
+    private val noBackupDir: File,
+    private val cipher: AeadCipher
+) {
+    constructor(context: Context) : this(
+        context.noBackupFilesDir,
+        AndroidKeystoreAeadCipher()
+    )
+
+    private val json = Json { ignoreUnknownKeys = true }
+    private val pairingFile = File(noBackupDir, "pairing.enc")
+    private val installIdFile = File(noBackupDir, "install_id.txt")
+    private val lock = Any()
+
+    fun getOrCreateInstallId(): String = synchronized(lock) {
+        if (!noBackupDir.exists()) noBackupDir.mkdirs()
+        if (installIdFile.exists()) {
+            val existing = installIdFile.readText(Charsets.UTF_8).trim()
+            if (existing.matches(Regex("^[A-Za-z0-9_-]{8,128}$"))) {
+                return existing
+            }
+        }
+        val fresh = UUID.randomUUID().toString()
+        val tmp = File(noBackupDir, "install_id.txt.tmp")
+        tmp.writeText("$fresh\n", Charsets.UTF_8)
+        if (!tmp.renameTo(installIdFile)) {
+            installIdFile.writeText("$fresh\n", Charsets.UTF_8)
+            tmp.delete()
+        }
+        return fresh
+    }
+
+    fun loadPairing(): StoredPairing? = synchronized(lock) {
+        if (!pairingFile.exists()) return null
+        return try {
+            val blob = pairingFile.readBytes()
+            val plain = cipher.decrypt(blob).toString(Charsets.UTF_8)
+            json.decodeFromString<StoredPairing>(plain)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun savePairing(pairing: StoredPairing) = synchronized(lock) {
+        if (!noBackupDir.exists()) noBackupDir.mkdirs()
+        val plain = json.encodeToString(pairing).toByteArray(Charsets.UTF_8)
+        val encrypted = cipher.encrypt(plain)
+        val tmp = File(noBackupDir, "pairing.enc.tmp")
+        tmp.writeBytes(encrypted)
+        if (!tmp.renameTo(pairingFile)) {
+            pairingFile.writeBytes(encrypted)
+            tmp.delete()
+        }
+    }
+
+    fun clearPairing() = synchronized(lock) {
+        if (pairingFile.exists()) pairingFile.delete()
+        val tmp = File(noBackupDir, "pairing.enc.tmp")
+        if (tmp.exists()) tmp.delete()
+    }
+}

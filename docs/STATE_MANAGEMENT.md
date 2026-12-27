@@ -166,3 +166,10 @@ All V2 phone state lives in memory for the lifetime of the browser tab (closing 
   mdnsUrl?: string;      // http://hostname.local:3000
 }
 ```
+
+---
+
+## Native Android Core Client (`android/`)
+
+- **`KeystoreTokenStore`**: Persists `installId` (`install_id.txt`) and `AndroidKeyStore` AES-256-GCM encrypted `StoredPairing` (`host`, `port`, `fingerprintBase64Url`, `serverId`, `macName`, `deviceId`, `deviceToken`) under `noBackupFilesDir/pairing.enc` (`allowBackup="false"`). Cleared solely by `PairingClearPolicy` (`session:expired` `"forgotten"` or pinned HTTPS `401`).
+- **`DropLanRepository` (`DropLanUiState`)**: Single coroutine `StateFlow` holding `pairing`, `pairingUiState`, `connectionState` (`ONLINE` / `CONNECTING` / `RECONNECTING` / `UNREACHABLE`), session-only `pushOffers` / `uploads` / `texts`, `macFiles`, and `savedDownloadUris`; `buildTimeline()` mirrors the browser client's `2s` push grouping and `>3`-file upload grouping newest-first.

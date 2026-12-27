@@ -11,6 +11,12 @@ import {
 import { getCleanTargets, isSafeCleanTarget, runClean } from './clean.mjs';
 import { VERSION_PACKAGE_PATHS, isValidSemver, setWorkspaceVersions } from './version-set.mjs';
 import { createDevLaunchEnv } from './dev.mjs';
+import {
+  ALLOWED_ANDROID_TASKS,
+  createAndroidGradleEnv,
+  parseAdbDevices,
+  resolveExpectedApkPath,
+} from './android-gradle.mjs';
 import { getAppVersion } from '../packages/server/src/version.js';
 
 describe('scripts/free-ports.mjs', () => {
@@ -240,5 +246,36 @@ describe('scripts/dev.mjs', () => {
 
     const preserved = createDevLaunchEnv({ DROPLAN_LOCAL_SECRET: 'custom-secret' });
     expect(preserved['DROPLAN_LOCAL_SECRET']).toBe('custom-secret');
+  });
+});
+
+describe('scripts/android-gradle.mjs', () => {
+  it('allowlists only expected Android Gradle tasks and parses adb devices', () => {
+    expect(Array.from(ALLOWED_ANDROID_TASKS)).toEqual([
+      'assembleDebug',
+      'assembleRelease',
+      'installDebug',
+      'testDebugUnitTest',
+    ]);
+    expect(
+      parseAdbDevices(
+        'List of devices attached\nemulator-5554\tdevice\nabc123\toffline\nR5CX12\tdevice\n'
+      )
+    ).toEqual(['emulator-5554', 'R5CX12']);
+    expect(parseAdbDevices('List of devices attached\n\n')).toEqual([]);
+  });
+
+  it('populates default OpenJDK 17 JAVA_HOME and SDK paths when unset', () => {
+    const env = createAndroidGradleEnv(
+      { PATH: '/usr/bin' },
+      (p) => String(p) === '/opt/homebrew/opt/openjdk@17'
+    );
+    expect(env['JAVA_HOME']).toBe('/opt/homebrew/opt/openjdk@17');
+    expect(env['ANDROID_HOME']).toMatch(/Library\/Android\/sdk$/);
+    expect(env['ANDROID_SDK_ROOT']).toBe(env['ANDROID_HOME']);
+
+    expect(resolveExpectedApkPath('assembleDebug')).toMatch(/app-debug\.apk$/);
+    expect(resolveExpectedApkPath('assembleRelease')).toMatch(/app-release-unsigned\.apk$/);
+    expect(resolveExpectedApkPath('installDebug')).toBeNull();
   });
 });

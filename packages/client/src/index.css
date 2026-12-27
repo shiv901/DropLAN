@@ -4462,8 +4462,11 @@ button, input, select, textarea {
 }
 
 .pair-android-qr-frame {
-  width: 220px;
-  height: 220px;
+  width: 240px;
+  height: 240px;
+  padding: 10px;
+  background: #ffffff;
+  border-color: rgba(255, 255, 255, 0.92);
 }
 
 .pair-android-expired {
@@ -4519,6 +4522,48 @@ button, input, select, textarea {
   display: flex;
   flex-direction: column;
   gap: 3px;
+}
+
+.pair-android-detail-row--inline {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.pair-android-detail-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.pair-android-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--surface, #141422);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.pair-android-copy-btn:hover:not(:disabled) {
+  border-color: var(--v2-primary, #7c6af7);
+  background: rgba(124, 109, 250, 0.14);
+}
+
+.pair-android-copy-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .pair-android-mono {

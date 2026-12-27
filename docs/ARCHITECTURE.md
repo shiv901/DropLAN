@@ -56,6 +56,7 @@ droplan/                          ← npm workspace root
 │       └── src/
 │           ├── ipc.ts            ← IPC channel + payload types
 │           └── types.ts          ← shared data types
+├── android/                      ← native Kotlin + Compose Android app (outside npm workspaces; minSdk 29, targetSdk 37)
 └── dist/                         ← compiled output (gitignored)
     ├── server/
     ├── client/

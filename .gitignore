@@ -40,5 +40,11 @@ lerna-debug.log*
 **/dist/
 **/out/
 
+# Android
+android/.gradle/
+android/local.properties
+android/**/*.apk
+android/**/*.aab
+
 # OS
 Thumbs.db

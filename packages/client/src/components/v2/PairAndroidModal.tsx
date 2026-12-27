@@ -1,5 +1,5 @@
-import { useEffect, useState, type JSX } from 'react';
-import { RefreshCw, Smartphone, X } from 'lucide-react';
+import { useEffect, useRef, useState, type JSX } from 'react';
+import { Check, Copy, RefreshCw, Smartphone, X } from 'lucide-react';
 import type { AndroidPairQrInfo, PendingApprovalRequest } from '@droplan/types';
 
 interface Props {
@@ -31,6 +31,45 @@ export function PairAndroidModal({
   onClose,
 }: Props): JSX.Element | null {
   const [secondsLeft, setSecondsLeft] = useState<number>(90);
+  const [linkCopied, setLinkCopied] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    setLinkCopied(false);
+  }, [open, pairQr?.pairUrl]);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  const handleCopyPairUrl = async () => {
+    const url = pairQr?.pairUrl;
+    if (!url) return;
+    let copied = false;
+    try {
+      const electronBridge = (
+        window as unknown as {
+          electron?: { invoke?: (ch: string, arg?: unknown) => Promise<void> };
+        }
+      ).electron;
+      if (electronBridge?.invoke) {
+        await electronBridge.invoke('app:writeClipboard', url);
+        copied = true;
+      } else if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url);
+        copied = true;
+      }
+    } catch {
+      // Clipboard may be unavailable in restricted contexts
+    }
+    if (copied) {
+      setLinkCopied(true);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setLinkCopied(false), 2000);
+    }
+  };
 
   useEffect(() => {
     if (!open || !pairQr?.expiresAt) {
@@ -169,11 +208,31 @@ export function PairAndroidModal({
               </div>
 
               <div className="pair-android-details">
-                <div className="pair-android-detail-row">
-                  <span className="v2-meta-label">HTTPS</span>
-                  <span className="pair-android-mono">
-                    {pairQr.host}:{pairQr.httpsPort}
-                  </span>
+                <div className="pair-android-detail-row pair-android-detail-row--inline">
+                  <div className="pair-android-detail-text">
+                    <span className="v2-meta-label">HTTPS</span>
+                    <span className="pair-android-mono">
+                      {pairQr.host}:{pairQr.httpsPort}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="pair-android-copy-btn"
+                    onClick={() => void handleCopyPairUrl()}
+                    disabled={expired}
+                  >
+                    {linkCopied ? (
+                      <>
+                        <Check size={13} strokeWidth={2.2} />
+                        Copied link
+                      </>
+                    ) : (
+                      <>
+                        <Copy size={13} strokeWidth={2} />
+                        Copy pairing link
+                      </>
+                    )}
+                  </button>
                 </div>
               </div>
             </>

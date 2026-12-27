@@ -28,6 +28,11 @@ npm run build
 npm run build --workspace=packages/electron
 npm run build --workspace=packages/server
 npm run build --workspace=packages/client
+
+# Build / install Android APK (outside npm workspaces)
+npm run android:build           # debug APK (prints APK path)
+npm run android:build:release   # R8-minified release APK (unsigned)
+npm run android:install         # install debug APK onto USB-connected device (ADB)
 ```
 
 ---

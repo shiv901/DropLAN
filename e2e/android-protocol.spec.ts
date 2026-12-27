@@ -235,6 +235,7 @@ test.describe('Android Pinned HTTPS & Pairing Protocol E2E', () => {
       await expect(pairDialog).toBeVisible();
       await expect(pairDialog.getByAltText('Android Pairing QR Code')).toBeVisible();
       await expect(pairDialog).toContainText(`:${httpsPort}`);
+      await expect(pairDialog.getByRole('button', { name: 'Copy pairing link' })).toBeVisible();
       await expect(pairDialog.locator('.pair-android-fp')).toHaveCount(0);
       await expect(pairDialog.getByRole('button', { name: 'Copy key fingerprint' })).toHaveCount(0);
       await expect(pairDialog).not.toContainText('sha256/');

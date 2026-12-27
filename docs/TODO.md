@@ -86,12 +86,15 @@ Fix before the next stable release. (Detailed evidence and behaviour notes are i
 - [x] **[P2/Major · Step 1] Native Kotlin Android APK — Server + Mac Groundwork** ([ANDROID_PROTOCOL.md](./ANDROID_PROTOCOL.md))
   - Dedicated SPKI-pinned ECDSA P-256 HTTPS/WSS listener (`:3443` default, always-on while sharing, key-preserving rebuilds via `@peculiar/x509` + explicit `tlsKeyLostWarning`).
   - Single-use `90s` `droplan://pair` QR codes, mandatory Mac approval (`android_pair` inline modal & sidebar prompt), stable `installId` deduplication, SHA-256 hashed 32-byte Bearer tokens (`trusted-devices.json` `0o600`), strict HTTP/HTTPS credential isolation, `_droplan._tcp` `httpsPort` + `serverId` TXT records, `· Browser` / `· App` separation, and **Settings → Trusted Android Devices → Forget**. _(Native iOS client is explicitly out of scope; iPhone stays browser-only.)_
-- [ ] **[P2/Major · Step 2] Native Kotlin Android APK (Client App)** — dedicated always-connected Android client against pinned HTTPS `:3443`
-  - **Android Client**:
-    - Foreground Service (`dataSync` type + persistent notification for Android 14+) keeping Socket.IO connected over WSS in background/screen-off.
-    - `NsdManager` (`_droplan._tcp` + `serverId` / `httpsPort` TXT) auto-discovery + CameraX `droplan://pair` QR scanner.
-    - `OkHttp` `CertificatePinner` (SPKI SHA-256) + persistent `Authorization: Bearer` token in Keystore/`EncryptedSharedPreferences` (survives Mac restarts & DHCP IP changes until **Forget**).
-    - Chunked upload worker (`WorkManager` / foreground stream) + system `DownloadManager` / direct TLS stream saving + Android Share Sheet integration (`ACTION_SEND`, `ACTION_SEND_MULTIPLE`).
+- [x] **[P2/Major · Step 2] Native Kotlin Android APK (Core Client App in `android/`)**
+  - Jetpack Compose UI (`minSdk 29`, `compileSdk`/`targetSdk 37`, AGP `9.5.3`, Kotlin `2.5.0`, Gradle `9.9.4`) outside npm workspaces, matching `PRODUCT_PRINCIPLES.md` (**Transfers** & **Mac files**).
+  - CameraX + ZXing `droplan://pair` QR scanner with waiting/denied/expired/error states (`"Paste pairing link"` debug-only; zero `droplan://` intent filters).
+  - Custom SPKI SHA-256 TLS pinning (`SpkiPinningTrustManager` + `PinnedHostnameVerifier`, `cleartextTrafficPermitted="false"` even in debug), AndroidKeyStore AES-256-GCM Bearer persistence in `noBackupFilesDir` (`allowBackup="false"`), and Android 17+ `ACCESS_LOCAL_NETWORK` permission gate & recovery UI.
+  - `NsdManager` `_droplan._tcp` `serverId` IP-relocation + exponential backoff reconnect; clears pairing strictly on `session:expired` (`reason: "forgotten"`) or pinned HTTPS `401` (never on network errors or pin mismatch).
+  - Resumable `8 MiB` chunked uploads (`x-file-name` RFC 3986 UTF-8 encoding preserving non-ASCII & emoji names), progress/cancel/retry, `Send` text + clipboard Paste/Copy, `Downloads/DropLAN` streaming save via `MediaStore.Downloads`, JVM unit tests, and instrumented emulator E2E (`npm run test:android`).
+- [ ] **[P2/Major · Step 3] Native Android Enhancements (Share Sheet, Foreground Service & Notifications)**
+  - Foreground Service (`dataSync` type + persistent notification) keeping Socket.IO connected over WSS while backgrounded/screen-off.
+  - Android Share Sheet integration (`ACTION_SEND`, `ACTION_SEND_MULTIPLE`) and native OS push notifications for incoming Mac files and texts.
 
 ---
 
@@ -187,6 +190,6 @@ Fix before the next stable release. (Detailed evidence and behaviour notes are i
 
 ## 8. Recommended Implementation Order
 
-1. **Completed**: P1 security/reliability hardening (`0.9.0`), **Bidirectional Text & Clipboard Sharing (`0.10.0`)**, **DropLAN V2 UI (`0.11.0`, default on `main`)**, **P2 Polish (`0.12.0`)**, **V2 Mac Interaction Polish (`0.13.0`)**, **Unified V2 Activity Feed (`0.14.0`)**, **Phone Web Client V2 Redesign (`0.15.0`)**, **Phone V2 Collapsible Push/Upload Groups & Playwright E2E (`0.15.1`)**, and **Mac Transfers Feed V2 & Cleanup (`0.16.0` / `0.16.1`)**.
-2. **Upcoming Major Feature**: **Native Kotlin Android APK (Step 2 client)** against shipped pinned HTTPS `:3443` groundwork (Step 1 complete; no native iOS work).
+1. **Completed**: P1 security/reliability hardening (`0.9.0`), **Bidirectional Text & Clipboard Sharing (`0.10.0`)**, **DropLAN V2 UI (`0.11.0`, default on `main`)**, **P2 Polish (`0.12.0`)**, **V2 Mac Interaction Polish (`0.13.0`)**, **Unified V2 Activity Feed (`0.14.0`)**, **Phone Web Client V2 Redesign (`0.15.0`)**, **Phone V2 Collapsible Push/Upload Groups & Playwright E2E (`0.15.1`)**, **Mac Transfers Feed V2 & Cleanup (`0.16.0` / `0.16.1`)**, and **Native Kotlin Android App Core (`Step 2`, `android/`)**.
+2. **Next Major Feature**: **Native Android Step 3** (Share Sheet `ACTION_SEND`, `dataSync` foreground service & OS notifications).
 3. **Optional Future (`P3`)**: Selective folder sharing, request-to-connect mode, remember browser devices & nicknames, in-app Start Sharing after Stop, configurable PIN length (3–8), Windows/Linux, auto-update, mobile-browser TLS evaluation.

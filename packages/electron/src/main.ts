@@ -698,9 +698,9 @@ function setupIpcHandlers(): void {
       `&sid=${encodeURIComponent(data.serverId)}`;
 
     const qrDataUrl = await QRCode.toDataURL(pairUrl, {
-      width: 220,
+      width: 260,
       margin: 2,
-      color: { dark: '#ffffff', light: '#00000000' },
+      color: { dark: '#11111a', light: '#ffffff' },
     });
 
     return {

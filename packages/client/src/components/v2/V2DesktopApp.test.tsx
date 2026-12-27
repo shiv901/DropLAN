@@ -784,6 +784,7 @@ describe('V1 and V2 Desktop Shells', () => {
         />
       );
       expect(pairModalHtml).toContain('Pair Android app');
+      expect(pairModalHtml).toContain('Copy pairing link');
       expect(pairModalHtml).not.toContain('sha256/');
       expect(pairModalHtml).not.toContain('Copy key fingerprint');
       expect(pairModalHtml).toContain('192.168.1.5:3443');

@@ -1,0 +1,5 @@
+-keepattributes Signature,InnerClasses,EnclosingMethod
+-keepattributes *Annotation*
+-keepclassmembers class com.droplan.android.data.** { *; }
+-dontwarn okhttp3.**
+-dontwarn io.socket.**

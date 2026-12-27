@@ -1,6 +1,6 @@
 # Android Pinned HTTPS & Pairing Protocol
 
-This document specifies the **Step 1 Server + Mac protocol** for the optional native Android client (no Kotlin client code in this phase; phone browsers remain supported over LAN HTTP).
+This document specifies the **Step 1 Server + Mac protocol** and **Step 2 Native Kotlin Android Core Client** (`android/` outside npm workspaces; phone browsers remain supported over LAN HTTP `:3000`).
 
 ---
 
@@ -14,13 +14,29 @@ This document specifies the **Step 1 Server + Mac protocol** for the optional na
 - **Key & SPKI continuity**:
   - A valid persisted `server-key.pem` is **never** silently replaced. If `server-cert.pem` is missing, corrupt, or within 7 days of expiry, DropLAN rebuilds a fresh X.509 certificate from the existing private key so the SubjectPublicKeyInfo (`SPKI`) SHA-256 pin remains identical.
   - If `server-key.pem` itself is missing or unreadable when `server-cert.pem` or trusted devices previously existed, a new keypair is generated and `tlsKeyLostWarning: true` is surfaced on the Mac (`SettingsDrawer` warning + startup toast) instructing the user to re-pair Android apps.
-- **Pin format**:
+- **Pin format & Android TLS enforcement**:
   - SHA-256 digest of the certificate's DER-encoded **SubjectPublicKeyInfo (`SPKI`)** (NOT raw EC point bytes).
-  - Logged as `sha256/<base64>` and returned on local admin endpoints, while the Mac pairing popup keeps the UI clean (no visible fingerprint or Copy button) and encodes `fp` strictly inside the QR payload.
+  - Logged as `sha256/<base64>` and returned on local admin endpoints, while the Mac pairing popup keeps the SPKI fingerprint hidden in UI text, renders a high-contrast dark-on-white QR (`260px`) encoding `fp`, and offers a **Copy pairing link** button for manual fallback entry.
   - Encoded in `droplan://pair` QR URIs as unpadded **`base64url`**.
-  - Android clients (`OkHttp CertificatePinner` or custom `X509TrustManager` SPKI check) must reject connections whose server SPKI does not match the pinned key before sending HTTP or WebSocket bytes.
+  - `android/` uses a custom `X509TrustManager` (`SpkiPinningTrustManager`) + `PinnedHostnameVerifier` inspecting leaf SPKI SHA-256 bytes against the pinned `fp` (`cleartextTrafficPermitted="false"` even in debug builds), refusing mismatched certificates before HTTP or WebSocket traffic is sent.
 
 ---
+
+## 5. Step 2 Android Core Client (`android/`)
+
+- **Build & SDK**: Kotlin `2.5.0`, Jetpack Compose (`compileSdk 37` w/ `minorApiLevel = 2` / `platforms/android-37.2`, `targetSdk 37` Android 17, `minSdk 29` Android 10), Gradle `9.9.4`, AGP `9.5.3`. Outside npm workspaces.
+- **Key security guarantees**:
+  - No `droplan://` intent filters in `AndroidManifest.xml`; `"Paste pairing link"` exists solely behind `BuildConfig.DEBUG`.
+  - Bearer token + `StoredPairing` encrypted with `AndroidKeyStore` AES-256-GCM inside `noBackupFilesDir/pairing.enc` (`allowBackup="false"`).
+  - Pairing clears **strictly** on `session:expired` (`reason: "forgotten"`) or HTTP `401` over a validly pinned TLS socket — never on transient network outages or SPKI pin mismatch.
+  - Requests `android.permission.ACCESS_LOCAL_NETWORK` at runtime on Android 17+ (`SDK_INT >= 37`) with a recovery screen linking to App Settings.
+  - Filenames sanitized (`FilenameSanitizer`) matching `packages/types/src/safety.ts`, encoded UTF-8 RFC 3986 in `x-file-name` for non-ASCII/emoji chunked uploads, and saved via `MediaStore.Downloads` (`Downloads/DropLAN/`).
+
+### Manual Real-Phone Verification Checklist
+
+- [ ] **Camera QR Scan**: Scan `Pair Android app` QR on Mac using the live CameraX scanner (not debug paste) and confirm **Waiting → Approved → Connected**.
+- [ ] **mDNS IP Change**: Change the Mac's Wi-Fi network or DHCP IP while the Android app is open; confirm `_droplan._tcp` (`serverId` + `httpsPort`) updates host automatically and reconnects over the pinned SPKI without re-pairing.
+- [ ] **Mac Restart Survival**: Quit and relaunch DropLAN on the Mac; confirm the Android app reconnects automatically with its persisted Keystore Bearer token, still marked **Connected**, without re-entering PIN or scanning QR.
 
 ## 2. Discovery (`_droplan._tcp`)
 

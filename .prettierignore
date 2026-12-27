@@ -9,3 +9,5 @@ coverage/
 package-lock.json
 yarn.lock
 .git/
+android/**/build/
+android/.gradle/

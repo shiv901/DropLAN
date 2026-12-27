@@ -38,27 +38,31 @@ npm run dev
 
 ## Root Scripts Reference
 
-| Script                         | What it does                                                                                           |
-| ------------------------------ | ------------------------------------------------------------------------------------------------------ |
-| `npm run dev`                  | `predev` port check, build `types` → `electron` → `server`, launch `server`/`client`/`electron` (`-k`) |
-| `npm run build`                | Build all workspaces (`types`, `server`, `client`, `electron`)                                         |
-| `npm run clean`                | Remove `dist/`, root `build/`, `coverage/`, `packages/*/dist/`, and `*.tsbuildinfo` cleanly            |
-| `npm run package:mac`          | Runs `prepackage:mac` (`clean && build`), then builds unsigned macOS arm64 `.app` and `.dmg`           |
-| `npm run package:mac:intel`    | Runs `prepackage:mac:intel` (`clean && build`), then builds unsigned macOS x64 `.app` and `.dmg`       |
-| `npm run package:mac:legacy`   | Alias for `npm run package:mac:intel`                                                                  |
-| `npm run type-check`           | Build `@droplan/types`, then type-check all workspaces (including tests) + `e2e/tsconfig.json`         |
-| `npm run lint` / `lint:fix`    | Run ESLint (`eslint.config.mjs`) across `.ts`, `.tsx`, and `.mjs` files                                |
-| `npm run format` / `:check`    | Check or write Prettier formatting across `.ts`, `.tsx`, `.json`, `.md`                                |
-| `npm test`                     | Run Vitest once (`vitest run`) across all unit/integration suites and exit                             |
-| `npm run test:watch`           | Run Vitest in interactive watch mode                                                                   |
-| `npm run test:ui`              | Launch Vitest browser UI                                                                               |
-| `npm run e2e:install`          | Install Playwright Chromium and WebKit binaries (`playwright install chromium webkit`)                 |
-| `npm run test:e2e`             | Build all packages and run Playwright E2E suites in `e2e/` (`@playwright/test` stays dev-only)         |
-| `npm run audit:deps`           | Run `npm audit --omit=dev --audit-level=high` on production dependencies                               |
-| `npm run version:set -- x.y.z` | Update `version` consistently across root and all workspace `package.json` files                       |
-| `npm run verify`               | Full offline quality gate: `type-check` → `lint` → `format:check` → `test` → `build` → `test:e2e`      |
-| `npm run verify:packaged`      | Verify packaged `.app` binary fuses (`@electron/fuses`), `RUN_AS_NODE` block & isolated launch         |
-| `npm run ci`                   | `npm run verify && npm run audit:deps`                                                                 |
+| Script                          | What it does                                                                                           |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `npm run dev`                   | `predev` port check, build `types` → `electron` → `server`, launch `server`/`client`/`electron` (`-k`) |
+| `npm run build`                 | Build all workspaces (`types`, `server`, `client`, `electron`)                                         |
+| `npm run clean`                 | Remove `dist/`, root `build/`, `coverage/`, `packages/*/dist/`, and `*.tsbuildinfo` cleanly            |
+| `npm run package:mac`           | Runs `prepackage:mac` (`clean && build`), then builds unsigned macOS arm64 `.app` and `.dmg`           |
+| `npm run package:mac:intel`     | Runs `prepackage:mac:intel` (`clean && build`), then builds unsigned macOS x64 `.app` and `.dmg`       |
+| `npm run package:mac:legacy`    | Alias for `npm run package:mac:intel`                                                                  |
+| `npm run type-check`            | Build `@droplan/types`, then type-check all workspaces (including tests) + `e2e/tsconfig.json`         |
+| `npm run lint` / `lint:fix`     | Run ESLint (`eslint.config.mjs`) across `.ts`, `.tsx`, and `.mjs` files                                |
+| `npm run format` / `:check`     | Check or write Prettier formatting across `.ts`, `.tsx`, `.json`, `.md`                                |
+| `npm test`                      | Run Vitest once (`vitest run`) across all unit/integration suites and exit                             |
+| `npm run test:watch`            | Run Vitest in interactive watch mode                                                                   |
+| `npm run test:ui`               | Launch Vitest browser UI                                                                               |
+| `npm run e2e:install`           | Install Playwright Chromium and WebKit binaries (`playwright install chromium webkit`)                 |
+| `npm run test:e2e`              | Build all packages and run Playwright E2E suites in `e2e/` (`@playwright/test` stays dev-only)         |
+| `npm run audit:deps`            | Run `npm audit --omit=dev --audit-level=high` on production dependencies                               |
+| `npm run version:set -- x.y.z`  | Update `version` consistently across root and all workspace `package.json` files                       |
+| `npm run verify`                | Full offline quality gate: `type-check` → `lint` → `format:check` → `test` → `build` → `test:e2e`      |
+| `npm run verify:packaged`       | Verify packaged `.app` binary fuses (`@electron/fuses`), `RUN_AS_NODE` block & isolated launch         |
+| `npm run android:build`         | Build debug Android APK (`android/`) and print output path                                             |
+| `npm run android:build:release` | Build R8-minified release Android APK (unsigned)                                                       |
+| `npm run android:install`       | Install debug Android APK onto a connected device over ADB (`USB Debugging` required)                  |
+| `npm run test:android`          | Run Android JVM unit tests (`android/`) + headless emulator E2E against a real local DropLAN server    |
+| `npm run ci`                    | `npm run verify && npm run audit:deps`                                                                 |
 
 ## Versioning (Single Source of Truth)
 
@@ -82,6 +86,27 @@ If macOS Gatekeeper blocks a copied or downloaded unsigned `DropLAN.app` ("unide
 ```bash
 xattr -cr /Applications/DropLAN.app
 ```
+
+## Android Development & Testing (`android/`)
+
+The native Kotlin + Jetpack Compose Android client (`minSdk 29`, `compileSdk`/`targetSdk 37`) lives in `android/` outside the npm workspaces:
+
+- **Tooling required**: OpenJDK 17 (`JAVA_HOME=/opt/homebrew/opt/openjdk@17`), Gradle `9.9.4` (wrapper included at `android/gradlew`), Android SDK (`platform-tools`, `platforms/android-37.2`, `build-tools/37.0.0`, `emulator`, `system-images/android-37.0/google_apis/arm64-v8a`), and AVD `droplan_e2e` (auto-created on first run by `scripts/test-android.mjs`). Set `android/local.properties` (`sdk.dir=~/Library/Android/sdk`, gitignored).
+- **Run unit + emulator E2E tests in one command**:
+
+  ```bash
+  npm run test:android
+  ```
+
+  Runs `./gradlew testDebugUnitTest`, boots AVD `droplan_e2e` headless if no emulator is attached, launches an isolated real DropLAN HTTPS `:3443` server in temp dirs, and runs `DropLanE2ETest` + `KeystoreTokenStoreAndroidTest` (set `ANDROID_UNIT_ONLY=1` for JVM unit tests only).
+
+- **Build / install APKs from repo root**:
+
+  ```bash
+  npm run android:build          # builds debug APK (includes debug-only "Paste pairing link")
+  npm run android:build:release  # builds R8-minified release APK (unsigned, camera QR only)
+  npm run android:install        # builds & installs debug APK onto a connected phone via ADB
+  ```
 
 ## Environment Variables
 
