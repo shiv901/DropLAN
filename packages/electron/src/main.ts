@@ -209,7 +209,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   pinLength: 6,
   requireApproval: true,
   uiVersion: 'v2',
-  toastPosition: 'top-right',
+  toastPosition: 'bottom-right',
 };
 
 function settingsPath(): string {
@@ -583,7 +583,7 @@ function setupIpcHandlers(): void {
     }
   }
 
-  async function buildServerInfo(mintQr: boolean): Promise<ServerInfo> {
+  async function buildServerInfo(mintQr: boolean, lightBg = false): Promise<ServerInfo> {
     const settings = loadSettings();
     await ensureServerSettingsSynced(settings);
     const currentLanUrl = `http://${getLanIp()}:${SERVER_PORT}`;
@@ -604,11 +604,17 @@ function setupIpcHandlers(): void {
             qrExpiresAt = data.expiresAt;
             qrDataUrl = await QRCode.toDataURL(
               `${currentLanUrl}/?q=${encodeURIComponent(data.token)}`,
-              {
-                width: 200,
-                margin: 2,
-                color: { dark: '#ffffff', light: '#00000000' },
-              }
+              lightBg
+                ? {
+                    width: 240,
+                    margin: 2,
+                    color: { dark: '#11111a', light: '#ffffff' },
+                  }
+                : {
+                    width: 200,
+                    margin: 2,
+                    color: { dark: '#ffffff', light: '#00000000' },
+                  }
             );
           }
         }
@@ -653,15 +659,24 @@ function setupIpcHandlers(): void {
     };
   }
 
-  // Server info including QR code as data URL (recomputed dynamically for Wi-Fi changes)
-  ipcMain.handle('app:getServerInfo', async (): Promise<ServerInfo> => {
-    return buildServerInfo(true);
-  });
+  // Server info including QR code as data URL (only mints a ?q= token when requested or in V1 mode)
+  ipcMain.handle(
+    'app:getServerInfo',
+    async (_event, args?: { mintQr?: boolean; lightBg?: boolean }): Promise<ServerInfo> => {
+      const settings = loadSettings();
+      const shouldMint =
+        typeof args?.mintQr === 'boolean' ? args.mintQr : settings.uiVersion === 'v1';
+      return buildServerInfo(shouldMint, Boolean(args?.lightBg));
+    }
+  );
 
-  // Explicit QR refresh channel for collapsible QR panel expand & 60s rotation
-  ipcMain.handle('app:refreshQr', async (): Promise<ServerInfo> => {
-    return buildServerInfo(true);
-  });
+  // Explicit QR refresh channel for V2 "Connect a phone" Browser tab (lightBg) & rotation
+  ipcMain.handle(
+    'app:refreshQr',
+    async (_event, args?: { lightBg?: boolean }): Promise<ServerInfo> => {
+      return buildServerInfo(true, Boolean(args?.lightBg));
+    }
+  );
 
   // Mint single-use 90s Android pairing QR (droplan://pair?... with SPKI base64url fingerprint)
   ipcMain.handle('app:mintAndroidPairQr', async (): Promise<AndroidPairQrInfo> => {

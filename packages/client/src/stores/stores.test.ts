@@ -62,18 +62,26 @@ describe('Zustand Stores', () => {
       expect(useUIStore.getState().activeView).toBe('receive');
     });
 
-    it('manages stackable toasts with bounded capacity and dismissal', () => {
+    it('manages stackable toasts with title/detail/action and bounded capacity', () => {
       const store = useUIStore.getState();
       store.clearToasts();
 
       const ids = ['a', 'b', 'c', 'd', 'e'].map((label) =>
-        store.addToast({ message: `Msg ${label}`, variant: 'success', durationMs: 0 })
+        store.addToast({
+          title: `Msg ${label}`,
+          detail: `Detail ${label}`,
+          variant: 'success',
+          action: { label: 'Open', icon: 'folder', onClick: () => {} },
+          durationMs: 0,
+        })
       );
 
       // Bounded to 4 (oldest 'a' evicted)
       const current = useUIStore.getState().toasts;
       expect(current).toHaveLength(4);
-      expect(current.map((t) => t.message)).toEqual(['Msg b', 'Msg c', 'Msg d', 'Msg e']);
+      expect(current.map((t) => t.title)).toEqual(['Msg b', 'Msg c', 'Msg d', 'Msg e']);
+      expect(current[0]?.detail).toBe('Detail b');
+      expect(current[0]?.action?.icon).toBe('folder');
 
       if (ids[1]) store.dismissToast(ids[1]);
       expect(useUIStore.getState().toasts.map((t) => t.message)).toEqual([
@@ -86,8 +94,8 @@ describe('Zustand Stores', () => {
       expect(useUIStore.getState().toasts).toHaveLength(0);
     });
 
-    it('defaults toastPosition to top-right and ignores invalid values', () => {
-      expect(useUIStore.getState().toastPosition).toBe('top-right');
+    it('defaults toastPosition to bottom-right and ignores invalid values', () => {
+      expect(useUIStore.getState().toastPosition).toBe('bottom-right');
 
       useUIStore.getState().setToastPosition('bottom-left');
       expect(useUIStore.getState().toastPosition).toBe('bottom-left');
@@ -96,7 +104,7 @@ describe('Zustand Stores', () => {
       useUIStore.getState().setToastPosition('center-invalid');
       expect(useUIStore.getState().toastPosition).toBe('bottom-left');
 
-      useUIStore.getState().setToastPosition('top-right');
+      useUIStore.getState().setToastPosition('bottom-right');
     });
   });
 });

@@ -23,9 +23,9 @@ export interface IpcInvokeChannels {
   'app:quit': void;
   'app:getVersion': void;
   'app:openDevTools': void;
-  'app:getServerInfo': void;
+  'app:getServerInfo': { mintQr?: boolean; lightBg?: boolean } | void;
   /** Mint a fresh single-use QR token and return updated server info */
-  'app:refreshQr': void;
+  'app:refreshQr': { lightBg?: boolean } | void;
   /** Mint a single-use 90s Android pairing QR code + SPKI fingerprint */
   'app:mintAndroidPairQr': void;
   /** Restore and focus the main desktop window */

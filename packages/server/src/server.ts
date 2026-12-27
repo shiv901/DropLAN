@@ -50,10 +50,14 @@ import {
   recordAuthFailure,
   resetAuthFailures,
   mintQrToken,
+  isQrTokenValid,
   consumeQrToken,
   mintPairingToken,
+  isPairingTokenValid,
   consumePairingToken,
   isBlockedPairClient,
+  canCreatePendingApprovalRequest,
+  clearPendingSourceCooldown,
   createPendingApprovalRequest,
   listActivePendingRequests,
   getPendingRequestById,
@@ -799,6 +803,7 @@ export function createApp(
     if (!requireLocalAdmin(req, res)) {
       return;
     }
+    clearPendingSourceCooldown();
     const qr = mintQrToken(nowFn());
     res.json(qr);
   });
@@ -831,6 +836,7 @@ export function createApp(
       res.status(503).json({ error: 'Android HTTPS listener is not initialized' });
       return;
     }
+    clearPendingSourceCooldown();
     const minted = mintPairingToken(nowFn());
     res.json({
       token: minted.token,
@@ -942,7 +948,7 @@ export function createApp(
         return;
       }
 
-      if (qrTokenParam && consumeQrToken(qrTokenParam, now)) {
+      if (qrTokenParam && isQrTokenValid(qrTokenParam, now)) {
         resetAuthFailures(sourceIp);
         const deviceId = getDeviceIdFromCookie(req.headers.cookie) ?? randomUUID();
 
@@ -952,6 +958,16 @@ export function createApp(
         }
 
         if (isApprovalRequired() && !isDeviceApproved(deviceId)) {
+          const capacity = canCreatePendingApprovalRequest(sourceIp, now);
+          if (!capacity.ok) {
+            res.setHeader('Retry-After', String(capacity.retryAfterSec));
+            sendHtmlWithSecurity(res, authPagePath, 429);
+            return;
+          }
+          if (!consumeQrToken(qrTokenParam, now)) {
+            sendHtmlWithSecurity(res, authPagePath, 401);
+            return;
+          }
           const uaHeader = req.headers['user-agent'];
           const ua = Array.isArray(uaHeader) ? uaHeader[0] : uaHeader;
           const pending = createPendingApprovalRequest({
@@ -971,6 +987,7 @@ export function createApp(
           return;
         }
 
+        consumeQrToken(qrTokenParam, now);
         const sessionToken = createSession(deviceId, 'approved', now, normalizeSourceKey(sourceIp));
         setSessionCookies(res, sessionToken, deviceId);
         // Strip ?q= from the URL immediately via redirect
@@ -1326,7 +1343,7 @@ export function createAndroidApp(
       return;
     }
 
-    if (typeof body.token !== 'string' || !body.token || !consumePairingToken(body.token, now)) {
+    if (typeof body.token !== 'string' || !body.token || !isPairingTokenValid(body.token, now)) {
       const outcome = recordAuthFailure(sourceIp, now);
       if (outcome.pinRotated) {
         emitToRooms(io, RENDERER_ROOM, 'session:pin-changed', { reason: 'brute_force' });
@@ -1347,6 +1364,24 @@ export function createAndroidApp(
 
     if (isBlockedPairClient(body.installId, sourceIp)) {
       res.status(403).json({ error: 'Forbidden' });
+      return;
+    }
+
+    const capacity = canCreatePendingApprovalRequest(sourceIp, now);
+    if (!capacity.ok) {
+      res.setHeader('Retry-After', String(capacity.retryAfterSec));
+      res.status(429).json({
+        error:
+          capacity.code === 'TOO_MANY_PENDING'
+            ? 'Too many devices waiting for approval — try again shortly'
+            : `Please wait ${capacity.retryAfterSec}s before trying again`,
+        retryAfter: capacity.retryAfterSec,
+      });
+      return;
+    }
+
+    if (!consumePairingToken(body.token, now)) {
+      res.status(401).json({ error: 'Invalid or expired pairing token' });
       return;
     }
 

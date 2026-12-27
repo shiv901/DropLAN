@@ -228,17 +228,17 @@ test.describe('Android Pinned HTTPS & Pairing Protocol E2E', () => {
         { folder: dlDir }
       );
 
-      // 1. Click "Pair Android app" in V2 sidebar -> opens modal with QR & HTTPS port (no visible fingerprint or Copy)
+      // 1. Click "Connect a phone" in V2 sidebar -> switch to Android app tab (no visible fingerprint or HTTPS port)
       await expect(win.getByText('No phones connected')).toBeVisible();
-      await win.getByRole('button', { name: 'Pair Android app' }).click();
-      const pairDialog = win.getByRole('dialog', { name: 'Pair Android app' });
+      await win.getByRole('button', { name: 'Connect a phone' }).click();
+      const pairDialog = win.getByRole('dialog', { name: 'Connect a phone' });
       await expect(pairDialog).toBeVisible();
+      await pairDialog.getByRole('tab', { name: 'Android app' }).click();
       await expect(pairDialog.getByAltText('Android Pairing QR Code')).toBeVisible();
-      await expect(pairDialog).toContainText(`:${httpsPort}`);
-      await expect(pairDialog.getByRole('button', { name: 'Copy pairing link' })).toBeVisible();
-      await expect(pairDialog.locator('.pair-android-fp')).toHaveCount(0);
-      await expect(pairDialog.getByRole('button', { name: 'Copy key fingerprint' })).toHaveCount(0);
+      await expect(pairDialog.getByRole('button', { name: 'Copy link' })).toBeVisible();
+      await expect(pairDialog.getByRole('button', { name: 'New code' })).toBeVisible();
       await expect(pairDialog).not.toContainText('sha256/');
+      await expect(pairDialog).not.toContainText(`:${httpsPort}`);
 
       // Also retrieve structured payload directly from main IPC to simulate scanning QR
       const qrInfo = (await win.evaluate(async () => {
@@ -325,11 +325,12 @@ test.describe('Android Pinned HTTPS & Pairing Protocol E2E', () => {
       });
       expect(replayReq.status).toBe(401);
 
-      // 5. Pending pairing hides "No phones connected" empty state; inline confirmation works in modal -> click Allow
+      // 5. Pending pairing hides "No phones connected" empty state; universal top-center approval popup appears -> click Allow
       await expect(win.getByText('No phones connected')).toHaveCount(0);
-      await expect(pairDialog).toContainText('Confirm Android app pairing');
-      await expect(pairDialog).toContainText('Pixel 8');
-      await pairDialog.getByRole('button', { name: 'Allow' }).click();
+      const approvalCard = win.locator('.v2-approval-card').first();
+      await expect(approvalCard).toContainText('Android app pairing request');
+      await expect(approvalCard).toContainText('Pixel 8');
+      await approvalCard.getByRole('button', { name: 'Allow' }).click();
       await expect(pairDialog).toBeHidden();
 
       // Poll receives deviceToken ONCE

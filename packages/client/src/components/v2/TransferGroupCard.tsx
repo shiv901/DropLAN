@@ -1,5 +1,13 @@
 import { useEffect, useRef, useState, type JSX, type MouseEvent as ReactMouseEvent } from 'react';
-import { ArrowDownLeft, ArrowUpRight, Check, ChevronRight, Files, X } from 'lucide-react';
+import {
+  ArrowDownLeft,
+  ArrowUpRight,
+  Check,
+  ChevronRight,
+  Files,
+  FolderOpen,
+  X,
+} from 'lucide-react';
 import type { ConnectedDevice, ReceivedFile, TransferItem } from '@droplan/types';
 import type { TransferGroupEntry } from '../../hooks/useActivityFeed';
 import { formatBytes, formatSpeed } from '../../hooks/useDropLanController';
@@ -233,6 +241,7 @@ export function TransferGroupCard({
               aria-label="Open folder"
               title="Open DropLAN folder"
             >
+              <FolderOpen size={13} strokeWidth={2} aria-hidden="true" />
               Open folder
             </button>
           )}
@@ -248,6 +257,7 @@ export function TransferGroupCard({
               aria-label="Cancel all files in group"
               title="Cancel all transfers in this batch"
             >
+              <X size={13} strokeWidth={2} aria-hidden="true" />
               Cancel all
             </button>
           )}

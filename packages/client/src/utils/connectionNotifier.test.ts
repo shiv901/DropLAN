@@ -24,15 +24,22 @@ describe('createDeviceConnectionNotifier', () => {
     notifier.update([{ id: 'd1', name: 'Pixel 9' }]);
     notifier.update([
       { id: 'd1', name: 'Pixel 9' },
-      { id: 'd2', name: 'iPhone 16' },
+      { id: 'd2', name: 'iPhone 16', clientType: 'browser' },
     ]);
     // Duplicate snapshot must not repeat connected notice
     notifier.update([
       { id: 'd1', name: 'Pixel 9' },
-      { id: 'd2', name: 'iPhone 16' },
+      { id: 'd2', name: 'iPhone 16', clientType: 'browser' },
     ]);
 
-    expect(notices).toEqual([{ variant: 'success', message: 'iPhone 16 connected' }]);
+    expect(notices).toEqual([
+      {
+        variant: 'info',
+        title: 'iPhone 16 connected',
+        detail: 'Browser',
+        message: 'iPhone 16 connected',
+      },
+    ]);
     notifier.clear();
   });
 
@@ -43,14 +50,14 @@ describe('createDeviceConnectionNotifier', () => {
     });
     expect(DISCONNECT_NOTICE_GRACE_MS).toBe(4000);
 
-    notifier.seed([{ id: 'd1', name: 'OnePlus 11R' }]);
+    notifier.seed([{ id: 'd1', name: 'OnePlus 11R', clientType: 'android' }]);
 
     // Drops briefly and returns within 2s -> stays completely silent
     notifier.update([]);
     vi.advanceTimersByTime(2000);
     expect(notices).toEqual([]);
 
-    notifier.update([{ id: 'd1', name: 'OnePlus 11R' }]);
+    notifier.update([{ id: 'd1', name: 'OnePlus 11R', clientType: 'android' }]);
     vi.advanceTimersByTime(5000);
     expect(notices).toEqual([]);
 
@@ -59,13 +66,30 @@ describe('createDeviceConnectionNotifier', () => {
     vi.advanceTimersByTime(3999);
     expect(notices).toEqual([]);
     vi.advanceTimersByTime(1);
-    expect(notices).toEqual([{ variant: 'info', message: 'OnePlus 11R disconnected' }]);
+    expect(notices).toEqual([
+      {
+        variant: 'info',
+        title: 'OnePlus 11R disconnected',
+        detail: 'Android app',
+        message: 'OnePlus 11R disconnected',
+      },
+    ]);
 
     // Subsequent reconnect announces again once
-    notifier.update([{ id: 'd1', name: 'OnePlus 11R' }]);
+    notifier.update([{ id: 'd1', name: 'OnePlus 11R', clientType: 'android' }]);
     expect(notices).toEqual([
-      { variant: 'info', message: 'OnePlus 11R disconnected' },
-      { variant: 'success', message: 'OnePlus 11R connected' },
+      {
+        variant: 'info',
+        title: 'OnePlus 11R disconnected',
+        detail: 'Android app',
+        message: 'OnePlus 11R disconnected',
+      },
+      {
+        variant: 'info',
+        title: 'OnePlus 11R connected',
+        detail: 'Android app',
+        message: 'OnePlus 11R connected',
+      },
     ]);
     notifier.clear();
   });
@@ -77,18 +101,32 @@ describe('createDeviceConnectionNotifier', () => {
     });
 
     notifier.seed([
-      { id: 'd1', name: 'OnePlus 11R' },
-      { id: 'd2', name: 'Pixel 8' },
+      { id: 'd1', name: 'OnePlus 11R', clientType: 'android' },
+      { id: 'd2', name: 'Pixel 8', clientType: 'browser' },
     ]);
 
     notifier.markIntentionalDisconnect('d1', false);
-    notifier.update([{ id: 'd2', name: 'Pixel 8' }]);
-    expect(notices).toEqual([{ variant: 'info', message: 'OnePlus 11R disconnected' }]);
+    notifier.update([{ id: 'd2', name: 'Pixel 8', clientType: 'browser' }]);
+    expect(notices).toEqual([
+      {
+        variant: 'info',
+        title: 'OnePlus 11R disconnected',
+        detail: 'Android app',
+        message: 'OnePlus 11R disconnected',
+      },
+    ]);
 
     notifier.markIntentionalDisconnect('d2', true);
     notifier.update([]);
     vi.advanceTimersByTime(5000);
-    expect(notices).toEqual([{ variant: 'info', message: 'OnePlus 11R disconnected' }]);
+    expect(notices).toEqual([
+      {
+        variant: 'info',
+        title: 'OnePlus 11R disconnected',
+        detail: 'Android app',
+        message: 'OnePlus 11R disconnected',
+      },
+    ]);
     notifier.clear();
   });
 });

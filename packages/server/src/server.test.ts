@@ -1973,4 +1973,90 @@ describe('Android HTTPS listener & strict credential separation', () => {
     });
     expect(revokedFiles.status).toBe(401);
   });
+
+  it('does not burn valid pairing tokens on 429 cooldown and clears cooldown on Mac New code', async () => {
+    const { mintPairingToken, isPairingTokenValid, clearPendingSourceCooldown } =
+      await import('./session.js');
+    clearPendingSourceCooldown();
+
+    const qr1Res = await callApp(httpApp, {
+      method: 'POST',
+      url: '/api/admin/android/pair-qr',
+      remoteIp: '127.0.0.1',
+      headers: { 'x-droplan-token': localSecret },
+    });
+    expect(qr1Res.status).toBe(200);
+    const qr1 = JSON.parse(qr1Res.body) as { token: string };
+
+    // 1. Scan qr1 -> 202 pending, then Mac Denies it
+    const scan1 = await callApp(androidApp, {
+      method: 'POST',
+      url: '/api/pair',
+      remoteIp: '192.168.1.55',
+      headers: { host: '192.168.1.10:3443', 'content-type': 'application/json' },
+      body: JSON.stringify({
+        token: qr1.token,
+        installId: 'oneplus-retry-1',
+        deviceName: 'OnePlus',
+      }),
+    });
+    expect(scan1.status).toBe(202);
+
+    const pendingRes = await callApp(httpApp, {
+      method: 'GET',
+      url: '/api/devices/pending',
+      remoteIp: '127.0.0.1',
+      headers: { 'x-droplan-token': localSecret },
+    });
+    const { pending } = JSON.parse(pendingRes.body) as {
+      pending: Array<{ id: string; deviceName?: string }>;
+    };
+    const match = pending.find((p) => p.deviceName === 'OnePlus');
+    expect(match?.id).toBeTruthy();
+    await callApp(httpApp, {
+      method: 'POST',
+      url: `/api/devices/${match!.id}/deny`,
+      remoteIp: '127.0.0.1',
+      headers: { 'x-droplan-token': localSecret },
+    });
+
+    // 2. Scanning another valid token within 30s cooldown returns 429 WITHOUT burning it
+    const unburned = mintPairingToken();
+    const duringCooldown = await callApp(androidApp, {
+      method: 'POST',
+      url: '/api/pair',
+      remoteIp: '192.168.1.55',
+      headers: { host: '192.168.1.10:3443', 'content-type': 'application/json' },
+      body: JSON.stringify({
+        token: unburned.token,
+        installId: 'oneplus-retry-1',
+        deviceName: 'OnePlus',
+      }),
+    });
+    expect(duringCooldown.status).toBe(429);
+    expect(isPairingTokenValid(unburned.token)).toBe(true);
+
+    // 3. Clicking "New code" on Mac clears cooldown so immediate scan succeeds (202)
+    const qr2Res = await callApp(httpApp, {
+      method: 'POST',
+      url: '/api/admin/android/pair-qr',
+      remoteIp: '127.0.0.1',
+      headers: { 'x-droplan-token': localSecret },
+    });
+    expect(qr2Res.status).toBe(200);
+    const qr2 = JSON.parse(qr2Res.body) as { token: string };
+
+    const immediateRescan = await callApp(androidApp, {
+      method: 'POST',
+      url: '/api/pair',
+      remoteIp: '192.168.1.55',
+      headers: { host: '192.168.1.10:3443', 'content-type': 'application/json' },
+      body: JSON.stringify({
+        token: qr2.token,
+        installId: 'oneplus-retry-1',
+        deviceName: 'OnePlus',
+      }),
+    });
+    expect(immediateRescan.status).toBe(202);
+  });
 });

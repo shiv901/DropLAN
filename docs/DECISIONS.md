@@ -286,10 +286,22 @@ _(Superseded **CORS `*` Intentional**)_ Phone pages are served from the same HTT
 
 ## Native Android Groundwork: Dedicated Pinned HTTPS (`:3443`) + Bearer Tokens Over Cleartext HTTP
 
-**Decision**: Rather than extending plain LAN HTTP (`:3000`) to native Android clients, run a second always-on Express + Socket.IO listener over TLS on port **`3443`** (`HTTPS_PORT`) backed by a persistent ECDSA P-256 self-signed identity (`@peculiar/x509` + Node WebCrypto under `DROPLAN_DATA_DIR/tls/`, `0o600`), SubjectPublicKeyInfo (`SPKI`) SHA-256 pinning (`sha256/<base64>` display, unpadded `base64url` in `droplan://pair` QRs), single-use `90s` pairing tokens with mandatory Mac approval (including inline confirmation inside `PairAndroidModal`), stable `installId` deduplication, SHA-256 hashed 32-byte `Authorization: Bearer` tokens (`trustedDeviceStore.ts`), strict HTTP vs HTTPS credential isolation, and **Trusted Android Devices** / **Forget** controls in `SettingsDrawer`. Native iOS remains out of scope (iPhone stays web-only).
+**Decision**: Rather than extending plain LAN HTTP (`:3000`) to native Android clients, run a second always-on Express + Socket.IO listener over TLS on port **`3443`** (`HTTPS_PORT`) backed by a persistent ECDSA P-256 self-signed identity (`@peculiar/x509` + Node WebCrypto under `DROPLAN_DATA_DIR/tls/`, `0o600`), SubjectPublicKeyInfo (`SPKI`) SHA-256 pinning (`sha256/<base64>` display, unpadded `base64url` in `droplan://pair` QRs), single-use `90s` pairing tokens with mandatory Mac approval (including inline confirmation inside `ConnectPhoneModal` on the **Android app** tab), stable `installId` deduplication, SHA-256 hashed 32-byte `Authorization: Bearer` tokens (`trustedDeviceStore.ts`), strict HTTP vs HTTPS credential isolation, and **Trusted Android Devices** / **Forget** controls in `SettingsDrawer`. Native iOS remains out of scope (iPhone stays web-only).
 
 **Why**:
 
 - **Eliminate passive LAN sniffing & replay for paired native apps**: Plain HTTP/WS leaves web convenience intact for phones without installing an app, whereas a dedicated SPKI-pinned TLS port protects long-lived paired Android Bearer credentials and transfers even on restart across DHCP IP changes (`_droplan._tcp` `serverId` TXT).
 - **Never rotate pins silently**: Rebuilding missing/corrupt/expiring X.509 certificates from the persisted private key preserves the pinned SPKI hash; missing private keys trigger an explicit UI warning (`tlsKeyLostWarning`) so users know why re-pairing is needed.
 - **Strict blast-radius containment**: Rejecting Bearer tokens on HTTP (`:3000`), rejecting browser cookies/PIN/admin routes on HTTPS (`:3443`), and separating `· Browser` vs `· App` identities ensure compromising or blocking one transport never compromises the other.
+
+---
+
+## Unified V2 Connect Modal (`ConnectPhoneModal`), Plain Toasts & Universal UI Icons
+
+**Decision**: Consolidate Mac V2 QR connection and Android pairing into a compact sidebar `Connect` card (always-visible PIN + online count + single QR trigger button) opening one tabbed **`Connect a phone`** dialog (`Browser` | `Android app`), switch V2 notifications to a flat neutral raised surface (`title` + 1-line `detail` + status color strictly on the icon, defaulting to **`bottom-right`** above `.v2-composer`), and require a vector icon on every interactive button/CTA (`GEMINI.md`).
+
+**Why**:
+
+- **Lazy token security**: Minting a Browser `?q=` token or Android `droplan://pair` token only when its tab is actively viewed avoids allocating unused single-use tokens at startup or for inactive tabs, while keeping V1's classic `QRPanel.tsx` untouched.
+- **Zero visual clutter**: Plain neutral toasts eliminate competing gradients and left stripes while pairing icon color + bold title + detail cleanly above the composer.
+- **Consistent scannability**: Pairing every button, tab, popup control, and toast action with a clear Lucide icon improves visual hierarchy across Mac, Browser, and Android.

@@ -1,7 +1,9 @@
 import { useState, type JSX } from 'react';
 import {
+  Check,
   CheckSquare,
   FileText,
+  Layers,
   MessageSquare,
   MoreHorizontal,
   Search,
@@ -44,6 +46,7 @@ export function FeedFilters({
           aria-pressed={filters.kindFilter === 'all'}
           onClick={() => onChangeKind('all')}
         >
+          <Layers size={13} strokeWidth={2} aria-hidden="true" />
           All
         </button>
         <button
@@ -97,6 +100,7 @@ export function FeedFilters({
             onClick={onToggleSelectionMode}
             title="Exit file selection mode"
           >
+            <Check size={13} strokeWidth={2.2} aria-hidden="true" />
             Done selecting
           </button>
         )}
@@ -164,6 +168,7 @@ export function FeedFilters({
                         void onClearMessages();
                       }}
                     >
+                      <Trash2 size={12} strokeWidth={2} aria-hidden="true" />
                       Clear
                     </button>
                     <button
@@ -171,6 +176,7 @@ export function FeedFilters({
                       className="confirm-btn confirm-btn--no"
                       onClick={() => setConfirmClear(false)}
                     >
+                      <X size={12} strokeWidth={2} aria-hidden="true" />
                       Cancel
                     </button>
                   </div>

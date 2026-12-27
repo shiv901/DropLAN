@@ -8,7 +8,7 @@
  */
 
 import { useEffect, useState, useCallback, type JSX } from 'react';
-import { AlertTriangle, Check, Smartphone, Trash2, X } from 'lucide-react';
+import { AlertTriangle, Check, FolderOpen, Smartphone, Trash2, X } from 'lucide-react';
 import type { AppSettings, ToastPosition, TrustedDeviceSummary, UiVersion } from '@droplan/types';
 
 interface Props {
@@ -139,7 +139,8 @@ export function SettingsDrawer({
                     disabled={saving}
                     id="settings-change-folder-btn"
                   >
-                    Change…
+                    <FolderOpen size={13} strokeWidth={2} aria-hidden="true" />
+                    <span>Change…</span>
                   </button>
                 </div>
               </div>
@@ -341,16 +342,16 @@ export function SettingsDrawer({
                   {(
                     [
                       { id: 'top-left', title: 'Top Left', desc: 'Top left corner' },
-                      { id: 'top-right', title: 'Top Right', desc: 'Default' },
+                      { id: 'top-right', title: 'Top Right', desc: 'Top right corner' },
                       { id: 'bottom-left', title: 'Bottom Left', desc: 'Bottom left corner' },
-                      { id: 'bottom-right', title: 'Bottom Right', desc: 'Bottom right corner' },
+                      { id: 'bottom-right', title: 'Bottom Right', desc: 'Default' },
                     ] as const satisfies ReadonlyArray<{
                       id: ToastPosition;
                       title: string;
                       desc: string;
                     }>
                   ).map((opt) => {
-                    const active = (settings.toastPosition ?? 'top-right') === opt.id;
+                    const active = (settings.toastPosition ?? 'bottom-right') === opt.id;
                     return (
                       <label
                         key={opt.id}

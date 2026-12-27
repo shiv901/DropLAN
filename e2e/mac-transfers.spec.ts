@@ -217,17 +217,18 @@ test.describe('Mac Desktop V2 Transfers Feed (Electron + Real Server)', () => {
       electronApp = boot.app;
       const { win, pin, baseUrl, localSecret } = boot;
 
-      // 1) QR starts expanded at 0 devices without countdown timer
-      const qrTile = win.getByRole('button', { name: 'Show QR code' });
-      await expect(qrTile).toHaveAttribute('aria-expanded', 'true');
-      await expect(win.locator('.v2-qr-countdown')).toHaveCount(0);
+      // 1) Compact Connect card always shows QR trigger & PIN without inline QR image, URL row, or Android button
+      const connectBtn = win.getByRole('button', { name: 'Connect a phone' });
+      await expect(connectBtn).toBeVisible();
+      await expect(win.locator('.v2-sidebar img')).toHaveCount(0);
+      await expect(win.locator('.v2-sidebar')).not.toContainText(baseUrl);
+      await expect(win.getByRole('button', { name: 'Pair Android app' })).toHaveCount(0);
 
-      // Connect Phone A (iPhone) -> QR auto-collapses on new device
+      // Connect Phone A (iPhone)
       const iphoneUa = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)';
       const phoneA = await authenticatePhone(baseUrl, pin, iphoneUa, localSecret);
       phones.push(phoneA);
       await expect(win.locator('.v2-count-pill')).toHaveText('1 online');
-      await expect(qrTile).toHaveAttribute('aria-expanded', 'false');
 
       // 2) File from Phone A -> "From iPhone" on left-aligned rectangular card <= 80% width, exactly 3 buttons (Preview + Copy + More actions), no "Send to" w/ 1 phone connected
       await uploadFilesAsPhone(baseUrl, phoneA, iphoneUa, [
@@ -587,7 +588,8 @@ test.describe('Mac Desktop V2 Transfers Feed (Electron + Real Server)', () => {
       phoneA.close();
       phoneB.close();
       await expect(win.locator('.v2-count-pill')).toHaveText('0 online');
-      await expect(qrTile).toHaveAttribute('aria-expanded', 'true');
+      await expect(connectBtn).toBeVisible();
+      await expect(win.locator('.v2-device-offline-tag').first()).toBeVisible();
       await composerInput.fill('offline attempt');
       await win.getByRole('button', { name: 'Send', exact: true }).click();
       await expect(win.locator('.v2-toast', { hasText: 'No phones connected' })).toBeVisible();
@@ -616,7 +618,7 @@ test.describe('Mac Desktop V2 Transfers Feed (Electron + Real Server)', () => {
     }
   });
 
-  test('QR panel 30s auto-collapse via Playwright clock and collapse on second device connecting', async () => {
+  test('Connect a phone popup (tabs, 60s Browser rotation, focus trap, Esc) and plain bottom-right toast above composer', async () => {
     const userDataDir = mkdtempSync(join(tmpdir(), 'droplan-e2e-qr-ud-'));
     const dlDir = mkdtempSync(join(tmpdir(), 'droplan-e2e-qr-dl-'));
     mkdirSync(dlDir, { recursive: true });
@@ -627,7 +629,6 @@ test.describe('Mac Desktop V2 Transfers Feed (Electron + Real Server)', () => {
         launchAtLogin: false,
         pinLength: 4,
         uiVersion: 'v2',
-        toastPosition: 'top-right',
       })
     );
 
@@ -640,32 +641,86 @@ test.describe('Mac Desktop V2 Transfers Feed (Electron + Real Server)', () => {
       electronApp = boot.app;
       const { win, pin, baseUrl, localSecret } = boot;
 
-      // Connect 1st phone so QR collapses; install Playwright clock before manual expand
-      const p1 = await authenticatePhone(baseUrl, pin, 'Mozilla/5.0 (iPhone)', localSecret);
-      phones.push(p1);
-      const qrTile = win.getByRole('button', { name: 'Show QR code' });
-      await expect(qrTile).toHaveAttribute('aria-expanded', 'false');
+      const connectBtn = win.getByRole('button', { name: 'Connect a phone' });
+      await expect(connectBtn).toBeVisible();
 
+      // Install fake clock before opening modal so 60s Browser QR rotation timer is controlled
       await win.clock.install({ time: Date.now() });
-      await qrTile.click();
-      await expect(qrTile).toHaveAttribute('aria-expanded', 'true');
-      await expect(win.locator('.v2-qr-countdown')).toContainText('Hides in');
+      await connectBtn.click();
 
-      // Fast-forward 31s -> timer collapses QR panel
-      await win.clock.fastForward(31_000);
-      await expect(qrTile).toHaveAttribute('aria-expanded', 'false');
+      const dialog = win.getByRole('dialog', { name: 'Connect a phone' });
+      await expect(dialog).toBeVisible();
 
-      // Re-expand manually, then connect a 2nd phone -> collapses immediately on new device connect
-      await qrTile.click();
-      await expect(qrTile).toHaveAttribute('aria-expanded', 'true');
-      const p2 = await authenticatePhone(
-        baseUrl,
-        pin,
-        'Mozilla/5.0 (Linux; Android 14)',
-        localSecret
-      );
-      phones.push(p2);
-      await expect(qrTile).toHaveAttribute('aria-expanded', 'false');
+      const browserTab = dialog.getByRole('tab', { name: 'Browser' });
+      const androidTab = dialog.getByRole('tab', { name: 'Android app' });
+      await expect(browserTab).toHaveAttribute('aria-selected', 'true');
+      await expect(androidTab).toHaveAttribute('aria-selected', 'false');
+
+      const browserQr = dialog.getByAltText('Browser Connection QR Code');
+      await expect(browserQr).toBeVisible();
+      const firstQrSrc = await browserQr.getAttribute('src');
+      expect(firstQrSrc).toContain('data:image/png');
+      await expect(dialog).toContainText(`PIN ${pin}`);
+      await expect(dialog.getByRole('button', { name: 'Copy address' })).toBeVisible();
+      await expect(dialog.getByAltText('Android Pairing QR Code')).toHaveCount(0);
+
+      // Focus trap keeps Tab and Shift+Tab inside the dialog
+      for (let i = 0; i < 6; i++) {
+        await win.keyboard.press('Tab');
+        const inside = await win.evaluate(() => {
+          const dlg = document.querySelector('[role="dialog"]');
+          return Boolean(dlg && document.activeElement && dlg.contains(document.activeElement));
+        });
+        expect(inside).toBe(true);
+      }
+      await win.keyboard.press('Shift+Tab');
+      const insideShift = await win.evaluate(() => {
+        const dlg = document.querySelector('[role="dialog"]');
+        return Boolean(dlg && document.activeElement && dlg.contains(document.activeElement));
+      });
+      expect(insideShift).toBe(true);
+
+      // Fast-forward 61s -> Browser QR rotates automatically
+      await win.clock.fastForward(61_000);
+      await expect.poll(async () => await browserQr.getAttribute('src')).not.toBe(firstQrSrc);
+
+      // Switch to Android app tab -> mints single-use QR, hides Browser QR & fingerprint
+      await androidTab.click();
+      await expect(androidTab).toHaveAttribute('aria-selected', 'true');
+      await expect(dialog.getByAltText('Browser Connection QR Code')).toHaveCount(0);
+      const androidQr = dialog.getByAltText('Android Pairing QR Code');
+      await expect(androidQr).toBeVisible();
+      const androidSrc1 = await androidQr.getAttribute('src');
+      await expect(dialog).toContainText('single use');
+      await expect(dialog.getByRole('button', { name: 'Copy link' })).toBeVisible();
+      await expect(dialog).toContainText('Expires in');
+      await expect(dialog).not.toContainText('sha256/');
+
+      await dialog.getByRole('button', { name: 'New code' }).click();
+      await expect.poll(async () => await androidQr.getAttribute('src')).not.toBe(androidSrc1);
+
+      // Escape closes modal and returns focus to the sidebar Connect button
+      await win.keyboard.press('Escape');
+      await expect(dialog).toBeHidden();
+      await expect(connectBtn).toBeFocused();
+
+      // Default toast position is bottom-right above the composer with plain title + detail
+      const phone = await authenticatePhone(baseUrl, pin, 'Mozilla/5.0 (iPhone)', localSecret);
+      phones.push(phone);
+
+      const toastRegion = win.locator('.v2-toast-region--bottom-right');
+      await expect(toastRegion).toBeVisible();
+      const toast = toastRegion.locator('.v2-toast', { hasText: 'iPhone connected' }).first();
+      await expect(toast).toBeVisible();
+      await expect(toast).toContainText('Browser');
+
+      const toastBox = await toast.boundingBox();
+      const composerBox = await win.locator('.v2-composer').boundingBox();
+      expect(toastBox).not.toBeNull();
+      expect(composerBox).not.toBeNull();
+      if (toastBox && composerBox) {
+        expect(toastBox.y + toastBox.height).toBeLessThanOrEqual(composerBox.y);
+      }
     } finally {
       for (const p of phones) p.close();
       await closeElectronApp(electronApp);

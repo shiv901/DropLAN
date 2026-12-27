@@ -4,6 +4,8 @@
 
 DropLAN is a file-transfer tool that shows a timeline of transfers, not a messenger. Read `docs/PRODUCT_PRINCIPLES.md` (vocabulary and "will not build" list) before UI work, and the relevant docs in `/docs` before coding.
 
+- UI icons rule: Every button and CTA must have an icon (`lucide-react` on Mac, inline SVG on phone web, vector/Material icons on Android), including tabs, popups, and toast actions. Always keep the visible label; icon-only buttons require an `aria-label` (or `contentDescription` on Android).
+
 ## Always, for every task
 
 - Update docs with every change: README (root and docs index), CHANGELOG, TODO, plus every doc the change touches (API, ARCHITECTURE, DECISIONS, STATE_MANAGEMENT, FOLDER_STRUCTURE, SECURITY, KNOWN_ISSUES, SETUP). Remove stale text.

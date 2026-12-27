@@ -42,7 +42,7 @@ This document specifies the **Step 1 Server + Mac protocol** and **Step 2 Native
 
 ### Manual Real-Phone Verification Checklist
 
-- [ ] **Camera QR Scan**: Scan `Pair Android app` QR on Mac using the live CameraX scanner (not debug paste) and confirm **Waiting → Approved → Connected**.
+- [ ] **Camera QR Scan**: Scan QR from **Connect a phone → Android app** on Mac using the live CameraX scanner (not debug paste) and confirm **Waiting → Approved → Connected**.
 - [ ] **mDNS IP Change**: Change the Mac's Wi-Fi network or DHCP IP while the Android app is open; confirm `_droplan._tcp` (`serverId` + `httpsPort`) updates host automatically and reconnects over the pinned SPKI without re-pairing.
 - [ ] **Mac Restart Survival**: Quit and relaunch DropLAN on the Mac; confirm the Android app reconnects automatically with its persisted Keystore Bearer token, still marked **Connected**, without re-entering PIN or scanning QR.
 - [ ] **OnePlus / Sleep & App-Switch Transfer**: Start a large file transfer (`>= 200 MB`), lock the phone screen and switch apps; confirm the notification stays active, `DropLanSocket` logcat (`adb logcat -s DropLanSocket DropLanRepo`) stays clean without 2s drops, and upload finishes to **Delivered**.
@@ -64,7 +64,7 @@ Bonjour / mDNS advertises `_droplan._tcp.local` with non-secret TXT records:
 
 ## 3. Pairing Flow (`droplan://pair`)
 
-1. Mac user clicks **Pair Android app** (`V2` UI Connect card) → Electron invokes `app:mintAndroidPairQr`, calling `POST /api/admin/android/pair-qr`.
+1. Mac user clicks the sidebar QR button (**Connect a phone**) in `V2` and selects **Android app** → Electron invokes `app:mintAndroidPairQr`, calling `POST /api/admin/android/pair-qr`.
 2. Server mints a **single-use 24-byte `base64url` pairing token** (`90s` TTL, max `5` outstanding).
 3. Mac renders QR containing:
    ```text
@@ -82,9 +82,9 @@ Bonjour / mDNS advertises `_droplan._tcp.local` with non-secret TXT records:
    }
    ```
 
-   - Consumes `token` immediately on first attempt (`401` on replay/expired, `400` on invalid `installId`, `403` if pairing installId/source is blocked, `429` on 30s per-source cooldown or >3 concurrent pending requests).
+   - Checks blocked status and per-source cooldown **before** consuming `token` so a `429` cooldown never invalidates a freshly scanned QR token; Mac clicking **New code** (`POST /api/admin/android/pair-qr`) clears any prior cooldown so rescanning works immediately after a Denial.
    - **Always creates a pending Mac approval** (`202` `{ "status": "pending", "pollToken": "...", "expiresAt": "..." }`, `60s` TTL), even when browser `Require approval for new devices` is disabled.
-   - Mac displays `"Confirm Android app pairing"` inside the open `Pair Android app` modal (or sidebar `"Android app pairing request"`) with **Allow / Deny / Block**.
+   - Mac displays `"Android app pairing request"` in the universal floating top-center `ApprovalPrompt` (`z-index: 9999`, above **Connect a phone**) with single-line **Allow / Deny / Block** icon buttons.
 
 5. Android polls **`POST /api/pair/status`** (`{ "pollToken": "..." }`):
    - `{ "status": "pending", "expiresAt": "..." }` while awaiting Mac decision.

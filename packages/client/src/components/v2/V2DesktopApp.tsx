@@ -5,8 +5,8 @@ import {
   FolderOpen,
   Laptop,
   LogOut,
+  Power,
   Settings,
-  ShieldAlert,
   Smartphone,
   Square,
   Tablet,
@@ -31,19 +31,14 @@ import { CollapsibleQrCard } from './CollapsibleQrCard';
 import { FeedFilters } from './FeedFilters';
 import { ActivityFeed } from './ActivityFeed';
 import { Composer } from './Composer';
-import { PairAndroidModal } from './PairAndroidModal';
+import { ConnectPhoneModal } from './ConnectPhoneModal';
+import { ApprovalPrompt } from './ApprovalPrompt';
 
 interface Props {
   controller: DropLanController;
 }
 
 const MAX_SEEN_DEVICES = 50;
-
-function formatApprovalTime(iso: string): string {
-  const dt = new Date(iso);
-  if (Number.isNaN(dt.getTime())) return '';
-  return dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-}
 
 function renderDeviceIcon(name: string): JSX.Element {
   if (/iPad|Tablet/i.test(name)) return <Tablet size={14} strokeWidth={2} />;
@@ -53,7 +48,6 @@ function renderDeviceIcon(name: string): JSX.Element {
 
 /** V2 Clean Desktop Presentation Shell */
 export function V2DesktopApp({ controller }: Props): JSX.Element {
-  const [urlCopied, setUrlCopied] = useState(false);
   const [dropActive, setDropActive] = useState(false);
   const [kindFilter, setKindFilter] = useState<ActivityKindFilter>('all');
   const [deviceFilter, setDeviceFilter] = useState<string>('all');
@@ -66,8 +60,9 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
   const [seenDevices, setSeenDevices] = useState<
     Array<{ id: string; name: string; clientType?: ClientTransportType }>
   >([]);
-  const [pairModalOpen, setPairModalOpen] = useState(false);
+  const [connectModalOpen, setConnectModalOpen] = useState(false);
   const [pairLoading, setPairLoading] = useState(false);
+  const connectBtnRef = useRef<HTMLButtonElement>(null);
 
   const {
     serverInfo,
@@ -368,30 +363,19 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
       hadPairQrRef.current = true;
       return;
     }
-    if (pairModalOpen && hadPairQrRef.current) {
+    if (connectModalOpen && hadPairQrRef.current) {
       hadPairQrRef.current = false;
-      setPairModalOpen(false);
+      setConnectModalOpen(false);
     }
-  }, [pairModalOpen, pairQr]);
+  }, [connectModalOpen, pairQr]);
 
-  const handleOpenPairAndroid = async () => {
+  const handleRequestAndroidQr = async () => {
     hadPairQrRef.current = false;
-    setPairModalOpen(true);
     setPairLoading(true);
     try {
-      const minted = await mintAndroidPairQr?.();
-      if (!minted) setPairModalOpen(false);
+      await mintAndroidPairQr?.();
     } finally {
       setPairLoading(false);
-    }
-  };
-
-  const handleCopyUrl = async () => {
-    if (!serverInfo?.lanUrl) return;
-    const ok = await copyMessageText(serverInfo.lanUrl);
-    if (ok) {
-      setUrlCopied(true);
-      setTimeout(() => setUrlCopied(false), 1800);
     }
   };
 
@@ -452,6 +436,7 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
             onClick={() => void window.electron?.invoke('app:quit')}
             className="stop-btn stop-btn-quit"
           >
+            <Power size={12} strokeWidth={2} aria-hidden="true" />
             Quit
           </button>
         </div>
@@ -462,13 +447,9 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
         <aside className="v2-sidebar">
           <CollapsibleQrCard
             serverInfo={serverInfo}
-            devices={devices}
             connectedDevices={connectedDevices}
-            urlCopied={urlCopied}
-            onCopyUrl={() => void handleCopyUrl()}
-            onRefreshQr={refreshQr}
-            onClearQr={clearQrImage}
-            onOpenPairAndroid={mintAndroidPairQr ? () => handleOpenPairAndroid() : undefined}
+            onOpenConnectModal={() => setConnectModalOpen(true)}
+            connectBtnRef={connectBtnRef}
           />
 
           {/* Connected & Session-Seen Devices (click toggles feed filter) */}
@@ -476,52 +457,6 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
             <div className="v2-block-head">
               <span className="v2-section-kicker">Devices</span>
             </div>
-
-            {pendingRequests.length > 0 && (
-              <div className="v2-approval-list" role="region" aria-label="Pending device approvals">
-                {pendingRequests.map((req) => (
-                  <div key={req.id} className="v2-approval-card">
-                    <div className="v2-approval-head">
-                      <ShieldAlert size={14} strokeWidth={2} className="v2-approval-icon" />
-                      <span className="v2-approval-title">
-                        {req.kind === 'android_pair'
-                          ? 'Android app pairing request'
-                          : 'Connection request'}
-                      </span>
-                    </div>
-                    <div className="v2-approval-device">{req.deviceName}</div>
-                    <div className="v2-approval-meta">
-                      <span>{req.sourceIp}</span>
-                      <span>·</span>
-                      <span>{formatApprovalTime(req.createdAt)}</span>
-                    </div>
-                    <div className="v2-approval-actions">
-                      <button
-                        type="button"
-                        className="v2-approval-btn v2-approval-btn--allow"
-                        onClick={() => void approvePendingRequest?.(req.id)}
-                      >
-                        Allow
-                      </button>
-                      <button
-                        type="button"
-                        className="v2-approval-btn"
-                        onClick={() => void denyPendingRequest?.(req.id)}
-                      >
-                        Deny
-                      </button>
-                      <button
-                        type="button"
-                        className="v2-approval-btn v2-approval-btn--block"
-                        onClick={() => void blockPendingRequest?.(req.id)}
-                      >
-                        Block
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
 
             {feedDevices.length === 0 ? (
               pendingRequests.length === 0 ? (
@@ -749,27 +684,33 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
           />
         </main>
       </div>
+      <ApprovalPrompt
+        pendingRequests={pendingRequests}
+        onApprove={(id) => approvePendingRequest?.(id)}
+        onDeny={(id) => denyPendingRequest?.(id)}
+        onBlock={(id) => blockPendingRequest?.(id)}
+      />
       <ToastContainer />
-      <PairAndroidModal
-        open={pairModalOpen}
+      <ConnectPhoneModal
+        open={connectModalOpen}
+        serverInfo={serverInfo}
         pairQr={pairQr}
-        loading={pairLoading}
-        pendingPairRequests={pendingRequests.filter((r) => r.kind === 'android_pair')}
-        onApprovePair={(id) => approvePendingRequest?.(id)}
-        onDenyPair={(id) => denyPendingRequest?.(id)}
-        onBlockPair={(id) => blockPendingRequest?.(id)}
-        onRefresh={async () => {
-          setPairLoading(true);
-          try {
-            await mintAndroidPairQr?.();
-          } finally {
-            setPairLoading(false);
-          }
-        }}
-        onClose={() => {
-          setPairModalOpen(false);
+        loadingAndroid={pairLoading}
+        androidEnabled={Boolean(mintAndroidPairQr)}
+        onRequestBrowserQr={() => refreshQr?.()}
+        onRequestAndroidQr={() => handleRequestAndroidQr()}
+        onClearBrowserQr={() => clearQrImage?.()}
+        onClearAndroidQr={() => {
+          hadPairQrRef.current = false;
           clearPairQr?.();
         }}
+        onClose={() => {
+          hadPairQrRef.current = false;
+          setConnectModalOpen(false);
+          clearQrImage?.();
+          clearPairQr?.();
+        }}
+        returnFocusRef={connectBtnRef}
       />
     </div>
   );

@@ -1,13 +1,34 @@
 import type { JSX } from 'react';
-import { AlertCircle, AlertTriangle, CheckCircle2, Info, X } from 'lucide-react';
+import {
+  AlertCircle,
+  AlertTriangle,
+  ArrowUpRight,
+  Check,
+  Eye,
+  FolderOpen,
+  RotateCw,
+  X,
+} from 'lucide-react';
 import type { ToastPosition } from '@droplan/types';
-import { useUIStore, type ToastItem, type ToastVariant } from '../stores/uiStore';
+import {
+  useUIStore,
+  type ToastActionIcon,
+  type ToastItem,
+  type ToastVariant,
+} from '../stores/uiStore';
 
 function renderToastIcon(variant: ToastVariant): JSX.Element {
-  if (variant === 'success') return <CheckCircle2 size={15} strokeWidth={2.2} />;
+  if (variant === 'success') return <Check size={15} strokeWidth={2.5} />;
   if (variant === 'error') return <AlertCircle size={15} strokeWidth={2.2} />;
   if (variant === 'warning') return <AlertTriangle size={15} strokeWidth={2.2} />;
-  return <Info size={15} strokeWidth={2.2} />;
+  return <span className="v2-toast-dot" />;
+}
+
+function renderActionIcon(icon?: ToastActionIcon): JSX.Element {
+  if (icon === 'folder') return <FolderOpen size={13} strokeWidth={2} aria-hidden="true" />;
+  if (icon === 'reveal') return <Eye size={13} strokeWidth={2} aria-hidden="true" />;
+  if (icon === 'retry') return <RotateCw size={13} strokeWidth={2} aria-hidden="true" />;
+  return <ArrowUpRight size={13} strokeWidth={2} aria-hidden="true" />;
 }
 
 interface ToastRegionProps {
@@ -32,7 +53,10 @@ export function ToastRegion({ toasts, position, onDismiss }: ToastRegionProps): 
           <span className="v2-toast-icon" aria-hidden="true">
             {renderToastIcon(t.variant)}
           </span>
-          <span className="v2-toast-msg">{t.message}</span>
+          <div className="v2-toast-body">
+            <div className="v2-toast-title">{t.title}</div>
+            {t.detail && <div className="v2-toast-detail">{t.detail}</div>}
+          </div>
           {t.action && (
             <button
               type="button"
@@ -42,6 +66,7 @@ export function ToastRegion({ toasts, position, onDismiss }: ToastRegionProps): 
                 onDismiss(t.id);
               }}
             >
+              {renderActionIcon(t.action.icon)}
               {t.action.label}
             </button>
           )}
@@ -52,7 +77,7 @@ export function ToastRegion({ toasts, position, onDismiss }: ToastRegionProps): 
             aria-label="Dismiss notification"
             title="Dismiss"
           >
-            <X size={13} strokeWidth={2} />
+            <X size={13} strokeWidth={2} aria-hidden="true" />
           </button>
         </div>
       ))}

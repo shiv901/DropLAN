@@ -15,7 +15,7 @@ import {
 } from './ReceivedFileActions';
 import { SettingsDrawer } from '../SettingsDrawer';
 import { ToastRegion } from '../ToastContainer';
-import { PairAndroidModal } from './PairAndroidModal';
+import { ConnectPhoneModal } from './ConnectPhoneModal';
 import { useUIStore } from '../../stores/uiStore';
 import { formatMiddleTruncatedPath, openDownloadFolderSafe } from '../../utils/fileActions';
 import type { DropLanController } from '../../hooks/useDropLanController';
@@ -84,14 +84,14 @@ function makeController(overrides: Partial<DropLanController> = {}): DropLanCont
 }
 
 describe('V1 and V2 Desktop Shells', () => {
-  it('renders V2 connection sidebar with collapsible QR tile, PIN, URL, interactive device buttons, and folder row', () => {
-    useUIStore.getState().resetQrState();
+  it('renders compact V2 connection sidebar with Connect trigger, online count, PIN, interactive device buttons, icons on all buttons, and folder row', () => {
     const html = renderToStaticMarkup(<V2DesktopApp controller={makeController()} />);
     expect(html).toContain('app--v2');
-    expect(html).toContain('http://192.168.1.50:3000');
+    expect(html).not.toContain('http://192.168.1.50:3000');
+    expect(html).not.toContain('Pair Android app');
     expect(html).toContain('2 online');
-    expect(html).toContain('aria-label="Show QR code"');
-    expect(html).toContain('aria-expanded="false"');
+    expect(html).toContain('aria-label="Connect a phone"');
+    expect(html).toContain('4');
     expect(html).toContain('Pixel 9');
     expect(html).toContain('iPhone 16');
     expect(html).toContain('aria-pressed="false"');
@@ -103,10 +103,15 @@ describe('V1 and V2 Desktop Shells', () => {
     expect(html).toContain('role="list"');
     expect(html).toContain('Send text or a link to All devices');
     expect(html).not.toContain('class="file-checkbox"');
+
+    const buttons = html.match(/<button\b[\s\S]*?<\/button>/g) ?? [];
+    expect(buttons.length).toBeGreaterThan(0);
+    for (const btn of buttons) {
+      expect(btn).toContain('<svg');
+    }
   });
 
   it('keeps offline session devices dimmed and filterable in the sidebar without chips in feed filters', () => {
-    useUIStore.getState().resetQrState();
     const html = renderToStaticMarkup(
       <V2DesktopApp
         controller={makeController({
@@ -243,22 +248,41 @@ describe('V1 and V2 Desktop Shells', () => {
     expect(html).toContain('Scan the QR code or enter the PIN above');
   });
 
-  it('positions ToastRegion in top-right by default and honors toastPosition changes', () => {
+  it('positions ToastRegion in bottom-right by default with plain title/detail/action/dismiss surface and honors toastPosition changes', () => {
     const defaultPos = useUIStore.getState().toastPosition;
-    expect(defaultPos).toBe('top-right');
+    expect(defaultPos).toBe('bottom-right');
 
     const sampleToasts = [
-      { id: 't1', message: 'Connected to Pixel', variant: 'info' as const, durationMs: 0 },
+      {
+        id: 't1',
+        title: 'OnePlus 11R connected',
+        detail: 'Android app',
+        message: 'OnePlus 11R connected',
+        variant: 'info' as const,
+        action: { label: 'Open folder', icon: 'folder' as const, onClick: vi.fn() },
+        durationMs: 0,
+      },
     ];
     const defaultHtml = renderToStaticMarkup(
       <ToastRegion toasts={sampleToasts} position={defaultPos} onDismiss={vi.fn()} />
     );
-    expect(defaultHtml).toContain('v2-toast-region--top-right');
+    expect(defaultHtml).toContain('v2-toast-region--bottom-right');
+    expect(defaultHtml).toContain('v2-toast-title');
+    expect(defaultHtml).toContain('OnePlus 11R connected');
+    expect(defaultHtml).toContain('v2-toast-detail');
+    expect(defaultHtml).toContain('Android app');
+    expect(defaultHtml).toContain('Open folder');
+
+    const toastButtons = defaultHtml.match(/<button\b[\s\S]*?<\/button>/g) ?? [];
+    expect(toastButtons).toHaveLength(2);
+    for (const btn of toastButtons) {
+      expect(btn).toContain('<svg');
+    }
 
     const movedHtml = renderToStaticMarkup(
-      <ToastRegion toasts={sampleToasts} position="bottom-left" onDismiss={vi.fn()} />
+      <ToastRegion toasts={sampleToasts} position="top-right" onDismiss={vi.fn()} />
     );
-    expect(movedHtml).toContain('v2-toast-region--bottom-left');
+    expect(movedHtml).toContain('v2-toast-region--top-right');
   });
 
   it('renders received left-aligned green-edge cards, sent right-aligned purple-edge cards, unattributed folder labels, group cards, and narrow container CSS fallback', () => {
@@ -761,16 +785,20 @@ describe('V1 and V2 Desktop Shells', () => {
           })}
         />
       );
-      expect(dualDevicesHtml).toContain('Pair Android app');
+      expect(dualDevicesHtml).toContain('aria-label="Connect a phone"');
+      expect(dualDevicesHtml).toContain('v2-approval-overlay');
       expect(dualDevicesHtml).toContain('Pixel 8 · Browser');
       expect(dualDevicesHtml).toContain('Pixel 8 · App');
       expect(dualDevicesHtml).toContain('Android app pairing request');
       expect(dualDevicesHtml).not.toContain('No phones connected');
 
       const pairModalHtml = renderToStaticMarkup(
-        <PairAndroidModal
+        <ConnectPhoneModal
           open={true}
-          loading={false}
+          initialTab="android"
+          serverInfo={makeController().serverInfo}
+          loadingAndroid={false}
+          androidEnabled={true}
           pairQr={{
             pairUrl: 'droplan://pair?host=192.168.1.5&port=3443&fp=abc&token=tok',
             qrDataUrl: 'data:image/png;base64,ZmFrZQ==',
@@ -780,15 +808,16 @@ describe('V1 and V2 Desktop Shells', () => {
             host: '192.168.1.5',
             serverId: 'srv-1',
           }}
-          onRefresh={vi.fn()}
+          onRequestBrowserQr={vi.fn()}
+          onRequestAndroidQr={vi.fn()}
           onClose={vi.fn()}
         />
       );
-      expect(pairModalHtml).toContain('Pair Android app');
-      expect(pairModalHtml).toContain('Copy pairing link');
+      expect(pairModalHtml).toContain('Connect a phone');
+      expect(pairModalHtml).toContain('Copy link');
+      expect(pairModalHtml).toContain('New code');
       expect(pairModalHtml).not.toContain('sha256/');
-      expect(pairModalHtml).not.toContain('Copy key fingerprint');
-      expect(pairModalHtml).toContain('192.168.1.5:3443');
+      expect(pairModalHtml).not.toContain('192.168.1.5:3443');
 
       const settingsTrustedHtml = renderToStaticMarkup(
         <SettingsDrawer

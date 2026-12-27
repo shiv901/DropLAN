@@ -66,13 +66,14 @@ droplan/
 │   │   │   │   ├── v1/V1DesktopApp.tsx ← preserved V1 classic desktop shell
 │   │   │   │   ├── v2/
 │   │   │   │   │   ├── V2DesktopApp.tsx    ← clean V2 desktop shell (Transfers workspace + composer)
-│   │   │   │   │   ├── CollapsibleQrCard.tsx ← compact Connect card w/ 30s auto-hiding QR drawer
+│   │   │   │   │   ├── CollapsibleQrCard.tsx ← compact Connect card (title, online count, PIN & Connect modal trigger)
 │   │   │   │   │   ├── FeedFilters.tsx     ← All/Files/Text filter, search & overflow menu
 │   │   │   │   │   ├── ActivityFeed.tsx    ← newest-first Transfers list, scroll preservation, pagination & selection
 │   │   │   │   │   ├── TransferGroupCard.tsx ← collapsible 5s received / batchId sent group cards w/ header checkbox
 │   │   │   │   │   ├── ActivityItemRow.tsx ← left/right directional cards (green left / purple right, 80% / @container 100%)
 │   │   │   │   │   ├── ReceivedFileActions.tsx ← row Preview + Copy buttons + keyboard-accessible ⋯ menu w/ live Send-to candidates
-│   │   │   │   │   ├── PairAndroidModal.tsx ← single-use 90s Android pairing QR, SPKI pin & inline approval
+│   │   │   │   │   ├── ApprovalPrompt.tsx  ← universal floating top-center approval prompt (highest z-index)
+│   │   │   │   │   ├── ConnectPhoneModal.tsx ← tabbed Browser | Android app QR modal (lazy per-tab tokens, 60s rotation, focus trap)
 │   │   │   │   │   └── Composer.tsx        ← bottom text/Paste/Attach & drop bar
 │   │   │   │   ├── DropLANLogo.tsx ← SVG brand mark
 │   │   │   │   ├── DropOverlay.tsx ← full-window V2 Finder drag-and-drop overlay

@@ -189,6 +189,17 @@ export function mintQrToken(now = Date.now()): { token: string; expiresAt: strin
   return { token, expiresAt: new Date(expiresAtMs).toISOString() };
 }
 
+export function isQrTokenValid(token: string, now = Date.now()): boolean {
+  if (!token || typeof token !== 'string') return false;
+  const rec = qrTokens.get(token);
+  if (!rec) return false;
+  if (rec.expiresAt <= now) {
+    qrTokens.delete(token);
+    return false;
+  }
+  return true;
+}
+
 export function consumeQrToken(token: string, now = Date.now()): boolean {
   if (!token || typeof token !== 'string') return false;
   const rec = qrTokens.get(token);
@@ -230,6 +241,17 @@ export function mintPairingToken(now = Date.now()): { token: string; expiresAt: 
   const expiresAtMs = now + PAIRING_TOKEN_TTL_MS;
   pairingTokens.set(token, { createdAt: now, expiresAt: expiresAtMs });
   return { token, expiresAt: new Date(expiresAtMs).toISOString() };
+}
+
+export function isPairingTokenValid(token: string, now = Date.now()): boolean {
+  if (!token || typeof token !== 'string') return false;
+  const rec = pairingTokens.get(token);
+  if (!rec) return false;
+  if (rec.expiresAt <= now) {
+    pairingTokens.delete(token);
+    return false;
+  }
+  return true;
 }
 
 export function consumePairingToken(token: string, now = Date.now()): boolean {
@@ -751,19 +773,15 @@ export type CreatePendingOutcome =
   | { ok: true; request: InternalPendingRequest }
   | { ok: false; code: 'TOO_MANY_PENDING' | 'COOLDOWN'; retryAfterSec: number };
 
-export function createPendingApprovalRequest(params: {
-  kind?: PendingRequestKind;
-  deviceId: string;
-  installId?: string;
-  deviceName: string;
-  sourceIp: string;
-  now?: number;
-}): CreatePendingOutcome {
-  const now = params.now ?? Date.now();
-  const kind: PendingRequestKind = params.kind ?? 'browser';
-  prunePendingRequests(now);
+export type PendingCapacityCheck =
+  { ok: true } | { ok: false; code: 'TOO_MANY_PENDING' | 'COOLDOWN'; retryAfterSec: number };
 
-  const sourceKey = normalizeSourceKey(params.sourceIp);
+export function canCreatePendingApprovalRequest(
+  sourceIp: string | undefined,
+  now = Date.now()
+): PendingCapacityCheck {
+  prunePendingRequests(now);
+  const sourceKey = normalizeSourceKey(sourceIp);
 
   // Enforce per-source 30s cooldown on creating a new pending request
   const lastAt = sourcePendingCooldown.get(sourceKey);
@@ -783,6 +801,30 @@ export function createPendingApprovalRequest(params: {
   if (activeCount >= MAX_PENDING_REQUESTS) {
     return { ok: false, code: 'TOO_MANY_PENDING', retryAfterSec: 15 };
   }
+  return { ok: true };
+}
+
+export function clearPendingSourceCooldown(sourceIp?: string): void {
+  if (!sourceIp) {
+    sourcePendingCooldown.clear();
+    return;
+  }
+  sourcePendingCooldown.delete(normalizeSourceKey(sourceIp));
+}
+
+export function createPendingApprovalRequest(params: {
+  kind?: PendingRequestKind;
+  deviceId: string;
+  installId?: string;
+  deviceName: string;
+  sourceIp: string;
+  now?: number;
+}): CreatePendingOutcome {
+  const now = params.now ?? Date.now();
+  const kind: PendingRequestKind = params.kind ?? 'browser';
+  const check = canCreatePendingApprovalRequest(params.sourceIp, now);
+  if (!check.ok) return check;
+  const sourceKey = normalizeSourceKey(params.sourceIp);
 
   const id = randomBytes(16).toString('hex');
   const sessionToken =

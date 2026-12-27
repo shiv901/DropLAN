@@ -411,7 +411,7 @@ export function useDropLanController(): DropLanController {
             }
           }
           setStatus('connected');
-          if (info.sessionCode && info.qrDataUrl) return;
+          if (info.sessionCode) return;
         }
       } catch {
         /* IPC not ready yet */
@@ -430,10 +430,15 @@ export function useDropLanController(): DropLanController {
     const refreshOnWake = () => {
       void (async () => {
         try {
-          const info = (await window.electron?.invoke('app:getServerInfo')) as
-            ServerInfo | undefined;
+          const info = (await window.electron?.invoke('app:getServerInfo', {
+            mintQr: uiVersionRef.current === 'v1',
+          })) as ServerInfo | undefined;
           if (info?.port && !cancelled) {
-            setServerInfo(info);
+            setServerInfo((prev) =>
+              prev && !info.qrDataUrl && uiVersionRef.current === 'v2'
+                ? { ...info, qrDataUrl: prev.qrDataUrl, qrExpiresAt: prev.qrExpiresAt }
+                : info
+            );
           }
         } catch {
           /* ignore */
@@ -458,7 +463,9 @@ export function useDropLanController(): DropLanController {
 
   const refreshServerInfo = useCallback(async () => {
     try {
-      const info = (await window.electron?.invoke('app:getServerInfo')) as ServerInfo | undefined;
+      const info = (await window.electron?.invoke('app:getServerInfo', {
+        mintQr: uiVersionRef.current === 'v1',
+      })) as ServerInfo | undefined;
       if (info?.port) {
         setServerInfo(info);
         setDownloadFolder(info.downloadFolder ?? null);
@@ -470,7 +477,8 @@ export function useDropLanController(): DropLanController {
 
   const refreshQr = useCallback(async () => {
     try {
-      const info = (await window.electron?.invoke('app:refreshQr')) as ServerInfo | undefined;
+      const info = (await window.electron?.invoke('app:refreshQr', { lightBg: true })) as
+        ServerInfo | undefined;
       if (info?.port) {
         setServerInfo(info);
       }
@@ -572,24 +580,30 @@ export function useDropLanController(): DropLanController {
       maxWindowMs: 5000,
       isFocused: isWindowFocused,
       onFocusedFlush: (batch, deviceName) => {
-        const fromSuffix = deviceName ? ` from ${deviceName}` : '';
         if (batch.length === 1 && batch[0]) {
           const file = batch[0];
           useUIStore.getState().addToast({
             variant: 'success',
-            message: `Received ${file.name}${fromSuffix}`,
+            title: 'File received',
+            detail: deviceName ? `From ${deviceName} · ${file.name}` : file.name,
             action: window.electron
-              ? { label: 'Reveal in Finder', onClick: () => void revealSingleReceived(file) }
+              ? {
+                  label: 'Reveal in Finder',
+                  icon: 'reveal',
+                  onClick: () => void revealSingleReceived(file),
+                }
               : undefined,
           });
           return;
         }
         useUIStore.getState().addToast({
           variant: 'success',
-          message: `Received ${batch.length} files${fromSuffix}`,
+          title: `${batch.length} files received`,
+          detail: deviceName ? `From ${deviceName}` : 'Saved to DropLAN folder',
           action: window.electron
             ? {
                 label: 'Open folder',
+                icon: 'folder',
                 onClick: () => void window.electron?.invoke('app:openDownloadFolder'),
               }
             : undefined,

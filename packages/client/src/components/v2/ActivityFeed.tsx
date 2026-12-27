@@ -1,5 +1,15 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react';
-import { Inbox, Search, Send, Trash2 } from 'lucide-react';
+import {
+  CheckSquare,
+  ChevronDown,
+  Inbox,
+  RotateCcw,
+  Search,
+  Send,
+  Square,
+  Trash2,
+  X,
+} from 'lucide-react';
 import type { ActivityItem, ConnectedDevice, ReceivedFile } from '@droplan/types';
 import {
   groupTransferEntries,
@@ -255,6 +265,7 @@ export function ActivityFeed({
                 </span>
                 <p>No transfers match</p>
                 <button type="button" className="open-folder-btn" onClick={onClearFilters}>
+                  <RotateCcw size={13} strokeWidth={2} aria-hidden="true" />
                   Clear filters
                 </button>
               </>
@@ -340,6 +351,7 @@ export function ActivityFeed({
               className="v2-chip"
               onClick={() => setVisibleLimit((l) => l + PAGE_SIZE)}
             >
+              <ChevronDown size={13} strokeWidth={2} aria-hidden="true" />
               Show older ({hiddenCount})
             </button>
           </div>
@@ -367,6 +379,7 @@ export function ActivityFeed({
                 }
               }}
             >
+              <Trash2 size={12} strokeWidth={2} aria-hidden="true" />
               Move to Trash
             </button>
             <button
@@ -374,6 +387,7 @@ export function ActivityFeed({
               className="confirm-btn confirm-btn--no"
               onClick={() => onCancelSingleTrash?.()}
             >
+              <X size={12} strokeWidth={2} aria-hidden="true" />
               Cancel
             </button>
           </div>
@@ -403,6 +417,7 @@ export function ActivityFeed({
                     }
                   }}
                 >
+                  <Trash2 size={12} strokeWidth={2} aria-hidden="true" />
                   {deletingBatch ? 'Moving…' : 'Move to Trash'}
                 </button>
                 <button
@@ -411,6 +426,7 @@ export function ActivityFeed({
                   disabled={deletingBatch}
                   onClick={() => setConfirmBatchDelete(false)}
                 >
+                  <X size={12} strokeWidth={2} aria-hidden="true" />
                   Cancel
                 </button>
               </div>
@@ -426,6 +442,11 @@ export function ActivityFeed({
                   onClick={onToggleSelectAll}
                   title={allVisibleSelected ? 'Deselect visible files' : 'Select all visible files'}
                 >
+                  {allVisibleSelected ? (
+                    <Square size={12} strokeWidth={2} aria-hidden="true" />
+                  ) : (
+                    <CheckSquare size={12} strokeWidth={2} aria-hidden="true" />
+                  )}
                   {allVisibleSelected ? 'Deselect all' : 'Select all'}
                 </button>
                 <button
@@ -438,6 +459,7 @@ export function ActivityFeed({
                   }}
                   title="Clear current selection"
                 >
+                  <X size={12} strokeWidth={2} aria-hidden="true" />
                   Clear
                 </button>
               </div>
