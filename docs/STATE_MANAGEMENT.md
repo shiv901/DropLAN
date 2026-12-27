@@ -19,7 +19,10 @@ DropLAN uses a hybrid approach: React local state for UI concerns, Zustand store
 | `files`            | `ReceivedFile[]`                                             | Live received file list synced via HTTP + Socket.IO                   |
 | `pushHistory`      | `PushHistoryRecord[]`                                        | Session-only Mac → phone pushes (capped at 200 items; prunes expired) |
 | `pendingRequests`  | `PendingApprovalRequest[]`                                   | Unapproved phones awaiting Allow / Deny / Block decision on Mac       |
-| `connectedDevices` | `number`                                                     | Phone count from `server:connections` event                           |
+| `devices`          | `ConnectedDevice[]`                                          | Connected clients (`clientType`: `'browser'` \| `'android'`)          |
+| `trustedDevices`   | `TrustedDeviceSummary[]`                                     | Persisted paired Android apps from `/api/devices/trusted`             |
+| `pairQr`           | `AndroidPairQrInfo \| null`                                  | Active single-use `90s` Android pairing QR (embeds `fp` inside URI)   |
+| `connectedDevices` | `number`                                                     | Client count from `server:connections` event                          |
 | `unreadCount`      | `number`                                                     | Unified Dock badge count (files + messages), resets on focus          |
 | `activeTab`        | `'files' \| 'messages'`                                      | Active V1 Mac workspace tab (unused in V2 feed)                       |
 | `messages`         | `SharedMessage[]`                                            | Shared Mac ↔ phone text history (synced via HTTP + Socket)            |
@@ -58,15 +61,17 @@ Map<string, StoredFile>; // keyed by UUID
 - Synced on external file drops via `fs.watch` watcher (calls `seedFromDisk` + emits `file:received`)
 - Upsert logic: same filename → updates existing entry instead of creating duplicate
 
-### `deviceStore.ts` — phone registry
+### `deviceStore.ts` — connected client registry
 
 ```ts
-Map<string, ConnectedDevice>; // keyed by stable device UUID
+Map<string, DeviceEntry>; // keyed by distinct device/trusted UUID (browser vs android)
 ```
 
-- Device UUID persists in `droplan_device` cookie (1-year expiry)
-- Socket ID updates when a known device reconnects
-- Cleared on server restart
+- Browser devices register by cookie UUID (`clientType: 'browser'`); paired Android apps register by `android-<uuid>` (`clientType: 'android'`). Never merges by IP or name. Cleared on server restart.
+
+### `trustedDeviceStore.ts` — paired Android registry
+
+- Persisted at `DROPLAN_DATA_DIR/trusted-devices.json` (`0o600` in `0o700` dir); stores only SHA-256 digests (`tokenHash`) keyed by stable `installId`, never plaintext Bearer tokens. Cleared per-device immediately on **Forget**.
 
 ### `pushStore.ts` — active Mac → phone push offers
 
@@ -115,8 +120,9 @@ All V2 phone state lives in memory for the lifetime of the browser tab (closing 
 - Preload (`packages/electron/src/preload.ts`) is bundled with `esbuild` so `sandbox: true` stays enabled and additionally exposes `getPathForFile(file: File): string` (`webUtils?.getPathForFile` on Electron 45, with legacy fallback) for OS file drops without granting Node access.
 
 ```ts
-'app:getServerInfo'      → ServerInfo
-'app:refreshQr'          → ServerInfo (mints fresh single-use ?q= token via POST /api/admin/qr)
+'app:getServerInfo'       → ServerInfo
+'app:refreshQr'           → ServerInfo (mints fresh single-use ?q= token via POST /api/admin/qr)
+'app:mintAndroidPairQr'   → AndroidPairQrInfo (mints 90s single-use droplan://pair QR + SPKI pin)
 'app:focusWindow'        → void       (restores and focuses mainWindow)
 'app:getLocalSecret'     → string   (per-launch loopback auth token; strictly main window main frame only)
 'app:openFile'           → { ok: boolean; cancelled?: boolean; error?: string } (by fileId; prompts on dangerous types)

@@ -22,6 +22,8 @@ DropLAN is a macOS desktop app that turns your Mac into a private local transfer
 │                 │  Files &   │  ┌──────────┐ ┌──────────┐ │
 │  Browser UI     │   Texts    │  │ Express  │ │ Electron │ │
 │  (v2 / v1)      │            │  │ :3000    │ │ Desktop  │ │
+│  Android App    │  Pinned    │  │ :3443    │ │          │ │
+│  (HTTPS :3443)  │  HTTPS/WSS │  └──────────┘ └──────────┘ │
 └─────────────────┘            │  └──────────┘ └──────────┘ │
                                └────────────────────────────┘
 ```
@@ -182,7 +184,9 @@ DropLAN is designed for **trusted local networks** (home / small office). Key pr
 - **Auth & device approval (`F-04`, `F-05`, `F-09`)**: New installs default to a **6-digit PIN** (live `4`/`6` rotation in Settings), single-use `90s` `?q=<token>` QR codes (`app:refreshQr`, static `?c=PIN` removed), IPv6 `/64` brute-force + global failure lockout/PIN rotation, and default-ON Mac new-device approval (`Allow`/`Deny`/`Block`, per-device `Disconnect`).
 - **Session, CSP & rate limits (`F-09`, `F-11`)**: `droplan_sess` enforces `24h` absolute / `12h` idle TTLs and a `10`-session cap (`HttpOnly; SameSite=Lax; Max-Age=86400`); all 4 phone pages enforce strict SHA-256 CSP & security headers (`nosniff`, `DENY`, `no-referrer`, `no-store`); Socket.IO caps unauthenticated sockets (`5`/src, `20` total, `10s` timeout, `100 KB`); `POST /api/messages` & uploads enforce per-device rate limits; `settings.json` writes with mode `0o600` inside `0o700` `userData`, and packaged logs suppress PINs/secrets/tokens. All untrusted strings render as text only.
 
-> ⚠️ LAN traffic runs over plain HTTP/WS. Avoid running DropLAN on untrusted public networks.
+- **Android pinned HTTPS listener (`:3443`, Step 1 groundwork)**: Always-on SPKI-pinned ECDSA P-256 HTTPS/WSS port (`tlsCert.ts` via `@peculiar/x509`), single-use `droplan://pair` QR codes (`Pair Android app`), SHA-256 hashed Bearer tokens (`trustedDeviceStore.ts`), strict HTTP/HTTPS credential isolation, and **Forget** management in Settings (see [docs/ANDROID_PROTOCOL.md](docs/ANDROID_PROTOCOL.md); browser traffic stays plain HTTP on `:3000`).
+
+> ⚠️ Phone browser traffic runs over plain HTTP/WS (`:3000`); native Android app traffic uses pinned HTTPS/WSS (`:3443`). Avoid running DropLAN on untrusted public networks.
 
 ---
 
@@ -199,7 +203,8 @@ DropLAN is designed for **trusted local networks** (home / small office). Key pr
 ### 🔜 Upcoming (see [docs/TODO.md](docs/TODO.md))
 
 - [ ] **Main-process path grants & Zero-CORS renderer transport** — close raw-path `POST /api/push` residual surface and proxy renderer traffic via IPC
-- [ ] **Native Kotlin Android APK** — background Socket.IO service, NSD discovery & system share-sheet integration (plus persistent paired tokens)
+- [x] **Android server + Mac groundwork (Step 1)** — pinned HTTPS `:3443` listener, `droplan://pair` QR & mandatory approval, persisted SHA-256 Bearer tokens, credential separation & Settings `Forget` (Kotlin Android app is Step 2; native iOS is out of scope)
+- [ ] **Native Kotlin Android APK (Step 2)** — background Socket.IO service, NSD discovery & system share-sheet integration against pinned HTTPS `:3443`
 - [ ] **Request-to-connect approval & device nicknames**
 - [ ] **Auto folder `.zip` compression** before Send to Phone
 - [x] **Dependency advisory upgrades & ASAR/CI cleanup (`F-10`)** — Express 5, React 19, Vite 8, Vitest 5, ESLint 10, `audit:deps` = 0
@@ -211,13 +216,13 @@ DropLAN is designed for **trusted local networks** (home / small office). Key pr
 ## 🧪 Testing
 
 ```bash
-# Run all Vitest unit & integration tests (40 files, 299 tests)
+# Run all Vitest unit & integration tests
 npm test
 
 # Watch mode
 npm run test:watch
 
-# Run Playwright E2E suite (26 tests: mobile Chromium/WebKit, Electron Mac, security)
+# Run Playwright E2E suite (mobile Chromium/WebKit, Electron Mac, Security & Android Protocol)
 npm run test:e2e
 
 # Full offline verification gate (type-check + lint + format + test + build + e2e)

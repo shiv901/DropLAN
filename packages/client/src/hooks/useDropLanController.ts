@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { io as connectSocket, type Socket } from 'socket.io-client';
 import type {
+  AndroidPairQrInfo,
   AppSettings,
   ConnectedDevice,
   PendingApprovalRequest,
@@ -11,6 +12,7 @@ import type {
   ReceivedFile,
   ServerInfo,
   SharedMessage,
+  TrustedDeviceSummary,
   UiVersion,
 } from '@droplan/types';
 import { MAX_MESSAGE_BYTES } from '../components/MessagesPanel';
@@ -122,6 +124,12 @@ export interface DropLanController {
   devices: ConnectedDevice[];
   connectedDevices: number;
   pendingRequests: PendingApprovalRequest[];
+  trustedDevices?: TrustedDeviceSummary[];
+  tlsKeyLostWarning?: boolean;
+  pairQr?: AndroidPairQrInfo | null;
+  mintAndroidPairQr?: () => Promise<AndroidPairQrInfo | null>;
+  clearPairQr?: () => void;
+  forgetTrustedDevice?: (id: string) => Promise<void>;
   files: ReceivedFile[];
   filesLoading: boolean;
   activeUploads: UploadProgress[];
@@ -297,6 +305,10 @@ export function useDropLanController(): DropLanController {
   const [socket, setSocket] = useState<Socket | null>(null);
   const [devices, setDevices] = useState<ConnectedDevice[]>([]);
   const [pendingRequests, setPendingRequests] = useState<PendingApprovalRequest[]>([]);
+  const [trustedDevices, setTrustedDevices] = useState<TrustedDeviceSummary[]>([]);
+  const [tlsKeyLostWarning, setTlsKeyLostWarning] = useState(false);
+  const keyLostWarnedRef = useRef(false);
+  const [pairQr, setPairQr] = useState<AndroidPairQrInfo | null>(null);
   const [pushHistory, setPushHistoryState] = useState<OutgoingPush[]>([]);
   const setPushHistory = useCallback(
     (updater: OutgoingPush[] | ((prev: OutgoingPush[]) => OutgoingPush[])) => {
@@ -380,6 +392,17 @@ export function useDropLanController(): DropLanController {
         if (info?.port && !cancelled) {
           setServerInfo(info);
           setDownloadFolder(info.downloadFolder ?? null);
+          if (info.tlsKeyLostWarning) {
+            setTlsKeyLostWarning(true);
+            if (!keyLostWarnedRef.current) {
+              keyLostWarnedRef.current = true;
+              useUIStore.getState().addToast({
+                variant: 'warning',
+                message: 'Pairing key was reset — paired Android apps must pair again',
+                durationMs: 10000,
+              });
+            }
+          }
           setStatus('connected');
           if (info.sessionCode && info.qrDataUrl) return;
         }
@@ -737,13 +760,32 @@ export function useDropLanController(): DropLanController {
       })
       .catch(() => {});
 
+    void localFetch(`http://127.0.0.1:${serverInfo.port}/api/devices/trusted`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { devices?: TrustedDeviceSummary[] } | null) => {
+        if (Array.isArray(d?.devices)) {
+          setTrustedDevices(d.devices);
+        }
+      })
+      .catch(() => {});
+
+    sock.on('devices:trusted', ({ devices: nextTrusted }: { devices?: TrustedDeviceSummary[] }) => {
+      if (Array.isArray(nextTrusted)) {
+        setTrustedDevices(nextTrusted);
+      }
+    });
+
     sock.on('device:pending', (req: PendingApprovalRequest) => {
       setPendingRequests((prev) => (prev.some((p) => p.id === req.id) ? prev : [...prev, req]));
       if (!isWindowFocused()) {
+        const title =
+          req.kind === 'android_pair'
+            ? 'DropLAN — Android app wants to pair'
+            : 'DropLAN — New device wants to connect';
         void (window.electron?.invoke as (ch: string, arg: unknown) => Promise<unknown>)(
           'app:notify',
           {
-            title: 'DropLAN — New device wants to connect',
+            title,
             body: `${req.deviceName} (${req.sourceIp})`,
             openApproval: true,
           }
@@ -751,8 +793,11 @@ export function useDropLanController(): DropLanController {
       }
     });
 
-    sock.on('device:pending:resolved', ({ id }: { id: string }) => {
+    sock.on('device:pending:resolved', ({ id, status }: { id: string; status?: string }) => {
       setPendingRequests((prev) => prev.filter((p) => p.id !== id));
+      if (status === 'approved') {
+        setPairQr((prev) => (prev ? null : prev));
+      }
     });
 
     sock.on('session:pin-changed', (evt?: PinChangedEvent) => {
@@ -1235,6 +1280,56 @@ export function useDropLanController(): DropLanController {
     }
   }, []);
 
+  const mintAndroidPairQr = useCallback(async (): Promise<AndroidPairQrInfo | null> => {
+    try {
+      const qr = (await window.electron?.invoke('app:mintAndroidPairQr')) as
+        AndroidPairQrInfo | undefined;
+      if (qr) {
+        setPairQr(qr);
+        return qr;
+      }
+      return null;
+    } catch (err) {
+      useUIStore.getState().addToast({
+        variant: 'error',
+        message: err instanceof Error ? err.message : 'Failed to generate pairing QR',
+      });
+      return null;
+    }
+  }, []);
+
+  const clearPairQr = useCallback(() => setPairQr(null), []);
+
+  const forgetTrustedDevice = useCallback(
+    async (id: string) => {
+      if (!serverInfo?.port) return;
+      try {
+        const res = await localFetch(
+          `http://127.0.0.1:${serverInfo.port}/api/devices/trusted/${encodeURIComponent(id)}`,
+          { method: 'DELETE' }
+        );
+        if (res.ok) {
+          setTrustedDevices((prev) => prev.filter((d) => d.id !== id));
+          useUIStore.getState().addToast({
+            variant: 'info',
+            message: 'Android device forgotten',
+          });
+        } else {
+          useUIStore.getState().addToast({
+            variant: 'error',
+            message: 'Failed to forget Android device',
+          });
+        }
+      } catch {
+        useUIStore.getState().addToast({
+          variant: 'error',
+          message: 'Failed to forget Android device',
+        });
+      }
+    },
+    [serverInfo?.port]
+  );
+
   const clearAllMessages = useCallback(async () => {
     if (!serverInfo?.port) return;
     await localFetch(`http://127.0.0.1:${serverInfo.port}/api/messages`, {
@@ -1297,6 +1392,12 @@ export function useDropLanController(): DropLanController {
     devices,
     connectedDevices,
     pendingRequests,
+    trustedDevices,
+    tlsKeyLostWarning,
+    pairQr,
+    mintAndroidPairQr,
+    clearPairQr,
+    forgetTrustedDevice,
     files,
     filesLoading,
     activeUploads,

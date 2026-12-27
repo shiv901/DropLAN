@@ -1,12 +1,14 @@
 import { useMemo } from 'react';
 import type {
   ActivityItemStatus,
+  ClientTransportType,
   ConnectedDevice,
   ReceivedFile,
   SharedMessage,
   TransferItem,
 } from '@droplan/types';
 import type { OutgoingPush, UploadProgress } from './useDropLanController';
+import { formatDeviceLabel } from '../utils/targetResolver';
 
 export const RECEIVED_GROUP_WINDOW_MS = 5000;
 
@@ -16,6 +18,7 @@ export interface FeedDeviceOption {
   id: string;
   name: string;
   online: boolean;
+  clientType?: ClientTransportType;
 }
 
 export interface ActivityFeedFilters {
@@ -77,12 +80,14 @@ function mapPushStatus(status: OutgoingPush['status']): ActivityItemStatus {
 function resolvePushDeviceLabel(push: OutgoingPush, devices: ConnectedDevice[]): string {
   if (push.downloadedBy) return push.downloadedBy;
   if (push.targetDeviceId === 'all') return 'All devices';
-  return devices.find((d) => d.id === push.targetDeviceId)?.name ?? 'Phone';
+  const match = devices.find((d) => d.id === push.targetDeviceId);
+  return match ? formatDeviceLabel(match) : 'Phone';
 }
 
 function resolveSentMessageDeviceLabel(msg: SharedMessage, devices: ConnectedDevice[]): string {
   if (msg.targetDeviceId === 'all') return 'All devices';
-  return devices.find((d) => d.id === msg.targetDeviceId)?.name ?? 'Phone';
+  const match = devices.find((d) => d.id === msg.targetDeviceId);
+  return match ? formatDeviceLabel(match) : 'Phone';
 }
 
 function computeEtaSec(total: number, sent: number, speedBps?: number): number | undefined {
@@ -385,15 +390,20 @@ export function filterActivityFeed(
 export function collectFeedDevices(
   items: TransferItem[],
   connectedDevices: ConnectedDevice[],
-  seenDevices: ReadonlyArray<Pick<ConnectedDevice, 'id' | 'name'>> = []
+  seenDevices: ReadonlyArray<Pick<ConnectedDevice, 'id' | 'name' | 'clientType'>> = []
 ): FeedDeviceOption[] {
   const map = new Map<string, FeedDeviceOption>();
   for (const d of connectedDevices) {
-    map.set(d.id, { id: d.id, name: d.name, online: true });
+    map.set(d.id, { id: d.id, name: d.name, online: true, clientType: d.clientType });
   }
   for (const d of seenDevices) {
     if (!map.has(d.id)) {
-      map.set(d.id, { id: d.id, name: d.name || 'Device', online: false });
+      map.set(d.id, {
+        id: d.id,
+        name: d.name || 'Device',
+        online: false,
+        clientType: d.clientType,
+      });
     }
   }
   for (const item of items) {
@@ -416,7 +426,7 @@ export function useActivityFeed(params: {
   pushes: OutgoingPush[];
   uploads: UploadProgress[];
   devices: ConnectedDevice[];
-  seenDevices?: ReadonlyArray<Pick<ConnectedDevice, 'id' | 'name'>>;
+  seenDevices?: ReadonlyArray<Pick<ConnectedDevice, 'id' | 'name' | 'clientType'>>;
   filters: ActivityFeedFilters;
 }): {
   items: TransferItem[];

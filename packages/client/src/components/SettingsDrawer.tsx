@@ -8,19 +8,44 @@
  */
 
 import { useEffect, useState, useCallback, type JSX } from 'react';
-import { Check, X } from 'lucide-react';
-import type { AppSettings, ToastPosition, UiVersion } from '@droplan/types';
+import { AlertTriangle, Check, Smartphone, Trash2, X } from 'lucide-react';
+import type { AppSettings, ToastPosition, TrustedDeviceSummary, UiVersion } from '@droplan/types';
 
 interface Props {
   open: boolean;
   onClose: () => void;
   /** Called after settings are saved so parent can refresh displayed values */
   onSettingsChange?: (s: AppSettings) => void;
+  trustedDevices?: TrustedDeviceSummary[];
+  onForgetTrustedDevice?: (id: string) => Promise<void>;
+  tlsKeyLostWarning?: boolean;
+  initialSettings?: AppSettings;
 }
 
-export function SettingsDrawer({ open, onClose, onSettingsChange }: Props): JSX.Element {
-  const [settings, setSettings] = useState<AppSettings | null>(null);
+function formatLastSeen(iso: string): string {
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return 'Unknown';
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 60) return 'Just now';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  return new Date(ts).toLocaleDateString([], { month: 'short', day: 'numeric' });
+}
+
+export function SettingsDrawer({
+  open,
+  onClose,
+  onSettingsChange,
+  trustedDevices = [],
+  onForgetTrustedDevice,
+  tlsKeyLostWarning = false,
+  initialSettings,
+}: Props): JSX.Element {
+  const [settings, setSettings] = useState<AppSettings | null>(initialSettings ?? null);
   const [saving, setSaving] = useState(false);
+  const [forgettingId, setForgettingId] = useState<string | null>(null);
   const [savedFlash, setSavedFlash] = useState(false);
 
   // Load settings when the drawer opens
@@ -199,6 +224,62 @@ export function SettingsDrawer({ open, onClose, onSettingsChange }: Props): JSX.
                   ))}
                 </div>
               </div>
+            </section>
+
+            {/* ── Paired Android apps (Trusted devices) ──────────── */}
+            <section className="settings-section">
+              <h3 className="settings-section-title">Trusted Android Devices</h3>
+
+              {tlsKeyLostWarning && (
+                <div className="settings-pin-notice" role="alert">
+                  <AlertTriangle size={14} strokeWidth={2} className="settings-pin-notice-icon" />
+                  <span>
+                    Pairing key was reset — previously paired Android apps must pair again.
+                  </span>
+                </div>
+              )}
+
+              {(settings.uiVersion ?? 'v2') === 'v1' && (
+                <p className="settings-label-hint">
+                  Switch to V2 — Clean interface to pair new Android apps.
+                </p>
+              )}
+
+              {trustedDevices.length === 0 ? (
+                <p className="settings-label-hint">No paired Android apps</p>
+              ) : (
+                <ul className="settings-trusted-list" aria-label="Trusted Android devices">
+                  {trustedDevices.map((dev) => (
+                    <li key={dev.id} className="settings-trusted-item">
+                      <div className="settings-trusted-info">
+                        <span className="settings-trusted-name">
+                          <Smartphone size={13} strokeWidth={2} aria-hidden="true" />
+                          <span>{dev.name}</span>
+                        </span>
+                        <span className="settings-trusted-meta">
+                          {dev.connected
+                            ? 'Connected'
+                            : `Last seen ${formatLastSeen(dev.lastSeenAt)}`}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        className="settings-forget-btn"
+                        disabled={forgettingId === dev.id}
+                        aria-label={`Forget ${dev.name}`}
+                        onClick={() => {
+                          if (!onForgetTrustedDevice) return;
+                          setForgettingId(dev.id);
+                          void onForgetTrustedDevice(dev.id).finally(() => setForgettingId(null));
+                        }}
+                      >
+                        <Trash2 size={12} strokeWidth={2} aria-hidden="true" />
+                        <span>Forget</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </section>
 
             {/* ── Interface version (V1 / V2) ────────────────────── */}

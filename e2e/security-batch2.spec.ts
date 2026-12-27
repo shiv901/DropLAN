@@ -113,6 +113,7 @@ async function launchElectronForBatch2(
   localSecret: string;
 }> {
   const localSecret = randomBytes(32).toString('hex');
+  const httpsPort = await allocateFreePort();
   const cleanEnv = { ...process.env };
   delete cleanEnv['VITE_DEV_SERVER_URL'];
   const app = await electron.launch({
@@ -121,6 +122,7 @@ async function launchElectronForBatch2(
     env: {
       ...cleanEnv,
       SERVER_PORT: String(port),
+      HTTPS_PORT: String(httpsPort),
       DROPLAN_USER_DATA: userDataDir,
       DROPLAN_LOCAL_SECRET: localSecret,
     },

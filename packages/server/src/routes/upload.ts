@@ -35,7 +35,10 @@ import {
 import { getDevice, inferDeviceName } from '../store/deviceStore.js';
 import { AUTH_PHONES_ROOM, RENDERER_ROOM, emitToRooms } from '../utils/socketRooms.js';
 import { isAuthorizedLocalRequest, readRouteParam } from '../security/localAccess.js';
-import { resolveCookieDeviceId } from '../session.js';
+import {
+  getAndroidRequestIdentity,
+  getAuthenticatedRequestDeviceId,
+} from '../middleware/requireAndroidBearer.js';
 import { applyMacQuarantine } from '../utils/quarantine.js';
 import {
   createSlidingRateLimiter,
@@ -74,14 +77,15 @@ function resolveUploadAttribution(
   req: Request,
   now = Date.now()
 ): { deviceId?: string; deviceName?: string } {
-  const deviceId = resolveCookieDeviceId(req.headers.cookie, now);
+  const deviceId = getAuthenticatedRequestDeviceId(req, now);
   if (!deviceId) return {};
   const known = getDevice(deviceId);
+  const androidIdentity = getAndroidRequestIdentity(req);
   const uaHeader = req.headers['user-agent'];
   const ua = Array.isArray(uaHeader) ? uaHeader[0] : uaHeader;
   return {
     deviceId,
-    deviceName: known?.name ?? inferDeviceName(ua),
+    deviceName: known?.name ?? androidIdentity?.name ?? inferDeviceName(ua),
   };
 }
 
@@ -121,7 +125,7 @@ interface ChunkSession {
 
 function isChunkOwner(req: Request, session: ChunkSession, now = Date.now()): boolean {
   if (isAuthorizedLocalRequest(req) || !session.ownerDeviceId) return true;
-  return resolveCookieDeviceId(req.headers.cookie, now) === session.ownerDeviceId;
+  return getAuthenticatedRequestDeviceId(req, now) === session.ownerDeviceId;
 }
 
 const chunkSessions = new Map<string, ChunkSession>();
@@ -389,7 +393,7 @@ export function createUploadRouter(io: SocketIOServer, options: UploadRouterOpti
       const now = nowFn();
       pruneIdleChunkSessions(now);
       if (!isAuthorizedLocalRequest(req)) {
-        const callerDeviceId = resolveCookieDeviceId(req.headers.cookie, now) ?? 'unknown';
+        const callerDeviceId = getAuthenticatedRequestDeviceId(req, now) ?? 'unknown';
         const rate = uploadInitLimiter.consume(callerDeviceId, now);
         if (!rate.allowed) {
           res.setHeader('Retry-After', String(rate.retryAfterSec));
@@ -621,7 +625,7 @@ export function createUploadRouter(io: SocketIOServer, options: UploadRouterOpti
         return;
       }
 
-      const callerDeviceId = resolveCookieDeviceId(req.headers.cookie, nowFn());
+      const callerDeviceId = getAuthenticatedRequestDeviceId(req, nowFn());
       if (!isAuthorizedLocalRequest(req)) {
         const rate = uploadInitLimiter.consume(callerDeviceId ?? 'unknown', nowFn());
         if (!rate.allowed) {

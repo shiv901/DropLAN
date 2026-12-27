@@ -26,6 +26,8 @@ export interface IpcInvokeChannels {
   'app:getServerInfo': void;
   /** Mint a fresh single-use QR token and return updated server info */
   'app:refreshQr': void;
+  /** Mint a single-use 90s Android pairing QR code + SPKI fingerprint */
+  'app:mintAndroidPairQr': void;
   /** Restore and focus the main desktop window */
   'app:focusWindow': void;
   /** Retrieve per-launch local API/socket secret (strictly restricted to main window main frame) */
@@ -127,6 +129,14 @@ export interface ServerInfo {
   hostname: string;
   /** Session PIN (4 or 6 digits) — displayed in Mac UI only; QR encodes single-use ?q= token */
   sessionCode: string;
+  /** HTTPS listener port for paired Android apps */
+  httpsPort?: number;
+  /** Non-secret persistent server ID advertised over mDNS */
+  serverId?: string;
+  /** SPKI SHA-256 fingerprint formatted as sha256/<base64> */
+  fingerprintDisplay?: string;
+  /** True if TLS private key was missing on startup and had to be regenerated */
+  tlsKeyLostWarning?: boolean;
   /** mDNS hostname — e.g. http://Shivs-MacBook.local:3000 */
   mdnsUrl?: string;
   /** Absolute path where received files are saved (from settings) */

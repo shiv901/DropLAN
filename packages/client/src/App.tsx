@@ -48,6 +48,9 @@ export default function App(): JSX.Element {
       <SettingsDrawer
         open={controller.settingsOpen}
         onClose={() => controller.setSettingsOpen(false)}
+        trustedDevices={controller.trustedDevices}
+        onForgetTrustedDevice={controller.forgetTrustedDevice}
+        tlsKeyLostWarning={controller.tlsKeyLostWarning}
         onSettingsChange={(s) => {
           controller.setDownloadFolder(s.downloadFolder);
           if (s.uiVersion === 'v1' || s.uiVersion === 'v2') {
@@ -65,7 +68,11 @@ export default function App(): JSX.Element {
           {controller.pendingRequests.map((req) => (
             <div key={req.id} className="v2-approval-card">
               <div className="v2-approval-head">
-                <span className="v2-approval-title">Connection request</span>
+                <span className="v2-approval-title">
+                  {req.kind === 'android_pair'
+                    ? 'Android app pairing request'
+                    : 'Connection request'}
+                </span>
               </div>
               <div className="v2-approval-device">{req.deviceName}</div>
               <div className="v2-approval-meta">

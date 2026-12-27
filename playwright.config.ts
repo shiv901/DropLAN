@@ -41,5 +41,12 @@ export default defineConfig({
         ...devices['Desktop Chrome'],
       },
     },
+    {
+      name: 'android-protocol',
+      testMatch: /android-protocol\.spec\.ts/,
+      use: {
+        ...devices['Pixel 5'],
+      },
+    },
   ],
 });

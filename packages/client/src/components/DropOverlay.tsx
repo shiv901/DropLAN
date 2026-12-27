@@ -1,6 +1,7 @@
 import { useState, type DragEvent, type JSX } from 'react';
 import { Send, Smartphone, Users, WifiOff } from 'lucide-react';
 import type { ConnectedDevice } from '@droplan/types';
+import { formatDeviceLabel } from '../utils/targetResolver';
 
 export type DropTargetResolution =
   | { mode: 'no-devices' }
@@ -81,7 +82,7 @@ export function DropOverlay({
           {devices.length === 0
             ? 'No phone connected'
             : single
-              ? `Drop to send to ${single.name}`
+              ? `Drop to send to ${formatDeviceLabel(single)}`
               : 'Drop onto a device to send'}
         </h2>
         <p className="v2-drop-subtitle">
@@ -112,7 +113,7 @@ export function DropOverlay({
                 }}
               >
                 <Smartphone size={14} strokeWidth={2} />
-                <span>{d.name}</span>
+                <span>{formatDeviceLabel(d)}</span>
               </div>
             ))}
             <div

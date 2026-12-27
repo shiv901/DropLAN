@@ -1,5 +1,6 @@
 import express, { type Express, type Request, type Response } from 'express';
 import { createServer, type IncomingMessage, type Server as HttpServer } from 'http';
+import { createServer as createHttpsServer, type Server as HttpsServer } from 'https';
 import { hostname as osHostname } from 'os';
 import { Server as SocketIOServer } from 'socket.io';
 import { join, dirname } from 'path';
@@ -8,7 +9,7 @@ import { fileURLToPath } from 'url';
 import { randomUUID } from 'crypto';
 import { Bonjour } from 'bonjour-service';
 import type { SessionExpiredEvent } from '@droplan/types';
-import { config } from './config.js';
+import { config, resolveDropLanDataDir } from './config.js';
 import { logger } from './logger.js';
 import {
   createUploadRouter,
@@ -50,32 +51,51 @@ import {
   resetAuthFailures,
   mintQrToken,
   consumeQrToken,
+  mintPairingToken,
+  consumePairingToken,
+  isBlockedPairClient,
   createPendingApprovalRequest,
   listActivePendingRequests,
   getPendingRequestById,
   getPendingRequestBySessionToken,
+  getPendingRequestByPollToken,
   approvePendingRequestById,
   denyPendingRequestById,
   blockPendingRequestById,
   cancelPendingRequestBySessionToken,
   consumeApprovedPollHandover,
+  consumeAndroidPairHandover,
   prunePendingRequests,
   toPublicPendingRequest,
 } from './session.js';
 import { createRequireAuth } from './middleware/requireAuth.js';
 import {
+  createRequireAndroidBearer,
+  extractBearerToken,
+  hasHttpCredentialsOnHttps,
+} from './middleware/requireAndroidBearer.js';
+import {
   getConfiguredLocalSecret,
   isLocalhost,
   isValidLocalSecret,
   LOCAL_SECRET_HEADER,
+  markHttpsRequest,
   normalizeDevOrigin,
   readRouteParam,
   requireLocalAdmin,
   validateHostHeader,
   validateOrigin,
 } from './security/localAccess.js';
+import { loadOrCreateTlsIdentity, type TlsIdentity } from './security/tlsCert.js';
 import { getCspHeaderForFile } from './security/csp.js';
-import { AUTH_PHONES_ROOM, RENDERER_ROOM, emitToRooms } from './utils/socketRooms.js';
+import {
+  AUTH_PHONES_ROOM,
+  RENDERER_ROOM,
+  broadcastAllSockets,
+  emitToRooms,
+  findConnectedSocket,
+  registerPeerSocketServer,
+} from './utils/socketRooms.js';
 import {
   registerDevice,
   removeDeviceBySocket,
@@ -85,6 +105,16 @@ import {
   getDeviceSockets,
   inferDetailedDeviceName,
 } from './store/deviceStore.js';
+import {
+  forgetTrustedDevice,
+  getTrustedDevice,
+  hasAnyTrustedDevices,
+  initTrustedDeviceStore,
+  listTrustedDevices,
+  touchTrustedDeviceLastSeen,
+  verifyTrustedDeviceToken,
+  type TrustedDeviceRecord,
+} from './store/trustedDeviceStore.js';
 
 export const MAX_UNAUTH_SOCKETS_PER_SOURCE = 5;
 export const MAX_UNAUTH_SOCKETS_TOTAL = 20;
@@ -95,6 +125,10 @@ export interface ServerOptions {
   uploadOptions?: UploadRouterOptions;
   now?: () => number;
   getClientAddress?: (req: IncomingMessage) => string | undefined;
+  dataDir?: string;
+  httpsPort?: number;
+  httpsServer?: HttpsServer;
+  tlsIdentity?: TlsIdentity;
 }
 
 const serverDir =
@@ -228,6 +262,17 @@ export function createApp(
   const app = express();
   const nowFn = options?.now ?? (() => Date.now());
   const requireAuth = createRequireAuth(nowFn);
+  let activeUiVersion: 'v1' | 'v2' = process.env['UI_VERSION'] === 'v1' ? 'v1' : 'v2';
+
+  const getActiveHttpsPort = (): number => {
+    if (options?.httpsServer) {
+      const addr = options.httpsServer.address();
+      if (addr && typeof addr === 'object' && typeof addr.port === 'number' && addr.port > 0) {
+        return addr.port;
+      }
+    }
+    return options?.httpsPort ?? config.server.httpsPort;
+  };
 
   if (!getConfiguredLocalSecret()) {
     logger.warn(
@@ -277,6 +322,15 @@ export function createApp(
   };
 
   // ── Minimal unauthenticated endpoints ────────────────────────────────────
+
+  // Reject Android device Bearer tokens anywhere on the HTTP listener
+  app.use((req: Request, res: Response, next) => {
+    if (extractBearerToken(req.headers) !== null) {
+      res.status(401).json({ error: 'Device tokens require the HTTPS listener' });
+      return;
+    }
+    next();
+  });
 
   // Health check — minimal body for readiness probes
   app.get('/api/health', (_req: Request, res: Response) => {
@@ -479,9 +533,85 @@ export function createApp(
       res.status(404).json({ error: 'Pending request not found or expired' });
       return;
     }
+    if (outcome.androidPaired?.replacedDeviceId) {
+      const prevId = outcome.androidPaired.replacedDeviceId;
+      for (const sockId of getDeviceSockets(prevId)) {
+        const sock = findConnectedSocket(io, sockId);
+        if (sock) {
+          const payload: SessionExpiredEvent = {
+            reason: 'forgotten',
+            message: 'Device re-paired on Mac.',
+          };
+          sock.leave(AUTH_PHONES_ROOM);
+          sock.emit('session:expired', payload);
+          setTimeout(() => sock.disconnect(true), 25);
+        }
+        removeDeviceBySocket(sockId);
+      }
+      emitToRooms(io, RENDERER_ROOM, 'server:connections', {
+        count: getDeviceCount(),
+        devices: listDevices(),
+      });
+    }
+    if (outcome.request.kind === 'android_pair') {
+      emitToRooms(io, RENDERER_ROOM, 'devices:trusted', {
+        devices: listTrustedDevices((devId) => getDeviceSockets(devId).length > 0),
+        tlsKeyLostWarning: Boolean(options?.tlsIdentity?.keyLostWarning),
+      });
+    }
     emitToRooms(io, RENDERER_ROOM, 'device:pending:resolved', {
       id: outcome.request.id,
       status: 'approved',
+    });
+    res.json({ ok: true });
+  });
+
+  // Trusted paired Android apps — Mac only
+  app.get('/api/devices/trusted', (req: Request, res: Response) => {
+    if (!requireLocalAdmin(req, res)) {
+      return;
+    }
+    res.json({
+      devices: listTrustedDevices((devId) => getDeviceSockets(devId).length > 0),
+      tlsKeyLostWarning: Boolean(options?.tlsIdentity?.keyLostWarning),
+    });
+  });
+
+  // Forget a paired Android app — revokes persisted token hash & drops sockets immediately (Mac only)
+  app.delete('/api/devices/trusted/:id', (req: Request, res: Response) => {
+    if (!requireLocalAdmin(req, res)) {
+      return;
+    }
+    const id = readRouteParam(req.params['id']);
+    if (!getTrustedDevice(id)) {
+      res.status(404).json({ error: 'Trusted device not found' });
+      return;
+    }
+
+    const sockIds = getDeviceSockets(id);
+    forgetTrustedDevice(id);
+
+    const payload: SessionExpiredEvent = {
+      reason: 'forgotten',
+      message: 'Device removed on Mac. Pair again to reconnect.',
+    };
+    for (const sockId of sockIds) {
+      const sock = findConnectedSocket(io, sockId);
+      if (sock) {
+        sock.leave(AUTH_PHONES_ROOM);
+        sock.emit('session:expired', payload);
+        setTimeout(() => sock.disconnect(true), 25);
+      }
+      removeDeviceBySocket(sockId);
+    }
+
+    emitToRooms(io, RENDERER_ROOM, 'server:connections', {
+      count: getDeviceCount(),
+      devices: listDevices(),
+    });
+    emitToRooms(io, RENDERER_ROOM, 'devices:trusted', {
+      devices: listTrustedDevices((devId) => getDeviceSockets(devId).length > 0),
+      tlsKeyLostWarning: Boolean(options?.tlsIdentity?.keyLostWarning),
     });
     res.json({ ok: true });
   });
@@ -546,7 +676,7 @@ export function createApp(
     const sockIds = getDeviceSockets(id);
     let sourceIp: string | undefined;
     for (const sockId of sockIds) {
-      const sock = io.sockets.sockets.get(sockId);
+      const sock = findConnectedSocket(io, sockId);
       if (sock) {
         sourceIp =
           sourceIp ??
@@ -590,7 +720,7 @@ export function createApp(
     };
 
     for (const sockId of sockIds) {
-      const sock = io.sockets.sockets.get(sockId);
+      const sock = findConnectedSocket(io, sockId);
       if (sock) {
         sock.leave(AUTH_PHONES_ROOM);
         sock.emit('session:expired', payload);
@@ -665,6 +795,45 @@ export function createApp(
     res.json(qr);
   });
 
+  // Android HTTPS metadata & TLS key-loss warning — Mac only
+  app.get('/api/admin/android/info', (req: Request, res: Response) => {
+    if (!requireLocalAdmin(req, res)) {
+      return;
+    }
+    res.json({
+      httpsPort: getActiveHttpsPort(),
+      serverId: options?.tlsIdentity?.serverId ?? '',
+      fingerprintDisplay: options?.tlsIdentity?.fingerprint.display ?? '',
+      fingerprintBase64Url: options?.tlsIdentity?.fingerprint.base64url ?? '',
+      keyLostWarning: Boolean(options?.tlsIdentity?.keyLostWarning),
+    });
+  });
+
+  // Mint single-use 90s Android pairing token — Mac V2 only
+  app.post('/api/admin/android/pair-qr', (req: Request, res: Response) => {
+    if (!requireLocalAdmin(req, res)) {
+      return;
+    }
+    if (activeUiVersion === 'v1') {
+      res.status(409).json({ error: 'Switch to V2 Clean UI to pair an Android app' });
+      return;
+    }
+    const tlsId = options?.tlsIdentity;
+    if (!tlsId) {
+      res.status(503).json({ error: 'Android HTTPS listener is not initialized' });
+      return;
+    }
+    const minted = mintPairingToken(nowFn());
+    res.json({
+      token: minted.token,
+      expiresAt: minted.expiresAt,
+      httpsPort: getActiveHttpsPort(),
+      serverId: tlsId.serverId,
+      fingerprintDisplay: tlsId.fingerprint.display,
+      fingerprintBase64Url: tlsId.fingerprint.base64url,
+    });
+  });
+
   // Graceful shutdown — Mac only
   app.post('/api/shutdown', (req: Request, res: Response) => {
     if (!requireLocalAdmin(req, res)) {
@@ -672,8 +841,9 @@ export function createApp(
     }
     res.json({ ok: true });
     logger.info('Shutdown requested — stopping server gracefully');
-    io.emit('server:stopping', {});
+    broadcastAllSockets(io, 'server:stopping', {});
     setTimeout(() => {
+      options?.httpsServer?.close();
       httpServer.close(() => {
         logger.info('HTTP server closed');
         process.exit(0);
@@ -687,7 +857,6 @@ export function createApp(
   const uploadPageV2Path = join(serverDir, 'browser-ui', 'v2.html');
   const authPagePath = join(serverDir, 'browser-ui', 'auth.html');
   const pendingPagePath = join(serverDir, 'browser-ui', 'pending.html');
-  let activeUiVersion: 'v1' | 'v2' = process.env['UI_VERSION'] === 'v1' ? 'v1' : 'v2';
 
   app.get('/api/admin/ui-version', (req: Request, res: Response) => {
     if (!requireLocalAdmin(req, res)) {
@@ -908,6 +1077,13 @@ export function attachSocketHandlers(
     const now = nowFn();
     const clientType = socket.handshake.query['type'] as string | undefined;
 
+    // Reject Android Bearer tokens unconditionally on the HTTP Socket.IO listener
+    if (extractBearerToken(socket.handshake.headers) !== null) {
+      logger.warn(`Socket rejected (Bearer token on HTTP): ${socket.id}`);
+      next(new Error('Unauthorized'));
+      return;
+    }
+
     // Electron renderer requires both loopback IP AND valid per-launch secret
     if (clientType === 'renderer') {
       const providedToken = (socket.handshake.auth as { token?: unknown } | undefined)?.['token'];
@@ -981,7 +1157,7 @@ export function attachSocketHandlers(
       if (isAuthenticated) {
         const ua = socket.handshake.headers['user-agent'];
         const existingDeviceId = getSessionDeviceId(sessionToken, now);
-        registerDevice(socket.id, ua, existingDeviceId);
+        registerDevice(socket.id, ua, existingDeviceId, { clientType: 'browser' });
         void socket.join(AUTH_PHONES_ROOM);
         emitToRooms(io, RENDERER_ROOM, 'server:connections', {
           count: getDeviceCount(),
@@ -1036,12 +1212,360 @@ export function attachSocketHandlers(
   });
 }
 
+const INSTALL_ID_RE = /^[a-zA-Z0-9_-]{8,128}$/;
+
+function sanitizeAndroidDeviceName(raw: unknown): string {
+  if (typeof raw !== 'string') return 'Android app';
+  const cleaned = Array.from(raw.normalize('NFC'))
+    .filter((ch) => {
+      const code = ch.charCodeAt(0);
+      if (code < 0x20 || code === 0x7f) return false;
+      if ((code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069)) return false;
+      return code !== 0x200e && code !== 0x200f;
+    })
+    .join('')
+    .trim()
+    .slice(0, 80);
+  return cleaned || 'Android app';
+}
+
+/**
+ * Dedicated HTTPS Express app for paired native Android clients.
+ * - Unauthenticated endpoints strictly limited to: GET /api/health, POST /api/pair, POST /api/pair/status.
+ * - All other routes require a valid persisted `Authorization: Bearer <deviceToken>` validated via SHA-256 + timingSafeEqual.
+ * - Rejects browser cookies, browser PIN/QR routes, HTML pages, and localhost/admin routes.
+ */
+export function createAndroidApp(
+  io: SocketIOServer,
+  httpsServer: HttpsServer,
+  options?: ServerOptions
+): Express {
+  const androidApp = express();
+  const nowFn = options?.now ?? (() => Date.now());
+  const requireAndroidBearer = createRequireAndroidBearer(nowFn);
+
+  androidApp.use(express.json());
+  androidApp.use(express.urlencoded({ extended: true }));
+
+  androidApp.use((req: Request, res: Response, next) => {
+    markHttpsRequest(req);
+    applyBaselineSecurityHeaders(res);
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Cache-Control', 'no-store');
+    if (
+      !applyHostAndOriginGuard(
+        req,
+        res,
+        getServerExpectedPort(httpsServer),
+        'GET, POST, OPTIONS',
+        options?.getClientAddress
+      )
+    ) {
+      return;
+    }
+    next();
+  });
+
+  const emitExpiredPending = (now: number) => {
+    const expired = prunePendingRequests(now);
+    for (const reqItem of expired) {
+      emitToRooms(io, RENDERER_ROOM, 'device:pending:resolved', {
+        id: reqItem.id,
+        status: 'expired',
+      });
+    }
+  };
+
+  // Unauthenticated endpoint #1: minimal health probe
+  androidApp.get('/api/health', (_req: Request, res: Response) => {
+    res.json({ status: 'ok' });
+  });
+
+  // Unauthenticated endpoint #2: single-use pairing token redemption -> mandatory Mac approval
+  androidApp.post('/api/pair', (req: Request, res: Response) => {
+    const now = nowFn();
+    emitExpiredPending(now);
+
+    if (hasHttpCredentialsOnHttps(req.headers) || extractBearerToken(req.headers) !== null) {
+      res.status(401).json({ error: 'Unauthorized' });
+      return;
+    }
+
+    const sourceIp = resolveClientAddress(req, options?.getClientAddress);
+    const limit = checkAuthRateLimit(sourceIp, now);
+    if (!limit.allowed) {
+      res.setHeader('Retry-After', String(limit.retryAfterSec));
+      res.status(429).json({
+        error: `Too many attempts — try again in ${limit.retryAfterSec}s`,
+        retryAfter: limit.retryAfterSec,
+      });
+      return;
+    }
+
+    const body = (req.body ?? {}) as { token?: unknown; deviceName?: unknown; installId?: unknown };
+    if (typeof body.installId !== 'string' || !INSTALL_ID_RE.test(body.installId)) {
+      res.status(400).json({ error: 'Valid installId is required' });
+      return;
+    }
+
+    if (typeof body.token !== 'string' || !body.token || !consumePairingToken(body.token, now)) {
+      const outcome = recordAuthFailure(sourceIp, now);
+      if (outcome.pinRotated) {
+        emitToRooms(io, RENDERER_ROOM, 'session:pin-changed', { reason: 'brute_force' });
+      }
+      if (outcome.globalLockedOut && outcome.retryAfterSec) {
+        res.setHeader('Retry-After', String(outcome.retryAfterSec));
+        res.status(429).json({
+          error: `Too many attempts — try again in ${outcome.retryAfterSec}s`,
+          retryAfter: outcome.retryAfterSec,
+        });
+        return;
+      }
+      res.status(401).json({ error: 'Invalid or expired pairing token' });
+      return;
+    }
+
+    resetAuthFailures(sourceIp);
+
+    if (isBlockedPairClient(body.installId, sourceIp)) {
+      res.status(403).json({ error: 'Forbidden' });
+      return;
+    }
+
+    const deviceName = sanitizeAndroidDeviceName(body.deviceName);
+    const pending = createPendingApprovalRequest({
+      kind: 'android_pair',
+      deviceId: body.installId,
+      installId: body.installId,
+      deviceName,
+      sourceIp: normalizeSourceKey(sourceIp),
+      now,
+    });
+    if (!pending.ok) {
+      res.setHeader('Retry-After', String(pending.retryAfterSec));
+      res.status(429).json({
+        error:
+          pending.code === 'TOO_MANY_PENDING'
+            ? 'Too many devices waiting for approval — try again shortly'
+            : `Please wait ${pending.retryAfterSec}s before trying again`,
+        retryAfter: pending.retryAfterSec,
+      });
+      return;
+    }
+
+    emitToRooms(io, RENDERER_ROOM, 'device:pending', toPublicPendingRequest(pending.request));
+    res.status(202).json({
+      status: 'pending',
+      pollToken: pending.request.pollToken,
+      expiresAt: new Date(pending.request.expiresAtMs).toISOString(),
+    });
+  });
+
+  // Unauthenticated endpoint #3: pairing approval poll -> single delivery of 32-byte deviceToken
+  androidApp.post('/api/pair/status', (req: Request, res: Response) => {
+    const now = nowFn();
+    emitExpiredPending(now);
+
+    if (hasHttpCredentialsOnHttps(req.headers)) {
+      res.status(401).json({ error: 'Unauthorized' });
+      return;
+    }
+
+    const body = (req.body ?? {}) as { pollToken?: unknown };
+    const pollToken =
+      extractBearerToken(req.headers) ??
+      (typeof body.pollToken === 'string' ? body.pollToken : null);
+    if (!pollToken) {
+      res.status(401).json({ error: 'Unauthorized' });
+      return;
+    }
+
+    const rec = getPendingRequestByPollToken(pollToken, now);
+    if (!rec || rec.kind !== 'android_pair') {
+      res.status(401).json({ status: 'expired', error: 'Pairing request expired or not found' });
+      return;
+    }
+
+    if (rec.status === 'approved') {
+      const handover = consumeAndroidPairHandover(rec);
+      if (!handover) {
+        res.status(401).json({ status: 'expired', error: 'Pairing token already collected' });
+        return;
+      }
+      emitToRooms(io, RENDERER_ROOM, 'devices:trusted', {
+        devices: listTrustedDevices((id) => getDeviceSockets(id).length > 0),
+        tlsKeyLostWarning: Boolean(options?.tlsIdentity?.keyLostWarning),
+      });
+      res.json({
+        status: 'approved',
+        deviceId: handover.deviceId,
+        deviceToken: handover.deviceToken,
+      });
+      return;
+    }
+
+    if (rec.status === 'denied' || rec.status === 'expired' || rec.status === 'cancelled') {
+      res.json({ status: rec.status });
+      return;
+    }
+
+    res.json({
+      status: 'pending',
+      expiresAt: new Date(rec.expiresAtMs).toISOString(),
+    });
+  });
+
+  // All remaining HTTPS endpoints strictly require a valid persisted Android Bearer token
+  androidApp.use('/api', (req: Request, res: Response, next) => {
+    if (req.path === '/health' || req.path === '/pair' || req.path === '/pair/status') {
+      return next();
+    }
+    requireAndroidBearer(req, res, next);
+  });
+
+  androidApp.get('/api/status', (_req: Request, res: Response) => {
+    res.json({
+      status: 'running',
+      port: getServerExpectedPort(httpsServer),
+      version: getAppVersion(),
+    });
+  });
+
+  androidApp.use('/api', createUploadRouter(io, { ...options?.uploadOptions, now: nowFn }));
+  androidApp.use('/api', createFilesRouter(io));
+  androidApp.use('/api', createInfoRouter());
+  androidApp.use('/api', createPushRouter(io, { now: nowFn }));
+  androidApp.use('/api', createMessagesRouter(io, { now: nowFn }));
+
+  androidApp.use((_req: Request, res: Response) => {
+    res.status(404).json({ error: 'Not found' });
+  });
+
+  return androidApp;
+}
+
+/**
+ * Attach Socket.IO auth middleware and handlers to the HTTPS Android Socket.IO server.
+ */
+export function attachAndroidSocketHandlers(
+  httpsIo: SocketIOServer,
+  httpIo: SocketIOServer,
+  httpsServer: HttpsServer,
+  options?: ServerOptions
+): void {
+  const nowFn = options?.now ?? (() => Date.now());
+  registerPeerSocketServer(httpIo, httpsIo);
+
+  if (httpsIo.engine && typeof httpsIo.engine.use === 'function') {
+    httpsIo.engine.use((req: IncomingMessage, res: Response, next: () => void) => {
+      markHttpsRequest(req);
+      applyBaselineSecurityHeaders(res);
+      if (
+        !applyHostAndOriginGuard(
+          req,
+          res,
+          getServerExpectedPort(httpsServer),
+          'GET, POST, OPTIONS',
+          options?.getClientAddress
+        )
+      ) {
+        return;
+      }
+      next();
+    });
+  }
+
+  const socketIdentities = new WeakMap<object, TrustedDeviceRecord>();
+
+  httpsIo.use((socket, next) => {
+    const clientType = socket.handshake.query['type'] as string | undefined;
+    if (clientType === 'renderer') {
+      next(new Error('Unauthorized'));
+      return;
+    }
+    if (hasHttpCredentialsOnHttps(socket.handshake.headers)) {
+      next(new Error('Unauthorized'));
+      return;
+    }
+    const authToken = (socket.handshake.auth as { token?: unknown } | undefined)?.['token'];
+    const rawToken =
+      typeof authToken === 'string' && authToken.length > 0
+        ? authToken
+        : extractBearerToken(socket.handshake.headers);
+
+    const verified = verifyTrustedDeviceToken(rawToken);
+    if (!verified) {
+      logger.warn(`Android WSS rejected (invalid/revoked Bearer): ${socket.id}`);
+      next(new Error('Unauthorized'));
+      return;
+    }
+
+    touchTrustedDeviceLastSeen(verified.id, nowFn());
+    socketIdentities.set(socket, verified);
+    next();
+  });
+
+  httpsIo.on('connection', async (socket) => {
+    const rec = socketIdentities.get(socket);
+    if (!rec) {
+      socket.disconnect(true);
+      return;
+    }
+
+    registerDevice(socket.id, undefined, rec.id, {
+      clientType: 'android',
+      displayName: rec.name,
+    });
+    await socket.join(AUTH_PHONES_ROOM);
+
+    emitToRooms(httpIo, RENDERER_ROOM, 'server:connections', {
+      count: getDeviceCount(),
+      devices: listDevices(),
+    });
+    emitToRooms(httpIo, RENDERER_ROOM, 'devices:trusted', {
+      devices: listTrustedDevices((id) => getDeviceSockets(id).length > 0),
+      tlsKeyLostWarning: Boolean(options?.tlsIdentity?.keyLostWarning),
+    });
+    logger.info(`Android app connected: ${rec.name} (${rec.id}, count=${getDeviceCount()})`);
+
+    socket.on('disconnect', () => {
+      removeDeviceBySocket(socket.id);
+      emitToRooms(httpIo, RENDERER_ROOM, 'server:connections', {
+        count: getDeviceCount(),
+        devices: listDevices(),
+      });
+      emitToRooms(httpIo, RENDERER_ROOM, 'devices:trusted', {
+        devices: listTrustedDevices((id) => getDeviceSockets(id).length > 0),
+        tlsKeyLostWarning: Boolean(options?.tlsIdentity?.keyLostWarning),
+      });
+      logger.info(`Android app disconnected: ${socket.id}`);
+    });
+  });
+}
+
 export async function startServer(options?: ServerOptions): Promise<{
   server: ReturnType<typeof createServer>;
+  httpsServer: HttpsServer;
   io: SocketIOServer;
+  httpsIo: SocketIOServer;
   port: number;
+  httpsPort: number;
+  tlsIdentity: TlsIdentity;
+  close: () => Promise<void>;
 }> {
+  const dataDir = options?.dataDir ?? resolveDropLanDataDir();
+  initTrustedDeviceStore(dataDir);
+
+  const tlsIdentity =
+    options?.tlsIdentity ??
+    (await loadOrCreateTlsIdentity({
+      tlsDir: join(dataDir, 'tls'),
+      hadTrustedDevices: hasAnyTrustedDevices(),
+      now: options?.now,
+    }));
+
   let handler: express.Express | null = null;
+  let androidHandler: express.Express | null = null;
 
   const server = createServer((req, res) => {
     if (handler) {
@@ -1056,33 +1580,103 @@ export async function startServer(options?: ServerOptions): Promise<{
   server.keepAliveTimeout = 65_000;
   server.headersTimeout = 66_000;
 
+  const httpsServer = createHttpsServer(
+    { key: tlsIdentity.keyPem, cert: tlsIdentity.certPem },
+    (req, res) => {
+      if (androidHandler) {
+        androidHandler(req, res);
+      } else {
+        res.writeHead(503);
+        res.end('Starting…');
+      }
+    }
+  );
+  httpsServer.requestTimeout = 0;
+  httpsServer.timeout = 0;
+  httpsServer.keepAliveTimeout = 65_000;
+  httpsServer.headersTimeout = 66_000;
+
   const io = new SocketIOServer(server, {
     maxHttpBufferSize: SOCKET_MAX_HTTP_BUFFER_BYTES,
     allowRequest: createSocketAllowRequest(server, options),
   });
 
-  const app = createApp(io, server, options);
-  handler = app;
-  attachSocketHandlers(io, server, options);
+  const httpsIo = new SocketIOServer(httpsServer, {
+    maxHttpBufferSize: SOCKET_MAX_HTTP_BUFFER_BYTES,
+    allowRequest: createSocketAllowRequest(httpsServer, options),
+  });
 
-  return new Promise((resolve, reject) => {
+  const resolvedOpts: ServerOptions = {
+    ...options,
+    dataDir,
+    httpsServer,
+    httpsPort: options?.httpsPort ?? config.server.httpsPort,
+    tlsIdentity,
+  };
+
+  handler = createApp(io, server, resolvedOpts);
+  attachSocketHandlers(io, server, resolvedOpts);
+
+  androidHandler = createAndroidApp(io, httpsServer, resolvedOpts);
+  attachAndroidSocketHandlers(httpsIo, io, httpsServer, resolvedOpts);
+
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
     server.listen(config.server.port, '0.0.0.0', () => {
-      const port = (server.address() as { port: number }).port;
-      logger.info(`Server listening on port ${port}`);
-      // Only log the PIN in explicit local dev runs — never in packaged/production builds
-      if (process.env['VITE_DEV_SERVER_URL'] || process.env['NODE_ENV'] === 'development') {
-        logger.info(`Session PIN: ${getSessionCode()}`);
-      }
-
-      const bonjour = new Bonjour();
-      bonjour.publish({ name: 'DropLAN', type: 'droplan', protocol: 'tcp', port });
-
-      resolve({ server, io, port });
-    });
-
-    server.on('error', (error) => {
-      logger.error('Server error:', error);
-      reject(error);
+      server.off('error', reject);
+      resolve();
     });
   });
+
+  const port = (server.address() as { port: number }).port;
+  logger.info(`Server listening on port ${port}`);
+
+  try {
+    await new Promise<void>((resolve, reject) => {
+      httpsServer.once('error', reject);
+      httpsServer.listen(resolvedOpts.httpsPort ?? config.server.httpsPort, '0.0.0.0', () => {
+        httpsServer.off('error', reject);
+        resolve();
+      });
+    });
+  } catch (err) {
+    server.close();
+    throw err;
+  }
+
+  const httpsPort = (httpsServer.address() as { port: number }).port;
+  logger.info(`Android HTTPS listener on port ${httpsPort} (${tlsIdentity.fingerprint.display})`);
+
+  // Only log the PIN in explicit local dev runs — never in packaged/production builds
+  if (process.env['VITE_DEV_SERVER_URL'] || process.env['NODE_ENV'] === 'development') {
+    logger.info(`Session PIN: ${getSessionCode()}`);
+  }
+
+  const bonjour = new Bonjour();
+  bonjour.publish({
+    name: 'DropLAN',
+    type: 'droplan',
+    protocol: 'tcp',
+    port,
+    txt: {
+      httpsPort: String(httpsPort),
+      serverId: tlsIdentity.serverId,
+      v: '2',
+    },
+  });
+
+  const close = async () => {
+    try {
+      bonjour.unpublishAll?.(() => {});
+      bonjour.destroy();
+    } catch {
+      /* ignore */
+    }
+    await new Promise<void>((resolve) => io.close(() => resolve()));
+    await new Promise<void>((resolve) => httpsIo.close(() => resolve()));
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await new Promise<void>((resolve) => httpsServer.close(() => resolve()));
+  };
+
+  return { server, httpsServer, io, httpsIo, port, httpsPort, tlsIdentity, close };
 }

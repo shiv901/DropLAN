@@ -15,6 +15,7 @@ const ALLOWED_INVOKE_CHANNELS: Set<keyof IpcInvokeChannels> = new Set([
   'app:openDevTools',
   'app:getServerInfo',
   'app:refreshQr',
+  'app:mintAndroidPairQr',
   'app:focusWindow',
   'app:getLocalSecret',
   'app:openFile',

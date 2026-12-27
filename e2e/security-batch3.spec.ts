@@ -51,12 +51,14 @@ test.describe('Security Batch 3 E2E (F-04, F-05, F-09, F-11)', () => {
 
     try {
       const port = await allocateFreePort();
+      const httpsPort = await allocateFreePort();
       electronApp = await electron.launch({
         executablePath: electronExecutablePath,
         args: [join(process.cwd(), 'dist', 'electron', 'main.js')],
         env: {
           ...cleanEnv,
           SERVER_PORT: String(port),
+          HTTPS_PORT: String(httpsPort),
           DROPLAN_USER_DATA: userDataDir,
           DROPLAN_LOCAL_SECRET: localSecret,
         },
@@ -129,15 +131,19 @@ test.describe('Security Batch 3 E2E (F-04, F-05, F-09, F-11)', () => {
       await phonePage.goto(`${baseUrl}/?c=${pin}`);
       await expect(phonePage.locator('#pinRow')).toBeVisible();
 
+      // Empty devices prompt is visible before any pending request
+      await expect(win.getByText('No phones connected')).toBeVisible();
+
       const qrToken = await mintQrToken(baseUrl, localSecret);
       await phonePage.goto(`${baseUrl}/?q=${encodeURIComponent(qrToken)}`);
 
       // Lands on pending.html until Mac clicks Allow
       await expect(phonePage.getByText('Waiting for approval on your Mac')).toBeVisible();
 
-      // Mac sidebar displays approval request with Allow / Deny / Block
+      // Mac sidebar displays approval request with Allow / Deny / Block and hides empty devices state
       const approvalCard = win.locator('.v2-approval-card').first();
       await expect(approvalCard).toBeVisible();
+      await expect(win.getByText('No phones connected')).toHaveCount(0);
       await expect(approvalCard).toContainText('iPhone, Safari');
       await expect(approvalCard).toContainText('127.0.0.1');
 
@@ -153,13 +159,14 @@ test.describe('Security Batch 3 E2E (F-04, F-05, F-09, F-11)', () => {
       await expect(phonePage.locator('#host-label')).toContainText('Connected to');
       await expect(approvalCard).toBeHidden();
 
-      // Mac clicks Disconnect on the connected device -> phone transitions to Session expired
+      // Mac clicks Disconnect on the connected device -> phone transitions to Session expired (seen device stays dimmed in sidebar)
       const discBtn = win.getByRole('button', { name: /^Disconnect / }).first();
       await expect(discBtn).toBeVisible();
       await discBtn.click();
       await expect(phonePage.locator('#conn-text')).toHaveText('Session expired', {
         timeout: 10_000,
       });
+      await expect(win.locator('.v2-device-row--offline')).toContainText('iPhone · Browser');
 
       await phoneCtx.close();
 
@@ -181,6 +188,7 @@ test.describe('Security Batch 3 E2E (F-04, F-05, F-09, F-11)', () => {
       electronApp = null;
 
       const port2 = await allocateFreePort();
+      const httpsPort2 = await allocateFreePort();
       const localSecret2 = randomBytes(32).toString('hex');
       electronApp = await electron.launch({
         executablePath: electronExecutablePath,
@@ -188,6 +196,7 @@ test.describe('Security Batch 3 E2E (F-04, F-05, F-09, F-11)', () => {
         env: {
           ...cleanEnv,
           SERVER_PORT: String(port2),
+          HTTPS_PORT: String(httpsPort2),
           DROPLAN_USER_DATA: userDataDir,
           DROPLAN_LOCAL_SECRET: localSecret2,
         },

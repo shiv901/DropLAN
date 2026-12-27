@@ -13,6 +13,20 @@ import type { Request, Response } from 'express';
 
 export const LOCAL_SECRET_HEADER = 'x-droplan-token';
 
+const httpsRequestSet = new WeakSet<IncomingMessage>();
+
+/** Explicitly tag requests arriving on the Android HTTPS listener. */
+export function markHttpsRequest(req: IncomingMessage): void {
+  httpsRequestSet.add(req);
+}
+
+/** True if the request arrived on the HTTPS listener or over a TLS socket. */
+export function isHttpsRequest(req: IncomingMessage | undefined): boolean {
+  if (!req) return false;
+  if (httpsRequestSet.has(req)) return true;
+  return Boolean((req.socket as { encrypted?: boolean } | undefined)?.encrypted);
+}
+
 /** Returns true only when the socket peer IP is a loopback address. */
 export function isLocalhost(ip: string | undefined): boolean {
   return ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
@@ -47,17 +61,18 @@ export function extractLocalSecret(headers: IncomingMessage['headers'] | undefin
   return typeof raw === 'string' ? raw : '';
 }
 
-/** True strictly when request arrived over loopback AND carries the valid per-launch secret. */
+/** True strictly when request arrived over loopback HTTP (never HTTPS) AND carries the valid per-launch secret. */
 export function isAuthorizedLocalRequest(req: Request): boolean {
+  if (isHttpsRequest(req)) return false;
   return isLocalhost(req.ip) && isValidLocalSecret(extractLocalSecret(req.headers));
 }
 
 /**
  * Enforce Mac-only admin access on a route.
- * Sends generic 403 off-loopback, generic 401 on loopback without a valid per-launch secret.
+ * Blocked unconditionally on HTTPS (`403`), off-loopback (`403`), or without valid per-launch secret (`401`).
  */
 export function requireLocalAdmin(req: Request, res: Response): boolean {
-  if (!isLocalhost(req.ip)) {
+  if (isHttpsRequest(req) || !isLocalhost(req.ip)) {
     res.status(403).json({ error: 'Forbidden' });
     return false;
   }

@@ -8,6 +8,7 @@ import { join, dirname } from 'path';
 import { tmpdir } from 'os';
 import { fileURLToPath } from 'url';
 import { runInNewContext } from 'vm';
+import type { Server as HttpsServer } from 'https';
 import type { Express } from 'express';
 import type { Server as SocketIOServer } from 'socket.io';
 
@@ -1608,5 +1609,354 @@ describe('Security Batch 3 Integration (F-04, F-05, F-09, F-11)', () => {
       },
     });
     expect(overUp.status).toBe(429);
+  });
+});
+
+describe('Android HTTPS listener & strict credential separation', () => {
+  let httpApp: Express;
+  let androidApp: Express;
+  let dir: string;
+  let dataDir: string;
+  let localSecret: string;
+
+  beforeAll(async () => {
+    dir = mkdtempSync(join(tmpdir(), 'droplan-android-dl-'));
+    dataDir = mkdtempSync(join(tmpdir(), 'droplan-android-data-'));
+    process.env['DOWNLOAD_FOLDER'] = dir;
+    localSecret = randomBytes(32).toString('hex');
+    process.env['DROPLAN_LOCAL_SECRET'] = localSecret;
+
+    const { createApp, createAndroidApp } = await import('./server.js');
+    const {
+      setRequireApproval,
+      clearAuthRateLimits,
+      resetApprovalAndSessionState,
+      rotateSessionPin,
+    } = await import('./session.js');
+    const { setUploadDir } = await import('./routes/upload.js');
+    const { clearMessages } = await import('./store/messageStore.js');
+    const { initTrustedDeviceStore } = await import('./store/trustedDeviceStore.js');
+    const { loadOrCreateTlsIdentity } = await import('./security/tlsCert.js');
+    const { registerPeerSocketServer } = await import('./utils/socketRooms.js');
+    const { listDevices, removeDeviceBySocket } = await import('./store/deviceStore.js');
+
+    setUploadDir(dir);
+    clearMessages();
+    clearAuthRateLimits();
+    resetApprovalAndSessionState();
+    for (const dev of listDevices()) {
+      removeDeviceBySocket(dev.socketId);
+    }
+    rotateSessionPin();
+    setRequireApproval(false); // Browser approval OFF must NOT bypass Android pairing approval!
+    initTrustedDeviceStore(dataDir);
+    const tlsIdentity = await loadOrCreateTlsIdentity({
+      tlsDir: dataDir,
+      hadTrustedDevices: false,
+    });
+
+    const noopIo = {
+      to: () => ({ emit: () => {} }),
+      emit: () => {},
+      sockets: { sockets: new Map() },
+    } as unknown as SocketIOServer;
+    const noopPeerIo = {
+      to: () => ({ emit: () => {} }),
+      emit: () => {},
+      sockets: { sockets: new Map() },
+    } as unknown as SocketIOServer;
+    registerPeerSocketServer(noopIo, noopPeerIo);
+
+    const mockHttpsServer = {
+      address: () => ({ port: 3443, family: 'IPv4', address: '0.0.0.0' }),
+    } as unknown as HttpsServer;
+
+    httpApp = createApp(noopIo, {} as HttpServer, { tlsIdentity, httpsPort: 3443 });
+    androidApp = createAndroidApp(noopIo, mockHttpsServer, { tlsIdentity, httpsPort: 3443 });
+  });
+
+  afterAll(async () => {
+    const { setRequireApproval, clearAuthRateLimits, resetApprovalAndSessionState } =
+      await import('./session.js');
+    const { resetTrustedDeviceStoreForTests } = await import('./store/trustedDeviceStore.js');
+    const { listDevices, removeDeviceBySocket } = await import('./store/deviceStore.js');
+    clearAuthRateLimits();
+    resetApprovalAndSessionState();
+    resetTrustedDeviceStoreForTests();
+    for (const dev of listDevices()) {
+      removeDeviceBySocket(dev.socketId);
+    }
+    setRequireApproval(true);
+    delete process.env['DROPLAN_LOCAL_SECRET'];
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  it('keeps HTTPS vs HTTP credentials isolated, requires approval for pairing, delivers Bearer token once, and cuts off on Forget', async () => {
+    const { createSession, getSessionCode } = await import('./session.js');
+    const { getDevice, listDevices, registerDevice } = await import('./store/deviceStore.js');
+
+    // 1. On HTTPS, ONLY /api/health, /api/pair, /api/pair/status work without Bearer token
+    expect(
+      (
+        await callApp(androidApp, {
+          method: 'GET',
+          url: '/api/health',
+          remoteIp: '192.168.1.50',
+          headers: { host: '192.168.1.10:3443' },
+        })
+      ).status
+    ).toBe(200);
+
+    for (const restrictedPath of ['/api/status', '/api/info', '/api/files', '/api/messages']) {
+      const r = await callApp(androidApp, {
+        method: 'GET',
+        url: restrictedPath,
+        remoteIp: '192.168.1.50',
+        headers: { host: '192.168.1.10:3443' },
+      });
+      expect(r.status).toBe(401);
+    }
+
+    // Host header validation still enforces HTTPS port / LAN host on HTTPS listener
+    const badHost = await callApp(androidApp, {
+      method: 'GET',
+      url: '/api/health',
+      remoteIp: '192.168.1.50',
+      headers: { host: 'evil.example:3443' },
+    });
+    expect(badHost.status).toBe(421);
+
+    // Browser cookies, local secret, and admin routes are REJECTED on HTTPS even from 127.0.0.1
+    const browserToken = createSession('browser-dev-1', 'approved');
+    registerDevice('sock-b1', 'Mozilla/5.0 Android Chrome', 'browser-dev-1', {
+      clientType: 'browser',
+      displayName: 'Pixel 8',
+    });
+
+    const cookieOnHttps = await callApp(androidApp, {
+      method: 'GET',
+      url: '/api/files',
+      remoteIp: '192.168.1.50',
+      headers: {
+        host: '192.168.1.10:3443',
+        Cookie: `droplan_sess=${browserToken}`,
+      },
+    });
+    expect(cookieOnHttps.status).toBe(401);
+
+    const adminOnHttps = await callApp(androidApp, {
+      method: 'GET',
+      url: '/api/devices/trusted',
+      remoteIp: '127.0.0.1',
+      headers: {
+        host: '127.0.0.1:3443',
+        'x-droplan-token': localSecret,
+      },
+    });
+    expect(adminOnHttps.status).toBe(401);
+
+    const pinAuthOnHttps = await callApp(androidApp, {
+      method: 'POST',
+      url: '/api/auth',
+      remoteIp: '192.168.1.50',
+      headers: { host: '192.168.1.10:3443', 'content-type': 'application/json' },
+      body: JSON.stringify({ code: getSessionCode() }),
+    });
+    expect(pinAuthOnHttps.status).toBe(401);
+
+    // 2. Mint single-use pairing QR token from local admin HTTP endpoint
+    const mintRes = await callApp(httpApp, {
+      method: 'POST',
+      url: '/api/admin/android/pair-qr',
+      remoteIp: '127.0.0.1',
+      headers: { 'x-droplan-token': localSecret },
+    });
+    expect(mintRes.status).toBe(200);
+    const minted = JSON.parse(mintRes.body) as {
+      token: string;
+      httpsPort: number;
+      fingerprintDisplay: string;
+      fingerprintBase64Url: string;
+    };
+    expect(minted.httpsPort).toBe(3443);
+    expect(minted.fingerprintDisplay).toMatch(/^sha256\//);
+
+    // 3. Submit pairing over HTTPS: always pending (202) even with browser requireApproval=false
+    const pairRes = await callApp(androidApp, {
+      method: 'POST',
+      url: '/api/pair',
+      remoteIp: '192.168.1.50',
+      headers: { host: '192.168.1.10:3443', 'content-type': 'application/json' },
+      body: JSON.stringify({
+        token: minted.token,
+        installId: 'pixel8-install-uuid-1',
+        deviceName: 'Pixel 8',
+      }),
+    });
+    expect(pairRes.status).toBe(202);
+    const pairBody = JSON.parse(pairRes.body) as { status: string; pollToken: string };
+    expect(pairBody.status).toBe('pending');
+    expect(pairBody.pollToken).toBeTruthy();
+
+    // Replay of pairing token fails immediately (401)
+    const replayPair = await callApp(androidApp, {
+      method: 'POST',
+      url: '/api/pair',
+      remoteIp: '192.168.1.50',
+      headers: { host: '192.168.1.10:3443', 'content-type': 'application/json' },
+      body: JSON.stringify({
+        token: minted.token,
+        installId: 'pixel8-install-uuid-2',
+        deviceName: 'Evil Clone',
+      }),
+    });
+    expect(replayPair.status).toBe(401);
+
+    // Poll before Mac approval -> still pending
+    const pollBefore = await callApp(androidApp, {
+      method: 'POST',
+      url: '/api/pair/status',
+      remoteIp: '192.168.1.50',
+      headers: { host: '192.168.1.10:3443', 'content-type': 'application/json' },
+      body: JSON.stringify({ pollToken: pairBody.pollToken }),
+    });
+    expect(JSON.parse(pollBefore.body).status).toBe('pending');
+
+    // Mac reads pending list & approves pairing via localhost admin route
+    const pendingListRes = await callApp(httpApp, {
+      method: 'GET',
+      url: '/api/devices/pending',
+      remoteIp: '127.0.0.1',
+      headers: { 'x-droplan-token': localSecret },
+    });
+    expect(pendingListRes.status).toBe(200);
+    const pendingList = JSON.parse(pendingListRes.body) as {
+      pending: Array<{ id: string; kind?: string }>;
+    };
+    const androidPending = pendingList.pending.find((p) => p.kind === 'android_pair');
+    expect(androidPending?.id).toBeTruthy();
+
+    const approveRes = await callApp(httpApp, {
+      method: 'POST',
+      url: `/api/devices/${androidPending!.id}/approve`,
+      remoteIp: '127.0.0.1',
+      headers: { 'x-droplan-token': localSecret },
+    });
+    expect(approveRes.status).toBe(200);
+
+    // Poll after approval returns deviceId + raw Bearer token ONCE
+    const pollApproved = await callApp(androidApp, {
+      method: 'POST',
+      url: '/api/pair/status',
+      remoteIp: '192.168.1.50',
+      headers: { host: '192.168.1.10:3443', 'content-type': 'application/json' },
+      body: JSON.stringify({ pollToken: pairBody.pollToken }),
+    });
+    expect(pollApproved.status).toBe(200);
+    const handover = JSON.parse(pollApproved.body) as {
+      status: string;
+      deviceId: string;
+      deviceToken: string;
+    };
+    expect(handover.status).toBe('approved');
+    expect(handover.deviceToken.length).toBeGreaterThanOrEqual(42);
+
+    // Second poll attempt cannot re-read token
+    const pollSecond = await callApp(androidApp, {
+      method: 'POST',
+      url: '/api/pair/status',
+      remoteIp: '192.168.1.50',
+      headers: { host: '192.168.1.10:3443', 'content-type': 'application/json' },
+      body: JSON.stringify({ pollToken: pairBody.pollToken }),
+    });
+    expect(JSON.parse(pollSecond.body).status).toBe('expired');
+
+    // 4. Bearer token works on HTTPS (/api/status, /api/info, /api/files) and is REJECTED on HTTP
+    const httpsFiles = await callApp(androidApp, {
+      method: 'GET',
+      url: '/api/files',
+      remoteIp: '192.168.1.50',
+      headers: {
+        host: '192.168.1.10:3443',
+        Authorization: `Bearer ${handover.deviceToken}`,
+      },
+    });
+    expect(httpsFiles.status).toBe(200);
+
+    const httpsInfo = await callApp(androidApp, {
+      method: 'GET',
+      url: '/api/info',
+      remoteIp: '192.168.1.50',
+      headers: {
+        host: '192.168.1.10:3443',
+        Authorization: `Bearer ${handover.deviceToken}`,
+      },
+    });
+    expect(httpsInfo.status).toBe(200);
+
+    const bearerOnHttp = await callApp(httpApp, {
+      method: 'GET',
+      url: '/api/files',
+      remoteIp: '192.168.1.50',
+      headers: {
+        Authorization: `Bearer ${handover.deviceToken}`,
+      },
+    });
+    expect(bearerOnHttp.status).toBe(401);
+
+    // 5. Same phone (same name & IP) as Android App + Browser stays two distinct devices;
+    //    blocking browser never affects paired Android app!
+    registerDevice('sock-a1', 'DropLAN-Android/1.0', handover.deviceId, {
+      clientType: 'android',
+      displayName: 'Pixel 8',
+    });
+    expect(
+      listDevices().filter((d) => d.id === 'browser-dev-1' || d.id === handover.deviceId).length
+    ).toBe(2);
+    expect(getDevice('browser-dev-1')?.clientType).toBe('browser');
+    expect(getDevice(handover.deviceId)?.clientType).toBe('android');
+
+    const { blockClient } = await import('./session.js');
+    blockClient('browser-dev-1', '192.168.1.50');
+    const afterBrowserBlock = await callApp(androidApp, {
+      method: 'GET',
+      url: '/api/files',
+      remoteIp: '192.168.1.50',
+      headers: {
+        host: '192.168.1.10:3443',
+        Authorization: `Bearer ${handover.deviceToken}`,
+      },
+    });
+    expect(afterBrowserBlock.status).toBe(200);
+
+    // 6. Forget revokes trusted device immediately on HTTPS
+    const trustedRes = await callApp(httpApp, {
+      method: 'GET',
+      url: '/api/devices/trusted',
+      remoteIp: '127.0.0.1',
+      headers: { 'x-droplan-token': localSecret },
+    });
+    expect(trustedRes.status).toBe(200);
+    expect(JSON.parse(trustedRes.body).devices).toHaveLength(1);
+
+    const forgetRes = await callApp(httpApp, {
+      method: 'DELETE',
+      url: `/api/devices/trusted/${handover.deviceId}`,
+      remoteIp: '127.0.0.1',
+      headers: { 'x-droplan-token': localSecret },
+    });
+    expect(forgetRes.status).toBe(200);
+
+    const revokedFiles = await callApp(androidApp, {
+      method: 'GET',
+      url: '/api/files',
+      remoteIp: '192.168.1.50',
+      headers: {
+        host: '192.168.1.10:3443',
+        Authorization: `Bearer ${handover.deviceToken}`,
+      },
+    });
+    expect(revokedFiles.status).toBe(401);
   });
 });

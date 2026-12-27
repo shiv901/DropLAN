@@ -13,7 +13,9 @@ import {
   buildReceivedFileMenuModel,
   resolveMenuArrowIndex,
 } from './ReceivedFileActions';
+import { SettingsDrawer } from '../SettingsDrawer';
 import { ToastRegion } from '../ToastContainer';
+import { PairAndroidModal } from './PairAndroidModal';
 import { useUIStore } from '../../stores/uiStore';
 import { formatMiddleTruncatedPath, openDownloadFolderSafe } from '../../utils/fileActions';
 import type { DropLanController } from '../../hooks/useDropLanController';
@@ -692,6 +694,133 @@ describe('V1 and V2 Desktop Shells', () => {
       expect(approvalHtml).toContain('>Deny<');
       expect(approvalHtml).toContain('>Block<');
       expect(approvalHtml).toContain('aria-label="Disconnect Pixel 9"');
+
+      // Empty devices state: visible with no devices/pending, hidden while a browser or pairing request is pending
+      const noDevicesIdleHtml = renderToStaticMarkup(
+        <V2DesktopApp controller={makeController({ devices: [], pendingRequests: [] })} />
+      );
+      expect(noDevicesIdleHtml).toContain('No phones connected');
+      expect(noDevicesIdleHtml).toContain('Scan the QR code or enter the PIN above');
+
+      for (const kind of ['browser', 'android_pair'] as const) {
+        const pendingOnlyHtml = renderToStaticMarkup(
+          <V2DesktopApp
+            controller={makeController({
+              devices: [],
+              pendingRequests: [
+                {
+                  id: `req-${kind}`,
+                  kind,
+                  deviceId: 'd-pending',
+                  deviceName: 'Pixel 8',
+                  sourceIp: '192.168.1.99',
+                  createdAt: now,
+                  expiresAt: now,
+                },
+              ],
+            })}
+          />
+        );
+        expect(pendingOnlyHtml).not.toContain('No phones connected');
+        expect(pendingOnlyHtml).not.toContain('Scan the QR code or enter the PIN above');
+      }
+
+      // Android pairing button, modal, · Browser / · App separation, and Android pairing request
+      const dualDevicesHtml = renderToStaticMarkup(
+        <V2DesktopApp
+          controller={makeController({
+            devices: [
+              {
+                id: 'browser-p8',
+                socketId: 'sb',
+                name: 'Pixel 8',
+                clientType: 'browser',
+                connectedAt: now,
+              },
+              {
+                id: 'android-p8',
+                socketId: 'sa',
+                name: 'Pixel 8',
+                clientType: 'android',
+                connectedAt: now,
+              },
+            ],
+            pendingRequests: [
+              {
+                id: 'req-android',
+                kind: 'android_pair',
+                deviceId: 'install-1',
+                deviceName: 'Pixel 8 Pro',
+                sourceIp: '192.168.1.99',
+                createdAt: now,
+                expiresAt: now,
+              },
+            ],
+            mintAndroidPairQr: vi.fn().mockResolvedValue(null),
+          })}
+        />
+      );
+      expect(dualDevicesHtml).toContain('Pair Android app');
+      expect(dualDevicesHtml).toContain('Pixel 8 · Browser');
+      expect(dualDevicesHtml).toContain('Pixel 8 · App');
+      expect(dualDevicesHtml).toContain('Android app pairing request');
+      expect(dualDevicesHtml).not.toContain('No phones connected');
+
+      const pairModalHtml = renderToStaticMarkup(
+        <PairAndroidModal
+          open={true}
+          loading={false}
+          pairQr={{
+            pairUrl: 'droplan://pair?host=192.168.1.5&port=3443&fp=abc&token=tok',
+            qrDataUrl: 'data:image/png;base64,ZmFrZQ==',
+            expiresAt: new Date(Date.now() + 90_000).toISOString(),
+            fingerprintDisplay: 'sha256/TESTFP1234==',
+            httpsPort: 3443,
+            host: '192.168.1.5',
+            serverId: 'srv-1',
+          }}
+          onRefresh={vi.fn()}
+          onClose={vi.fn()}
+        />
+      );
+      expect(pairModalHtml).toContain('Pair Android app');
+      expect(pairModalHtml).not.toContain('sha256/');
+      expect(pairModalHtml).not.toContain('Copy key fingerprint');
+      expect(pairModalHtml).toContain('192.168.1.5:3443');
+
+      const settingsTrustedHtml = renderToStaticMarkup(
+        <SettingsDrawer
+          open={true}
+          onClose={vi.fn()}
+          tlsKeyLostWarning={true}
+          initialSettings={{
+            downloadFolder: '/Users/dev/Downloads/DropLAN',
+            launchAtLogin: false,
+            pinLength: 6,
+            requireApproval: true,
+            uiVersion: 'v1',
+            toastPosition: 'top-right',
+          }}
+          trustedDevices={[
+            {
+              id: 'android-1',
+              name: 'Pixel 8 App',
+              createdAt: now,
+              lastSeenAt: now,
+              connected: true,
+            },
+          ]}
+          onForgetTrustedDevice={vi.fn()}
+        />
+      );
+      expect(settingsTrustedHtml).toContain('Trusted Android Devices');
+      expect(settingsTrustedHtml).toContain('Pairing key was reset');
+      expect(settingsTrustedHtml).toContain(
+        'Switch to V2 — Clean interface to pair new Android apps'
+      );
+      expect(settingsTrustedHtml).toContain('Pixel 8 App');
+      expect(settingsTrustedHtml).toContain('Forget');
+      expect(settingsTrustedHtml).toContain('aria-label="Close settings"');
     } finally {
       g.window = prevWin;
     }

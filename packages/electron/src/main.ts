@@ -35,7 +35,12 @@ import {
   existsSync,
 } from 'fs';
 import QRCode from 'qrcode';
-import type { ServerStatusMessage, ServerInfo, AppSettings } from '@droplan/types';
+import type {
+  AndroidPairQrInfo,
+  AppSettings,
+  ServerInfo,
+  ServerStatusMessage,
+} from '@droplan/types';
 import { openSafeExternalUrl } from './externalUrl';
 import { isAuthorizedLocalSecretCaller } from './security';
 import { syncSettingsToServer } from './settingsSync';
@@ -169,6 +174,8 @@ function setPowerSaveMode(mode: 'off' | 'sharing' | 'transfer'): void {
 
 /** Port where the Express server is running (set via env or default 3000) */
 const SERVER_PORT = parseInt(process.env['SERVER_PORT'] ?? '3000', 10);
+/** Port where the native Android HTTPS listener runs (set via env or default 3443) */
+const HTTPS_PORT = parseInt(process.env['HTTPS_PORT'] ?? '3443', 10);
 
 /**
  * Per-app-launch local authentication secret shared with the server subprocess
@@ -607,6 +614,22 @@ function setupIpcHandlers(): void {
         // Server may not be ready yet
       }
     }
+    let androidInfo: {
+      httpsPort?: number;
+      serverId?: string;
+      fingerprintDisplay?: string;
+      tlsKeyLostWarning?: boolean;
+    } = {};
+    try {
+      const aRes = await fetch(`http://127.0.0.1:${SERVER_PORT}/api/admin/android/info`, {
+        headers: { 'x-droplan-token': LOCAL_SECRET },
+      });
+      if (aRes.ok) {
+        androidInfo = (await aRes.json()) as typeof androidInfo;
+      }
+    } catch {
+      // Server may not be ready yet
+    }
     const mdnsUrl = `http://${hostname()}.local:${SERVER_PORT}`;
     return {
       port: SERVER_PORT,
@@ -617,6 +640,14 @@ function setupIpcHandlers(): void {
       sessionCode,
       mdnsUrl,
       downloadFolder: settings.downloadFolder,
+      ...(typeof androidInfo.httpsPort === 'number' ? { httpsPort: androidInfo.httpsPort } : {}),
+      ...(androidInfo.serverId ? { serverId: androidInfo.serverId } : {}),
+      ...(androidInfo.fingerprintDisplay
+        ? { fingerprintDisplay: androidInfo.fingerprintDisplay }
+        : {}),
+      ...(typeof androidInfo.tlsKeyLostWarning === 'boolean'
+        ? { tlsKeyLostWarning: androidInfo.tlsKeyLostWarning }
+        : {}),
     };
   }
 
@@ -628,6 +659,59 @@ function setupIpcHandlers(): void {
   // Explicit QR refresh channel for collapsible QR panel expand & 60s rotation
   ipcMain.handle('app:refreshQr', async (): Promise<ServerInfo> => {
     return buildServerInfo(true);
+  });
+
+  // Mint single-use 90s Android pairing QR (droplan://pair?... with SPKI base64url fingerprint)
+  ipcMain.handle('app:mintAndroidPairQr', async (): Promise<AndroidPairQrInfo> => {
+    const res = await fetch(`http://127.0.0.1:${SERVER_PORT}/api/admin/android/pair-qr`, {
+      method: 'POST',
+      headers: { 'x-droplan-token': LOCAL_SECRET },
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      token?: string;
+      expiresAt?: string;
+      httpsPort?: number;
+      serverId?: string;
+      fingerprintDisplay?: string;
+      fingerprintBase64Url?: string;
+      error?: string;
+    };
+    if (
+      !res.ok ||
+      !data.token ||
+      !data.expiresAt ||
+      typeof data.httpsPort !== 'number' ||
+      !data.serverId ||
+      !data.fingerprintDisplay ||
+      !data.fingerprintBase64Url
+    ) {
+      throw new Error(data.error ?? 'Failed to mint Android pairing QR');
+    }
+
+    const host = getLanIp();
+    const pairUrl =
+      `droplan://pair?host=${encodeURIComponent(host)}` +
+      `&port=${encodeURIComponent(String(data.httpsPort))}` +
+      `&fp=${encodeURIComponent(data.fingerprintBase64Url)}` +
+      `&token=${encodeURIComponent(data.token)}` +
+      `&name=${encodeURIComponent(hostname())}` +
+      `&sid=${encodeURIComponent(data.serverId)}`;
+
+    const qrDataUrl = await QRCode.toDataURL(pairUrl, {
+      width: 220,
+      margin: 2,
+      color: { dark: '#ffffff', light: '#00000000' },
+    });
+
+    return {
+      pairUrl,
+      qrDataUrl,
+      expiresAt: data.expiresAt,
+      fingerprintDisplay: data.fingerprintDisplay,
+      httpsPort: data.httpsPort,
+      host,
+      serverId: data.serverId,
+    };
   });
 
   ipcMain.handle('app:focusWindow', (): void => {
@@ -1125,6 +1209,8 @@ async function startProductionServer(): Promise<void> {
     env: {
       ...process.env,
       PORT: String(SERVER_PORT),
+      HTTPS_PORT: String(HTTPS_PORT),
+      DROPLAN_DATA_DIR: app.getPath('userData'),
       DOWNLOAD_FOLDER: settings.downloadFolder,
       PIN_LENGTH: String(settings.pinLength === 4 ? 4 : 6),
       REQUIRE_APPROVAL: String(settings.requireApproval !== false),

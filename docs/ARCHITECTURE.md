@@ -13,19 +13,23 @@ droplan/                          ← npm workspace root
 │   │       ├── config.ts         ← port config
 │   │       ├── logger.ts         ← structured logger
 │   │       ├── middleware/
-│   │       │   └── requireAuth.ts
+│   │       │   ├── requireAuth.ts          ← HTTP session validation & local secret check
+│   │       │   └── requireAndroidBearer.ts ← HTTPS Bearer token validation (`401` on HTTP tokens)
 │   │       ├── routes/
-│   │       │   ├── upload.ts     ← POST /api/upload (multer)
+│   │       │   ├── upload.ts     ← POST /api/upload (multer + chunked)
 │   │       │   ├── files.ts      ← GET/DELETE /api/files
 │   │       │   ├── push.ts       ← Mac → phone push tokens & streaming
 │   │       │   └── info.ts       ← GET /api/info
 │   │       ├── store/
-│   │       │   ├── fileStore.ts  ← in-memory file registry + fs.watch
-│   │       │   ├── deviceStore.ts← in-memory connected-phone registry
-│   │       │   └── pushStore.ts  ← in-memory Mac → phone push offers (15m TTL)
+│   │       │   ├── fileStore.ts          ← in-memory file registry + fs.watch
+│   │       │   ├── deviceStore.ts        ← browser vs Android client registry (`clientType`)
+│   │       │   ├── trustedDeviceStore.ts ← persisted paired Android SHA-256 hashes (`0o600`)
+│   │       │   └── pushStore.ts          ← in-memory Mac → phone push offers (15m TTL)
 │   │       ├── security/
 │   │       │   ├── csp.ts         ← startup SHA-256 hash CSP builder
-│   │       │   └── localAccess.ts ← local secret, Host allowlist & Origin guards
+│   │       │   ├── localAccess.ts ← local secret, Host allowlist, Origin & HTTPS guards
+│   │       │   ├── tlsCert.ts     ← persisted ECDSA P-256 key/cert & SPKI fingerprint (`0o600`)
+│   │       │   └── x509Lib.ts     ← bundled `@peculiar/x509` + `reflect-metadata` entry
 │   │       ├── utils/
 │   │       │   └── rateLimit.ts   ← sliding-window device rate limiters
 │   │       └── browser-ui/
@@ -85,11 +89,14 @@ Electron forks the server as a utility process and serves the built React bundle
 
 ```
 Phone browser ──HTTP/WS──▶ Express (port 3000)
+Android app ───HTTPS/WSS──▶ Android Express + TLS (port 3443, SPKI-pinned)
                                    │
-                              Socket.IO
+                              Socket.IO (dual-linked phone rooms)
                                    │
 Electron renderer ◀──IPC──── main.ts
                           (contextBridge)
+
+Note: mDNS advertises `_droplan._tcp.local` with TXT `{ httpsPort, serverId, v: "2" }` for post-DHCP discovery. `./tls/` & `trusted-devices.json` persist under `DROPLAN_DATA_DIR` (`app.getPath('userData')` in Electron, `~/.droplan` fallback).
 ```
 
 | From → To               | Transport        | Events / Calls                                                                            |
@@ -102,7 +109,8 @@ Electron renderer ◀──IPC──── main.ts
 
 ## Key Invariants
 
-- **Electron renderer** connects to socket.io with `query: { type: 'renderer' }` + `auth: { token }` matching `DROPLAN_LOCAL_SECRET` (retrieved from main via `app:getLocalSecret`) → never counted in device badge.
+- **Electron renderer** connects to socket.io on `:3000` with `query: { type: 'renderer' }` + `auth: { token }` matching `DROPLAN_LOCAL_SECRET` (never permitted on HTTPS `:3443`).
+- **Dual listeners & credential isolation**: HTTP `:3000` serves web browsers (`droplan_sess` cookies) and rejects `Authorization: Bearer` tokens (`401`). HTTPS `:3443` serves only `/api/health`, `/api/pair`, and `/api/pair/status` publicly, requires Bearer tokens for transfers/Socket.IO, rejects browser cookies/PIN/QR/admin routes, and labels connected clients separately as `· Browser` vs `· App` in `deviceStore`.
 - **Phone browsers** connect with `query: { type: 'phone' }` → must have an **approved** session cookie to join `'phones-auth'` and `deviceStore`; unauthenticated and `pending` phone sockets receive zero broadcast rooms (`max 5` per `/64` source, `20` total, `10s` disconnect timeout, `maxHttpBufferSize: 100 KB`).
 - **Loopback (`127.0.0.1`, `::1`, `::ffff:127.0.0.1`) requires `X-DropLAN-Token`** — bare loopback IPs are no longer trusted (`requireAuth` / `requireLocalAdmin`), and all HTTP/Socket.IO requests validate `Host` and `Origin`.
 - **`SESSION_CODE`** defaults to `6` digits (`4` | `6` live-switchable via `POST /api/admin/pin-length`), rotates on brute-force thresholds (`>=50` failures/1h), and logs only in explicit dev mode (never in packaged builds). QR codes embed single-use `90s` `?q=` tokens minted via `app:refreshQr`, never the static PIN.

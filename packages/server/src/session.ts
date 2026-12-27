@@ -10,6 +10,7 @@
 import { createHmac, randomBytes, randomInt, timingSafeEqual } from 'crypto';
 import { isIPv4, isIPv6 } from 'net';
 import type { PendingApprovalRequest } from '@droplan/types';
+import { registerOrReplaceTrustedDevice } from './store/trustedDeviceStore.js';
 
 export const SESSION_ABSOLUTE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 export const SESSION_IDLE_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
@@ -32,6 +33,10 @@ export const GLOBAL_FAILURE_ROTATE_THRESHOLD = 50; // >= 50 failures in 1h rotat
 export const QR_TOKEN_BYTES = 24;
 export const QR_TOKEN_TTL_MS = 90_000;
 export const MAX_QR_TOKENS = 5;
+
+export const PAIRING_TOKEN_BYTES = 24;
+export const PAIRING_TOKEN_TTL_MS = 90_000;
+export const MAX_PAIRING_TOKENS = 5;
 
 export const MAX_PENDING_REQUESTS = 3;
 export const PENDING_REQUEST_TTL_MS = 60_000;
@@ -200,6 +205,48 @@ export function invalidateAllQrTokens(): void {
 export function getOutstandingQrTokenCount(now = Date.now()): number {
   pruneQrTokens(now);
   return qrTokens.size;
+}
+
+/* ------------------------------------------------------------------ */
+/*  Android pairing single-use tokens (90s TTL, max 5 outstanding)     */
+/* ------------------------------------------------------------------ */
+
+const pairingTokens = new Map<string, QrTokenRecord>();
+
+export function prunePairingTokens(now = Date.now()): void {
+  for (const [token, rec] of pairingTokens) {
+    if (rec.expiresAt <= now) pairingTokens.delete(token);
+  }
+}
+
+export function mintPairingToken(now = Date.now()): { token: string; expiresAt: string } {
+  prunePairingTokens(now);
+  while (pairingTokens.size >= MAX_PAIRING_TOKENS) {
+    const oldest = pairingTokens.keys().next().value;
+    if (oldest === undefined) break;
+    pairingTokens.delete(oldest);
+  }
+  const token = randomBytes(PAIRING_TOKEN_BYTES).toString('base64url');
+  const expiresAtMs = now + PAIRING_TOKEN_TTL_MS;
+  pairingTokens.set(token, { createdAt: now, expiresAt: expiresAtMs });
+  return { token, expiresAt: new Date(expiresAtMs).toISOString() };
+}
+
+export function consumePairingToken(token: string, now = Date.now()): boolean {
+  if (!token || typeof token !== 'string') return false;
+  const rec = pairingTokens.get(token);
+  if (!rec) return false;
+  pairingTokens.delete(token);
+  return rec.expiresAt > now;
+}
+
+export function invalidateAllPairingTokens(): void {
+  pairingTokens.clear();
+}
+
+export function getOutstandingPairingTokenCount(now = Date.now()): number {
+  prunePairingTokens(now);
+  return pairingTokens.size;
 }
 
 /* ------------------------------------------------------------------ */
@@ -577,14 +624,24 @@ export function resolveCookieDeviceId(
 
 export type PendingResolutionStatus = 'pending' | 'approved' | 'denied' | 'expired' | 'cancelled';
 
+export type PendingRequestKind = 'browser' | 'android_pair';
+
 export interface InternalPendingRequest {
   id: string;
+  kind: PendingRequestKind;
   deviceId: string;
+  installId?: string;
   deviceName: string;
   sourceIp: string;
   sourceKey: string;
   sessionToken: string;
+  pollToken?: string;
   rotatedToken?: string;
+  pairedHandover?: {
+    deviceId: string;
+    deviceToken: string;
+    replacedDeviceId?: string;
+  };
   status: PendingResolutionStatus;
   createdAtMs: number;
   expiresAtMs: number;
@@ -594,8 +651,11 @@ export interface InternalPendingRequest {
 const approvedDevices = new Set<string>();
 const blockedDevices = new Set<string>();
 const blockedSources = new Set<string>();
+const blockedPairInstallIds = new Set<string>();
+const blockedPairSources = new Set<string>();
 const pendingRequests = new Map<string, InternalPendingRequest>();
 const pendingBySessionToken = new Map<string, string>(); // token -> requestId
+const pendingByPollToken = new Map<string, string>(); // pollToken -> requestId
 const sourcePendingCooldown = new Map<string, number>();
 
 export function isDeviceApproved(deviceId: string | undefined): boolean {
@@ -616,6 +676,15 @@ export function isBlockedClient(deviceId: string | undefined, ip: string | undef
   return blockedSources.has(key);
 }
 
+export function isBlockedPairClient(
+  installId: string | undefined,
+  ip: string | undefined
+): boolean {
+  if (installId && blockedPairInstallIds.has(installId)) return true;
+  const key = normalizeSourceKey(ip);
+  return blockedPairSources.has(key);
+}
+
 export function blockClient(deviceId: string | undefined, ip: string | undefined): void {
   if (deviceId) {
     blockedDevices.add(deviceId);
@@ -630,9 +699,20 @@ export function blockClient(deviceId: string | undefined, ip: string | undefined
   }
 }
 
+export function blockPairClient(installId: string | undefined, ip: string | undefined): void {
+  if (installId) {
+    blockedPairInstallIds.add(installId);
+  }
+  const key = normalizeSourceKey(ip);
+  if (key && key !== 'unknown') {
+    blockedPairSources.add(key);
+  }
+}
+
 export function toPublicPendingRequest(rec: InternalPendingRequest): PendingApprovalRequest {
   return {
     id: rec.id,
+    kind: rec.kind,
     deviceId: rec.deviceId,
     deviceName: rec.deviceName,
     sourceIp: rec.sourceIp,
@@ -647,7 +727,7 @@ export function prunePendingRequests(now = Date.now()): PendingApprovalRequest[]
     if (rec.status === 'pending' && rec.expiresAtMs <= now) {
       rec.status = 'expired';
       rec.resolvedAt = now;
-      activeSessions.delete(rec.sessionToken);
+      if (rec.sessionToken) activeSessions.delete(rec.sessionToken);
       newlyExpired.push(toPublicPendingRequest(rec));
     } else if (
       rec.status !== 'pending' &&
@@ -655,7 +735,8 @@ export function prunePendingRequests(now = Date.now()): PendingApprovalRequest[]
       now - rec.resolvedAt > RESOLVED_RETENTION_MS
     ) {
       pendingRequests.delete(id);
-      pendingBySessionToken.delete(rec.sessionToken);
+      if (rec.sessionToken) pendingBySessionToken.delete(rec.sessionToken);
+      if (rec.pollToken) pendingByPollToken.delete(rec.pollToken);
     }
   }
   for (const [src, at] of sourcePendingCooldown) {
@@ -671,12 +752,15 @@ export type CreatePendingOutcome =
   | { ok: false; code: 'TOO_MANY_PENDING' | 'COOLDOWN'; retryAfterSec: number };
 
 export function createPendingApprovalRequest(params: {
+  kind?: PendingRequestKind;
   deviceId: string;
+  installId?: string;
   deviceName: string;
   sourceIp: string;
   now?: number;
 }): CreatePendingOutcome {
   const now = params.now ?? Date.now();
+  const kind: PendingRequestKind = params.kind ?? 'browser';
   prunePendingRequests(now);
 
   const sourceKey = normalizeSourceKey(params.sourceIp);
@@ -700,21 +784,28 @@ export function createPendingApprovalRequest(params: {
     return { ok: false, code: 'TOO_MANY_PENDING', retryAfterSec: 15 };
   }
 
-  const sessionToken = createSession(params.deviceId, 'pending', now, sourceKey);
   const id = randomBytes(16).toString('hex');
+  const sessionToken =
+    kind === 'browser' ? createSession(params.deviceId, 'pending', now, sourceKey) : '';
+  const pollToken = kind === 'android_pair' ? randomBytes(32).toString('hex') : undefined;
+
   const rec: InternalPendingRequest = {
     id,
+    kind,
     deviceId: params.deviceId,
+    ...(params.installId ? { installId: params.installId } : {}),
     deviceName: params.deviceName,
     sourceIp: sourceKey,
     sourceKey,
     sessionToken,
+    ...(pollToken ? { pollToken } : {}),
     status: 'pending',
     createdAtMs: now,
     expiresAtMs: now + PENDING_REQUEST_TTL_MS,
   };
   pendingRequests.set(id, rec);
-  pendingBySessionToken.set(sessionToken, id);
+  if (sessionToken) pendingBySessionToken.set(sessionToken, id);
+  if (pollToken) pendingByPollToken.set(pollToken, id);
   sourcePendingCooldown.set(sourceKey, now);
   return { ok: true, request: rec };
 }
@@ -749,16 +840,50 @@ export function getPendingRequestBySessionToken(
   return pendingRequests.get(reqId);
 }
 
+export function getPendingRequestByPollToken(
+  pollToken: string | undefined,
+  now = Date.now()
+): InternalPendingRequest | undefined {
+  if (!pollToken) return undefined;
+  prunePendingRequests(now);
+  const reqId = pendingByPollToken.get(pollToken);
+  if (!reqId) return undefined;
+  return pendingRequests.get(reqId);
+}
+
 export function approvePendingRequestById(
   id: string,
   now = Date.now()
-): { request: InternalPendingRequest; newSessionToken: string } | null {
+): {
+  request: InternalPendingRequest;
+  newSessionToken?: string;
+  androidPaired?: { deviceId: string; deviceToken: string; replacedDeviceId?: string };
+} | null {
   prunePendingRequests(now);
   const rec = pendingRequests.get(id);
   if (!rec || rec.status !== 'pending') return null;
 
-  approvedDevices.add(rec.deviceId);
   sourcePendingCooldown.delete(rec.sourceKey);
+
+  if (rec.kind === 'android_pair') {
+    const trusted = registerOrReplaceTrustedDevice({
+      installId: rec.installId || rec.deviceId,
+      name: rec.deviceName,
+      now,
+    });
+    const pairedHandover = {
+      deviceId: trusted.record.id,
+      deviceToken: trusted.rawToken,
+      ...(trusted.replacedDeviceId ? { replacedDeviceId: trusted.replacedDeviceId } : {}),
+    };
+    rec.deviceId = trusted.record.id;
+    rec.pairedHandover = pairedHandover;
+    rec.status = 'approved';
+    rec.resolvedAt = now;
+    return { request: rec, androidPaired: pairedHandover };
+  }
+
+  approvedDevices.add(rec.deviceId);
   const newToken =
     rotateSessionToken(rec.sessionToken, 'approved', now) ??
     createSession(rec.deviceId, 'approved', now, rec.sourceKey);
@@ -776,7 +901,7 @@ export function denyPendingRequestById(
   const rec = pendingRequests.get(id);
   if (!rec || rec.status !== 'pending') return null;
 
-  activeSessions.delete(rec.sessionToken);
+  if (rec.sessionToken) activeSessions.delete(rec.sessionToken);
   rec.status = 'denied';
   rec.resolvedAt = now;
   return rec;
@@ -790,7 +915,11 @@ export function blockPendingRequestById(
   const rec = pendingRequests.get(id);
   if (!rec || rec.status !== 'pending') return null;
 
-  blockClient(rec.deviceId, rec.sourceKey);
+  if (rec.kind === 'android_pair') {
+    blockPairClient(rec.installId ?? rec.deviceId, rec.sourceKey);
+  } else {
+    blockClient(rec.deviceId, rec.sourceKey);
+  }
   rec.status = 'denied';
   rec.resolvedAt = now;
   return rec;
@@ -805,7 +934,7 @@ export function cancelPendingRequestBySessionToken(
   const rec = getPendingRequestBySessionToken(token, now);
   if (!rec || rec.status !== 'pending') return null;
 
-  activeSessions.delete(rec.sessionToken);
+  if (rec.sessionToken) activeSessions.delete(rec.sessionToken);
   rec.status = 'cancelled';
   rec.resolvedAt = now;
   return rec;
@@ -815,18 +944,32 @@ export function consumeApprovedPollHandover(rec: InternalPendingRequest): string
   const tok = rec.rotatedToken;
   if (!tok) return undefined;
   rec.rotatedToken = undefined;
-  pendingBySessionToken.delete(rec.sessionToken);
+  if (rec.sessionToken) pendingBySessionToken.delete(rec.sessionToken);
   return tok;
+}
+
+export function consumeAndroidPairHandover(
+  rec: InternalPendingRequest
+): { deviceId: string; deviceToken: string } | undefined {
+  const handover = rec.pairedHandover;
+  if (!handover) return undefined;
+  rec.pairedHandover = undefined;
+  if (rec.pollToken) pendingByPollToken.delete(rec.pollToken);
+  return { deviceId: handover.deviceId, deviceToken: handover.deviceToken };
 }
 
 /** Reset approval/block/QR/session state (used in tests) */
 export function resetApprovalAndSessionState(): void {
   activeSessions.clear();
   qrTokens.clear();
+  pairingTokens.clear();
   approvedDevices.clear();
   blockedDevices.clear();
   blockedSources.clear();
+  blockedPairInstallIds.clear();
+  blockedPairSources.clear();
   pendingRequests.clear();
   pendingBySessionToken.clear();
+  pendingByPollToken.clear();
   sourcePendingCooldown.clear();
 }

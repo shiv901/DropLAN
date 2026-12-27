@@ -3,7 +3,11 @@ import { hostname } from 'os';
 import type { Server as SocketIOServer } from 'socket.io';
 import type { SendMessagePayload } from '@droplan/types';
 import { isAuthorizedLocalRequest, requireLocalAdmin } from '../security/localAccess.js';
-import { getSessionDeviceId, getSessionFromCookie, resolveCookieDeviceId } from '../session.js';
+import { getSessionDeviceId, getSessionFromCookie } from '../session.js';
+import {
+  getAndroidRequestIdentity,
+  getAuthenticatedRequestDeviceId,
+} from '../middleware/requireAndroidBearer.js';
 import { getDevice, getDeviceCount, getDeviceSockets, listDevices } from '../store/deviceStore.js';
 import {
   addMessage,
@@ -12,7 +16,12 @@ import {
   listMessagesForMac,
   validateMessageText,
 } from '../store/messageStore.js';
-import { AUTH_PHONES_ROOM, RENDERER_ROOM, emitToRooms } from '../utils/socketRooms.js';
+import {
+  AUTH_PHONES_ROOM,
+  RENDERER_ROOM,
+  emitToRooms,
+  emitToSocketId,
+} from '../utils/socketRooms.js';
 import {
   createSlidingRateLimiter,
   MESSAGE_RATE_LIMIT_MAX,
@@ -30,7 +39,7 @@ function emitToDeviceSockets(
 ): void {
   for (const devId of deviceIds) {
     for (const sockId of getDeviceSockets(devId)) {
-      io.to(sockId).emit(event, payload);
+      emitToSocketId(io, sockId, event, payload);
     }
   }
 }
@@ -56,7 +65,7 @@ export function createMessagesRouter(io: SocketIOServer, options?: { now?: () =>
       res.json({ messages: listMessagesForMac() });
       return;
     }
-    const deviceId = resolveCookieDeviceId(req.headers.cookie, now);
+    const deviceId = getAuthenticatedRequestDeviceId(req, now);
     res.json({ messages: listMessagesForDevice(deviceId) });
   });
 
@@ -112,8 +121,8 @@ export function createMessagesRouter(io: SocketIOServer, options?: { now?: () =>
       return;
     }
 
-    // Remote phone -> Mac (rate-limited at 30 messages/min per device)
-    const deviceId = resolveCookieDeviceId(req.headers.cookie, now) ?? 'unknown';
+    // Remote phone / paired Android app -> Mac (rate-limited at 30 messages/min per device)
+    const deviceId = getAuthenticatedRequestDeviceId(req, now) ?? 'unknown';
     const rate = messageRateLimiter.consume(deviceId, now);
     if (!rate.allowed) {
       res.setHeader('Retry-After', String(rate.retryAfterSec));
@@ -124,7 +133,7 @@ export function createMessagesRouter(io: SocketIOServer, options?: { now?: () =>
       return;
     }
 
-    const deviceName = getDevice(deviceId)?.name ?? 'Phone';
+    const deviceName = getDevice(deviceId)?.name ?? getAndroidRequestIdentity(req)?.name ?? 'Phone';
     const { message, duplicate } = addMessage({
       id: clientId,
       text: validation.text,

@@ -2,7 +2,11 @@ import { useMemo, useState, type DragEvent, type JSX } from 'react';
 import { ChevronDown, Clipboard, Paperclip, Send, Smartphone, Users } from 'lucide-react';
 import type { ConnectedDevice } from '@droplan/types';
 import { MAX_MESSAGE_BYTES } from '../MessagesPanel';
-import { resolveTargetDeviceId, resolveTargetDeviceLabel } from '../../utils/targetResolver';
+import {
+  formatDeviceLabel,
+  resolveTargetDeviceId,
+  resolveTargetDeviceLabel,
+} from '../../utils/targetResolver';
 import { isExternalFileDrag } from '../DropOverlay';
 import { useUIStore } from '../../stores/uiStore';
 
@@ -165,7 +169,7 @@ export function Composer({
                 }}
               >
                 <Smartphone size={13} strokeWidth={2} />
-                {d.name}
+                {formatDeviceLabel(d)}
               </button>
             ))}
           </div>

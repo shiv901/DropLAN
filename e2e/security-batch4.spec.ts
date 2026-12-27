@@ -45,12 +45,14 @@ test.describe('Security Batch 4 E2E (F-07 Electron 45 & Runtime Hardening)', () 
 
     try {
       const port = await allocateFreePort();
+      const httpsPort = await allocateFreePort();
       electronApp = await electron.launch({
         executablePath: electronExecutablePath,
         args: [join(process.cwd(), 'dist', 'electron', 'main.js')],
         env: {
           ...cleanEnv,
           SERVER_PORT: String(port),
+          HTTPS_PORT: String(httpsPort),
           DROPLAN_USER_DATA: userDataDir,
           DROPLAN_LOCAL_SECRET: localSecret,
         },

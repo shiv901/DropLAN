@@ -38,11 +38,14 @@ export interface Session {
   isValid: boolean;
 }
 
+export type ClientTransportType = 'browser' | 'android';
+
 export interface ConnectedDevice {
   id: string;
   socketId: string;
   connectedAt: string;
   name: string;
+  clientType?: ClientTransportType;
 }
 
 export interface PendingApprovalRequest {
@@ -52,6 +55,25 @@ export interface PendingApprovalRequest {
   sourceIp: string;
   createdAt: string;
   expiresAt: string;
+  kind?: 'browser' | 'android_pair';
+}
+
+export interface TrustedDeviceSummary {
+  id: string;
+  name: string;
+  createdAt: string;
+  lastSeenAt: string;
+  connected: boolean;
+}
+
+export interface AndroidPairQrInfo {
+  pairUrl: string;
+  qrDataUrl: string;
+  expiresAt: string;
+  fingerprintDisplay: string;
+  httpsPort: number;
+  host: string;
+  serverId: string;
 }
 
 export interface PinChangedEvent {
@@ -59,7 +81,7 @@ export interface PinChangedEvent {
 }
 
 export interface SessionExpiredEvent {
-  reason: 'disconnected' | 'blocked' | 'expired';
+  reason: 'disconnected' | 'blocked' | 'expired' | 'forgotten';
   message?: string;
 }
 

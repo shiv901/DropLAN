@@ -281,3 +281,15 @@ _(Superseded **CORS `*` Intentional**)_ Phone pages are served from the same HTT
 - **Zero duplicate actions**: Surfacing four buttons per row while duplicating them inside `⋯` added visual noise—especially inside expanded groups that already offer **Open folder** at the header level.
 - **No self-send dead ends**: Excluding the sending `deviceId` (and hiding **Send to** when no other phone is connected) avoids offering pointless loopbacks while updating immediately as other phones join or leave.
 - **Scannable asymmetric cards**: Left-aligning card header labels and content while rendering status strictly once in the header right keeps long file names, URLs, and progress cards aligned and prevents overflow.
+
+---
+
+## Native Android Groundwork: Dedicated Pinned HTTPS (`:3443`) + Bearer Tokens Over Cleartext HTTP
+
+**Decision**: Rather than extending plain LAN HTTP (`:3000`) to native Android clients, run a second always-on Express + Socket.IO listener over TLS on port **`3443`** (`HTTPS_PORT`) backed by a persistent ECDSA P-256 self-signed identity (`@peculiar/x509` + Node WebCrypto under `DROPLAN_DATA_DIR/tls/`, `0o600`), SubjectPublicKeyInfo (`SPKI`) SHA-256 pinning (`sha256/<base64>` display, unpadded `base64url` in `droplan://pair` QRs), single-use `90s` pairing tokens with mandatory Mac approval (including inline confirmation inside `PairAndroidModal`), stable `installId` deduplication, SHA-256 hashed 32-byte `Authorization: Bearer` tokens (`trustedDeviceStore.ts`), strict HTTP vs HTTPS credential isolation, and **Trusted Android Devices** / **Forget** controls in `SettingsDrawer`. Native iOS remains out of scope (iPhone stays web-only).
+
+**Why**:
+
+- **Eliminate passive LAN sniffing & replay for paired native apps**: Plain HTTP/WS leaves web convenience intact for phones without installing an app, whereas a dedicated SPKI-pinned TLS port protects long-lived paired Android Bearer credentials and transfers even on restart across DHCP IP changes (`_droplan._tcp` `serverId` TXT).
+- **Never rotate pins silently**: Rebuilding missing/corrupt/expiring X.509 certificates from the persisted private key preserves the pinned SPKI hash; missing private keys trigger an explicit UI warning (`tlsKeyLostWarning`) so users know why re-pairing is needed.
+- **Strict blast-radius containment**: Rejecting Bearer tokens on HTTP (`:3000`), rejecting browser cookies/PIN/admin routes on HTTPS (`:3443`), and separating `· Browser` vs `· App` identities ensure compromising or blocking one transport never compromises the other.

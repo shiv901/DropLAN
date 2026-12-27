@@ -15,7 +15,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { ConnectedDevice, ReceivedFile } from '@droplan/types';
-import { getSendCandidates } from '../../utils/targetResolver';
+import { formatDeviceLabel, getSendCandidates } from '../../utils/targetResolver';
 
 export interface ReceivedFileMenuModel {
   candidates: ConnectedDevice[];
@@ -35,7 +35,7 @@ export function buildReceivedFileMenuModel(
     candidates.length === 0 ? 'none' : candidates.length === 1 ? 'single' : 'submenu';
   const orderedLabels = ['Open', 'Reveal in Finder'];
   if (sendMode === 'single' && candidates[0]) {
-    orderedLabels.push(`Send to ${candidates[0].name}`);
+    orderedLabels.push(`Send to ${formatDeviceLabel(candidates[0])}`);
   } else if (sendMode === 'submenu') {
     orderedLabels.push('Send to…');
   }
@@ -288,7 +288,7 @@ export function ReceivedFileActions({
                 }}
               >
                 <Send size={13} strokeWidth={2} aria-hidden="true" />
-                <span>{`Send to ${singleTarget.name}`}</span>
+                <span>{`Send to ${formatDeviceLabel(singleTarget)}`}</span>
               </button>
             </>
           )}
@@ -335,7 +335,7 @@ export function ReceivedFileActions({
                         }}
                       >
                         <Send size={13} strokeWidth={2} aria-hidden="true" />
-                        <span>{dev.name}</span>
+                        <span>{formatDeviceLabel(dev)}</span>
                       </button>
                     ))}
                     <div className="v2-row-menu-sep" role="separator" />

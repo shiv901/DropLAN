@@ -85,16 +85,18 @@ xattr -cr /Applications/DropLAN.app
 
 ## Environment Variables
 
-| Variable               | Default          | Used by                                                                                    |
-| ---------------------- | ---------------- | ------------------------------------------------------------------------------------------ |
-| `SERVER_PORT`          | `3000`           | `packages/electron/src/main.ts`                                                            |
-| `PORT`                 | `3000`           | `packages/server/src/config.ts`                                                            |
-| `PIN_LENGTH`           | `6`              | Initial PIN digit count (`4 \| 6`; synced live via Settings)                               |
-| `REQUIRE_APPROVAL`     | `true`           | Initial Mac device-approval gate (`true \| false`; synced live via Settings)               |
-| `DROPLAN_LOCAL_SECRET` | (32-byte random) | Per-launch secret generated in `main.ts` / `scripts/dev.mjs` (`X-DropLAN-Token`)           |
-| `DROPLAN_APP_VERSION`  | (from Electron)  | `packages/server/src/version.ts` (packaged `utilityProcess` env)                           |
-| `DROPLAN_USER_DATA`    | (Electron app)   | `packages/electron/src/main.ts` (E2E isolated `userData` profile)                          |
-| `VITE_DEV_SERVER_URL`  | (unset in prod)  | Electron + server (`dev.mjs` sets `http://127.0.0.1:5173` for dev CORS/frame allowlisting) |
+| Variable               | Default          | Used by                                                                                      |
+| ---------------------- | ---------------- | -------------------------------------------------------------------------------------------- |
+| `SERVER_PORT`          | `3000`           | `packages/electron/src/main.ts`                                                              |
+| `PORT`                 | `3000`           | `packages/server/src/config.ts`                                                              |
+| `HTTPS_PORT`           | `3443`           | `packages/server/src/config.ts` & `packages/electron/src/main.ts` (Android pinned TLS)       |
+| `DROPLAN_DATA_DIR`     | `~/.droplan`     | `packages/server/src/config.ts` (`app.getPath('userData')` in Electron; `tls/` & trusted DB) |
+| `PIN_LENGTH`           | `6`              | Initial PIN digit count (`4 \| 6`; synced live via Settings)                                 |
+| `REQUIRE_APPROVAL`     | `true`           | Initial Mac device-approval gate (`true \| false`; synced live via Settings)                 |
+| `DROPLAN_LOCAL_SECRET` | (32-byte random) | Per-launch secret generated in `main.ts` / `scripts/dev.mjs` (`X-DropLAN-Token`)             |
+| `DROPLAN_APP_VERSION`  | (from Electron)  | `packages/server/src/version.ts` (packaged `utilityProcess` env)                             |
+| `DROPLAN_USER_DATA`    | (Electron app)   | `packages/electron/src/main.ts` (E2E isolated `userData` profile)                            |
+| `VITE_DEV_SERVER_URL`  | (unset in prod)  | Electron + server (`dev.mjs` sets `http://127.0.0.1:5173` for dev CORS/frame allowlisting)   |
 
 ## Download Folder
 

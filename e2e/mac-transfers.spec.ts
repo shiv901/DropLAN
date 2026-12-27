@@ -27,6 +27,23 @@ interface PhoneClient {
   close: () => void;
 }
 
+async function setElectronWindowSize(
+  app: ElectronApplication,
+  win: Page,
+  width: number,
+  height: number
+): Promise<void> {
+  await app.evaluate(
+    (_electron, { w, h }) => {
+      const bridge = (globalThis as Record<string, unknown>)['__droplanE2E'] as
+        { setWindowSize?: (width: number, height: number) => void } | undefined;
+      bridge?.setWindowSize?.(w, h);
+    },
+    { w: width, h: height }
+  );
+  await expect.poll(() => win.evaluate(() => window.innerWidth)).toBe(width);
+}
+
 async function allocateFreePort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const srv = createServer();
@@ -130,6 +147,7 @@ async function launchDesktopApp(
   localSecret: string;
 }> {
   const localSecret = randomBytes(32).toString('hex');
+  const httpsPort = await allocateFreePort();
   const cleanEnv = { ...process.env };
   delete cleanEnv['VITE_DEV_SERVER_URL'];
   const app = await electron.launch({
@@ -138,6 +156,7 @@ async function launchDesktopApp(
     env: {
       ...cleanEnv,
       SERVER_PORT: String(port),
+      HTTPS_PORT: String(httpsPort),
       DROPLAN_USER_DATA: userDataDir,
       DROPLAN_LOCAL_SECRET: localSecret,
     },
@@ -297,7 +316,10 @@ test.describe('Mac Desktop V2 Transfers Feed (Electron + Real Server)', () => {
       await expect(helloMenu).toHaveCount(0);
       await expect(moreBtnHello).toBeFocused();
 
-      await win.setViewportSize({ width: 1200, height: 720 });
+      await setElectronWindowSize(boot.app, win, 1200, 720);
+      expect(
+        await win.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
+      ).toBe(true);
       const feedScroll = win.locator('.v2-feed-scroll');
       await expect
         .poll(async () => (await feedScroll.boundingBox())?.width ?? 0)
@@ -456,8 +478,8 @@ test.describe('Mac Desktop V2 Transfers Feed (Electron + Real Server)', () => {
         expect(sentBoxWide.width).toBeLessThanOrEqual(feedBoxWide.width * 0.8 + 2);
       }
 
-      // Narrow viewport so feed container <= 720px -> assert 100% card width fallback
-      await win.setViewportSize({ width: 820, height: 720 });
+      // Narrow real BrowserWindow so feed container <= 720px -> assert 100% card width fallback
+      await setElectronWindowSize(boot.app, win, 820, 720);
       await expect
         .poll(async () => {
           const fb = await feedScroll.boundingBox();
@@ -466,8 +488,8 @@ test.describe('Mac Desktop V2 Transfers Feed (Electron + Real Server)', () => {
         })
         .toBeGreaterThan(0.92);
 
-      // Restore 1200px wide viewport and Cancel all on the sent group
-      await win.setViewportSize({ width: 1200, height: 720 });
+      // Restore 1200px wide real BrowserWindow and Cancel all on the sent group
+      await setElectronWindowSize(boot.app, win, 1200, 720);
       await sentGroup.getByRole('button', { name: 'Cancel all files in group' }).click();
       await expect(sentGroup).toContainText('Cancelled');
 

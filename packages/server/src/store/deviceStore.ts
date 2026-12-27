@@ -1,15 +1,16 @@
 /**
  * Device Registry
- * Tracks connected phone clients by stable device ID.
- * Supports multiple concurrent sockets/tabs per device ID.
+ * Tracks connected browser and paired Android clients by distinct device IDs.
+ * Never merges a browser session and an Android app on the same phone by IP or name.
  */
 
 import { randomUUID } from 'crypto';
-import type { ConnectedDevice } from '@droplan/types';
+import type { ClientTransportType, ConnectedDevice } from '@droplan/types';
 
 export type { ConnectedDevice };
 
 interface DeviceEntry extends ConnectedDevice {
+  clientType: ClientTransportType;
   socketIds: Set<string>;
 }
 
@@ -46,29 +47,48 @@ function toPublicDevice(entry: DeviceEntry): ConnectedDevice {
     socketId: entry.socketId,
     connectedAt: entry.connectedAt,
     name: entry.name,
+    clientType: entry.clientType,
   };
 }
 
+export interface RegisterDeviceOptions {
+  clientType?: ClientTransportType;
+  displayName?: string;
+}
+
 /** Add or update a connected device socket. Returns the device ID used. */
-export function registerDevice(socketId: string, userAgent?: string, existingId?: string): string {
+export function registerDevice(
+  socketId: string,
+  userAgent?: string,
+  existingId?: string,
+  options?: RegisterDeviceOptions
+): string {
+  const clientType: ClientTransportType = options?.clientType ?? 'browser';
   const id = existingId ?? randomUUID();
   const existing = devices.get(id);
-  const name = inferDeviceName(userAgent);
-  if (existing) {
+  const cleanCustomName = options?.displayName?.trim().slice(0, 80);
+  const name = cleanCustomName || inferDeviceName(userAgent);
+
+  if (existing && existing.clientType === clientType) {
     existing.socketIds.add(socketId);
     existing.socketId = socketId;
     existing.name = name;
     return id;
   }
 
-  devices.set(id, {
-    id,
+  // Never collide IDs across distinct transports
+  const finalId =
+    existing && existing.clientType !== clientType ? `${clientType}-${randomUUID()}` : id;
+
+  devices.set(finalId, {
+    id: finalId,
     socketId,
     connectedAt: new Date().toISOString(),
     name,
+    clientType,
     socketIds: new Set([socketId]),
   });
-  return id;
+  return finalId;
 }
 
 /** Remove socketId from its device; deletes the device only when no sockets remain */

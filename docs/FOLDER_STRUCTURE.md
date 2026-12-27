@@ -16,10 +16,13 @@ droplan/
 │   │   │   ├── config.ts          ← port from env
 │   │   │   ├── logger.ts          ← structured console logger
 │   │   │   ├── middleware/
-│   │   │   │   └── requireAuth.ts ← approved cookie validation & local secret check (`403 pending`)
+│   │   │   │   ├── requireAuth.ts          ← approved cookie validation & local secret check (`403 pending`)
+│   │   │   │   └── requireAndroidBearer.ts ← HTTPS Bearer token validation (`401` on HTTP creds)
 │   │   │   ├── security/
 │   │   │   │   ├── csp.ts         ← startup SHA-256 hash CSP builder
-│   │   │   │   └── localAccess.ts ← timing-safe secret, Host allowlist & Origin/CORS validators
+│   │   │   │   ├── localAccess.ts ← timing-safe secret, Host allowlist, Origin/CORS & HTTPS guards
+│   │   │   │   ├── tlsCert.ts     ← ECDSA P-256 cert/key persistence & SPKI pin computation (`0o600`)
+│   │   │   │   └── x509Lib.ts     ← bundled `@peculiar/x509` + `reflect-metadata` entry
 │   │   │   ├── routes/
 │   │   │   │   ├── upload.ts      ← POST /api/upload & /api/upload/chunk (bounds, statfs, quarantine)
 │   │   │   │   ├── files.ts       ← GET /api/files, /:id/location, /:id/download, DELETE
@@ -27,10 +30,11 @@ droplan/
 │   │   │   │   ├── messages.ts    ← GET/POST/DELETE /api/messages (Mac ↔ phone text/clipboard)
 │   │   │   │   └── info.ts        ← GET /api/info
 │   │   │   ├── store/
-│   │   │   │   ├── fileStore.ts   ← in-memory file registry, lstat/containment disk seed, fs.watch
-│   │   │   │   ├── deviceStore.ts ← in-memory phone registry (socket → device ID)
-│   │   │   │   ├── messageStore.ts← bounded in-memory message history (Mac ↔ phone)
-│   │   │   │   └── pushStore.ts   ← in-memory Mac → phone push offer tokens (TTL)
+│   │   │   │   ├── fileStore.ts          ← in-memory file registry, lstat/containment disk seed, fs.watch
+│   │   │   │   ├── deviceStore.ts        ← browser vs Android client registry (`clientType`, separate IDs)
+│   │   │   │   ├── trustedDeviceStore.ts ← persisted paired Android SHA-256 token hashes (`0o600`)
+│   │   │   │   ├── messageStore.ts       ← bounded in-memory message history (Mac ↔ phone)
+│   │   │   │   └── pushStore.ts          ← in-memory Mac → phone push offer tokens (TTL)
 │   │   │   ├── utils/
 │   │   │   │   ├── pathContainment.ts ← lstat + canonical realpath download-folder containment guard
 │   │   │   │   ├── quarantine.ts  ← macOS com.apple.quarantine xattr helper
@@ -66,6 +70,7 @@ droplan/
 │   │   │   │   │   ├── TransferGroupCard.tsx ← collapsible 5s received / batchId sent group cards w/ header checkbox
 │   │   │   │   │   ├── ActivityItemRow.tsx ← left/right directional cards (green left / purple right, 80% / @container 100%)
 │   │   │   │   │   ├── ReceivedFileActions.tsx ← row Preview + keyboard-accessible ⋯ menu w/ live Send-to candidates
+│   │   │   │   │   ├── PairAndroidModal.tsx ← single-use 90s Android pairing QR, SPKI pin & inline approval
 │   │   │   │   │   └── Composer.tsx        ← bottom text/Paste/Attach & drop bar
 │   │   │   │   ├── DropLANLogo.tsx ← SVG brand mark
 │   │   │   │   ├── DropOverlay.tsx ← full-window V2 Finder drag-and-drop overlay
@@ -119,7 +124,8 @@ droplan/
 │   ├── security-batch1.spec.ts    ← Hostile cross-origin attack, F-02 bad-% upload & F-03 V1 XSS regression
 │   ├── security-batch2.spec.ts    ← F-06 quarantine/Quick Look/dangerous Open/V1 regression & F-08 symlink/413/507
 │   ├── security-batch3.spec.ts    ← F-04/F-05/F-09/F-11 E2E (6-digit PIN, approval, Disconnect, ?q=, 0600, logs)
-│   └── security-batch4.spec.ts    ← F-07 E2E (sandbox, app://droplan CSP, nav/popup/permission locks, runtime audit)
+│   ├── security-batch4.spec.ts    ← F-07 E2E (sandbox, app://droplan CSP, nav/popup/permission locks, runtime audit)
+│   └── android-protocol.spec.ts   ← Pinned HTTPS :3443 TLS SPKI, pairing/approval, transfers, restart & Forget E2E
 ├── playwright.config.ts           ← Playwright mobile Chromium/WebKit, Electron & security projects
 ├── scripts/
 │   ├── clean.mjs                  ← workspace build artifact cleaner

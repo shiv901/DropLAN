@@ -13,6 +13,7 @@ const EXPECTED_INVOKE_CHANNELS = [
   'app:openDevTools',
   'app:getServerInfo',
   'app:refreshQr',
+  'app:mintAndroidPairQr',
   'app:focusWindow',
   'app:getLocalSecret',
   'app:openFile',

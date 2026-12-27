@@ -4,7 +4,9 @@ import {
   GLOBAL_FAILURE_SHORT_THRESHOLD,
   MAX_ACTIVE_SESSIONS,
   MAX_AUTH_ATTEMPTS_ENTRIES,
+  MAX_PAIRING_TOKENS,
   MAX_QR_TOKENS,
+  PAIRING_TOKEN_TTL_MS,
   QR_TOKEN_TTL_MS,
   SESSION_ABSOLUTE_TTL_MS,
   SESSION_CODE,
@@ -14,6 +16,8 @@ import {
   checkAuthRateLimit,
   clearAllSessions,
   clearAuthRateLimits,
+  consumeAndroidPairHandover,
+  consumePairingToken,
   consumeQrToken,
   createPendingApprovalRequest,
   createSession,
@@ -21,15 +25,19 @@ import {
   getActiveSessionCount,
   getAuthAttemptsSize,
   getDeviceIdFromCookie,
+  getOutstandingPairingTokenCount,
   getOutstandingQrTokenCount,
+  getPendingRequestByPollToken,
   getPinLength,
   getSessionCode,
   getSessionDeviceId,
   isBlockedClient,
+  isBlockedPairClient,
   isDeviceApproved,
   isPendingSession,
   isValidCode,
   isValidSession,
+  mintPairingToken,
   mintQrToken,
   normalizeSourceKey,
   pruneAuthAttempts,
@@ -275,9 +283,10 @@ describe('Session & Auth Rate Limiting', () => {
     const oldToken = r1.request.sessionToken;
     const approved = approvePendingRequestById(r1.request.id, t0 + 1000);
     expect(approved).not.toBeNull();
+    expect(approved!.newSessionToken).toBeDefined();
     expect(approved!.newSessionToken).not.toBe(oldToken);
     expect(isValidSession(oldToken, t0 + 1000)).toBe(false);
-    expect(isValidSession(approved!.newSessionToken, t0 + 1000)).toBe(true);
+    expect(isValidSession(approved!.newSessionToken!, t0 + 1000)).toBe(true);
     expect(isDeviceApproved('p1')).toBe(true);
     unapproveDevice('p1');
     expect(isDeviceApproved('p1')).toBe(false);
@@ -292,8 +301,86 @@ describe('Session & Auth Rate Limiting', () => {
       expect(isBlockedClient('other-dev', '192.168.1.12')).toBe(true);
     }
 
-    const rotatedDirect = rotateSessionToken(approved!.newSessionToken, 'approved', t0 + 2000);
+    const rotatedDirect = rotateSessionToken(approved!.newSessionToken!, 'approved', t0 + 2000);
     expect(rotatedDirect).toBeDefined();
     expect(rotatedDirect).not.toBe(approved!.newSessionToken);
+  });
+
+  it('mints single-use 90s Android pairing tokens (max 5), enforces android_pair handover & separates browser vs android blocks', async () => {
+    const { mkdtempSync, rmSync } = await import('fs');
+    const { join } = await import('path');
+    const { tmpdir } = await import('os');
+    const { initTrustedDeviceStore, resetTrustedDeviceStoreForTests } =
+      await import('./store/trustedDeviceStore.js');
+
+    const dir = mkdtempSync(join(tmpdir(), 'droplan-sess-pair-'));
+    try {
+      initTrustedDeviceStore(dir);
+      const t0 = 5_000_000;
+
+      // Single-use pairing token
+      const pt = mintPairingToken(t0);
+      expect(pt.token.length).toBeGreaterThanOrEqual(24);
+      expect(consumePairingToken(pt.token, t0 + 1000)).toBe(true);
+      expect(consumePairingToken(pt.token, t0 + 1000)).toBe(false);
+
+      // Expiry after 90s
+      const ptExp = mintPairingToken(t0);
+      expect(consumePairingToken(ptExp.token, t0 + PAIRING_TOKEN_TTL_MS)).toBe(false);
+
+      // Bounded at MAX_PAIRING_TOKENS (5)
+      const tokens: string[] = [];
+      for (let i = 0; i < MAX_PAIRING_TOKENS + 2; i++) {
+        tokens.push(mintPairingToken(t0 + i).token);
+      }
+      expect(getOutstandingPairingTokenCount(t0 + 10)).toBe(MAX_PAIRING_TOKENS);
+      expect(consumePairingToken(tokens[0]!, t0 + 10)).toBe(false);
+      expect(consumePairingToken(tokens[tokens.length - 1]!, t0 + 10)).toBe(true);
+
+      // Android pairing pending approval + one-time handover + stable installId deduplication
+      const reqRes = createPendingApprovalRequest({
+        kind: 'android_pair',
+        deviceId: 'pair-install-1',
+        installId: 'pair-install-1',
+        deviceName: 'Pixel 8',
+        sourceIp: '192.168.1.44',
+        now: t0,
+      });
+      expect(reqRes.ok).toBe(true);
+      if (!reqRes.ok) return;
+      expect(reqRes.request.pollToken).toBeDefined();
+      expect(getPendingRequestByPollToken(reqRes.request.pollToken, t0 + 100)?.id).toBe(
+        reqRes.request.id
+      );
+
+      const approved = approvePendingRequestById(reqRes.request.id, t0 + 200);
+      expect(approved?.androidPaired?.deviceId).toMatch(/^android-/);
+      expect(approved?.androidPaired?.deviceToken.length).toBeGreaterThanOrEqual(42);
+
+      const firstHandover = consumeAndroidPairHandover(approved!.request);
+      expect(firstHandover?.deviceId).toBe(approved!.androidPaired!.deviceId);
+      expect(firstHandover?.deviceToken).toBe(approved!.androidPaired!.deviceToken);
+      // One-time handover only
+      expect(consumeAndroidPairHandover(approved!.request)).toBeUndefined();
+      expect(getPendingRequestByPollToken(reqRes.request.pollToken, t0 + 300)).toBeUndefined();
+
+      // Blocking a browser IP does not block Android pairing on that same IP, and vice versa
+      const browserReq = createPendingApprovalRequest({
+        kind: 'browser',
+        deviceId: 'browser-dev',
+        deviceName: 'Chrome Mobile',
+        sourceIp: '192.168.1.77',
+        now: t0,
+      });
+      expect(browserReq.ok).toBe(true);
+      if (browserReq.ok) {
+        blockPendingRequestById(browserReq.request.id, t0 + 100);
+        expect(isBlockedClient('browser-dev', '192.168.1.77')).toBe(true);
+        expect(isBlockedPairClient('install-77', '192.168.1.77')).toBe(false);
+      }
+    } finally {
+      resetTrustedDeviceStoreForTests();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

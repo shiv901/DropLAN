@@ -168,12 +168,14 @@ async function main() {
   // 4) Launch packaged app with isolated userData & free port, verify server + renderer + auth + clean shutdown
   const userDataDir = mkdtempSync(join(tmpdir(), 'droplan-pkg-ud-'));
   const port = await allocateFreePort();
+  const httpsPort = await allocateFreePort();
   const child = spawn(execPath, [], {
     stdio: ['ignore', 'pipe', 'pipe'],
     env: {
       ...cleanEnv,
       DROPLAN_USER_DATA: userDataDir,
       SERVER_PORT: String(port),
+      HTTPS_PORT: String(httpsPort),
       DROPLAN_LOCAL_SECRET: localSecret,
     },
   });

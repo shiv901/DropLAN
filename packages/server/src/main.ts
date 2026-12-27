@@ -6,8 +6,8 @@ import { logger } from './logger.js';
  */
 async function main(): Promise<void> {
   try {
-    const { port } = await startServer();
-    logger.info(`✓ Server started successfully on port ${port}`);
+    const { port, httpsPort } = await startServer();
+    logger.info(`✓ Server started successfully on HTTP port ${port}, HTTPS port ${httpsPort}`);
 
     // Graceful shutdown
     process.on('SIGINT', () => {

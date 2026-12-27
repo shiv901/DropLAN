@@ -7,7 +7,7 @@ import {
   readRouteParam,
   requireLocalAdmin,
 } from '../security/localAccess.js';
-import { resolveCookieDeviceId } from '../session.js';
+import { getAuthenticatedRequestDeviceId } from '../middleware/requireAndroidBearer.js';
 import { getDevice, getDeviceSockets, listDevices } from '../store/deviceStore.js';
 import {
   createPushOffer,
@@ -20,7 +20,7 @@ import {
   type PushOffer,
 } from '../store/pushStore.js';
 import { streamFileWithRange } from '../utils/streamFile.js';
-import { RENDERER_ROOM, emitToRooms } from '../utils/socketRooms.js';
+import { RENDERER_ROOM, emitToRooms, emitToSocketId } from '../utils/socketRooms.js';
 import { logger } from '../logger.js';
 
 const TOKEN_RE = /^[a-f0-9]{48}$/;
@@ -34,7 +34,7 @@ function emitToTargets(
   const deviceIds = targetDeviceId === 'all' ? listDevices().map((d) => d.id) : [targetDeviceId];
   for (const id of deviceIds) {
     for (const sockId of getDeviceSockets(id)) {
-      io.to(sockId).emit(event, payload);
+      emitToSocketId(io, sockId, event, payload);
     }
   }
 }
@@ -99,7 +99,7 @@ export function createPushRouter(io: SocketIOServer, options?: { now?: () => num
   });
 
   router.get('/push/pending', (req: Request, res: Response) => {
-    const deviceId = resolveCookieDeviceId(req.headers.cookie, nowFn());
+    const deviceId = getAuthenticatedRequestDeviceId(req, nowFn());
     const pushes = listPendingForDevice(deviceId).map(toPushSummary);
     res.json({ pushes });
   });
@@ -117,7 +117,7 @@ export function createPushRouter(io: SocketIOServer, options?: { now?: () => num
       return;
     }
 
-    const deviceId = resolveCookieDeviceId(req.headers.cookie, nowFn());
+    const deviceId = getAuthenticatedRequestDeviceId(req, nowFn());
     if (
       !isAuthorizedLocalRequest(req) &&
       offer.targetDeviceId !== 'all' &&

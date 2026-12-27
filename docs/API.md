@@ -275,27 +275,45 @@ Read or switch active phone browser interface (`'v1'` → `index.html`, `'v2'` �
 
 ### Server → Client
 
-| Event                     | Payload                                                                                             | Description                                                            |
-| ------------------------- | --------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| `file:received`           | `{ id, name, size, receivedAt }` (+ `deviceId`, `deviceName`, `diskPath` to `'renderer'` room only) | New file uploaded by phone (attribution stripped for `'phones-auth'`)  |
-| `file:removed`            | `{ id }`                                                                                            | File deleted from disk                                                 |
-| `files:reset`             | `{ files[] }`                                                                                       | Download folder changed — full file list reset                         |
-| `server:connections`      | `{ count, devices[] }`                                                                              | Phone connection count changed                                         |
-| `upload:progress`         | `{ uploadId, filename, pct, received, total }`                                                      | Upload progress update                                                 |
-| `upload:error`            | `{ message, code }`                                                                                 | Upload failed server-side (disk full, permission denied, etc.)         |
-| `file:push`               | `{ token, name, size, createdAt, expiresAt, downloadUrl }`                                          | Mac pushed a file to this phone (or `'all'`)                           |
-| `push:progress`           | `{ token, name, pct, sent, total, deviceId, deviceName }`                                           | Mac → phone download streaming progress (1s throttled)                 |
-| `push:status`             | `{ token, status, deviceId, deviceName }`                                                           | Push state update (`'downloaded'` or `'waiting'` on abort)             |
-| `push:cancelled`          | `{ token }`                                                                                         | Mac cancelled an active push offer                                     |
-| `message:received`        | `{ id, text, sender, deviceId, deviceName, targetDeviceId, createdAt }`                             | New text/clipboard message routed to target + renderer                 |
-| `messages:cleared`        | `{}`                                                                                                | Message history cleared from localhost                                 |
-| `device:pending`          | `{ id, deviceId, deviceName, sourceIp, createdAt, expiresAt }`                                      | New device waiting for Mac approval (`'renderer'` room only)           |
-| `device:pending:resolved` | `{ id, status }`                                                                                    | Pending request approved, denied, cancelled, or expired (`'renderer'`) |
-| `session:pin-changed`     | `{ reason }`                                                                                        | Active PIN rotated (`'brute_force'` or `'settings'`, `'renderer'`)     |
-| `session:expired`         | `{ reason, message? }`                                                                              | Sent to a disconnected/blocked phone before socket teardown            |
-| `auth:pending`            | `{ status: 403, pending: true }`                                                                    | Sent to pending phone sockets (no room memberships)                    |
-| `server:stopping`         | `{}`                                                                                                | Server about to shut down                                              |
+| Event                     | Payload                                                                                             | Description                                                               |
+| ------------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `file:received`           | `{ id, name, size, receivedAt }` (+ `deviceId`, `deviceName`, `diskPath` to `'renderer'` room only) | New file uploaded by phone (attribution stripped for `'phones-auth'`)     |
+| `file:removed`            | `{ id }`                                                                                            | File deleted from disk                                                    |
+| `files:reset`             | `{ files[] }`                                                                                       | Download folder changed — full file list reset                            |
+| `server:connections`      | `{ count, devices[] }`                                                                              | Phone connection count changed                                            |
+| `upload:progress`         | `{ uploadId, filename, pct, received, total }`                                                      | Upload progress update                                                    |
+| `upload:error`            | `{ message, code }`                                                                                 | Upload failed server-side (disk full, permission denied, etc.)            |
+| `file:push`               | `{ token, name, size, createdAt, expiresAt, downloadUrl }`                                          | Mac pushed a file to this phone (or `'all'`)                              |
+| `push:progress`           | `{ token, name, pct, sent, total, deviceId, deviceName }`                                           | Mac → phone download streaming progress (1s throttled)                    |
+| `push:status`             | `{ token, status, deviceId, deviceName }`                                                           | Push state update (`'downloaded'` or `'waiting'` on abort)                |
+| `push:cancelled`          | `{ token }`                                                                                         | Mac cancelled an active push offer                                        |
+| `message:received`        | `{ id, text, sender, deviceId, deviceName, targetDeviceId, createdAt }`                             | New text/clipboard message routed to target + renderer                    |
+| `messages:cleared`        | `{}`                                                                                                | Message history cleared from localhost                                    |
+| `device:pending`          | `{ id, kind?, deviceId, deviceName, sourceIp, createdAt, expiresAt }`                               | New browser or Android pairing device waiting for approval (`'renderer'`) |
+| `device:pending:resolved` | `{ id, status }`                                                                                    | Pending request approved, denied, cancelled, or expired (`'renderer'`)    |
+| `devices:trusted`         | `{ devices: TrustedDeviceSummary[] }`                                                               | Updated trusted Android device list (`'renderer'` room only)              |
+| `session:pin-changed`     | `{ reason }`                                                                                        | Active PIN rotated (`'brute_force'` or `'settings'`, `'renderer'`)        |
+| `session:expired`         | `{ reason, message? }`                                                                              | Sent to a disconnected/blocked/`'forgotten'` client before disconnect     |
+| `auth:pending`            | `{ status: 403, pending: true }`                                                                    | Sent to pending phone sockets (no room memberships)                       |
+| `server:stopping`         | `{}`                                                                                                | Server about to shut down                                                 |
 
 ### Auth & Limits
 
-All Socket.IO handshakes enforce `Host` and `Origin` validation via `createSocketAllowRequest` and cap payloads via `maxHttpBufferSize: 100 KB`. Approved phone sockets join `'phones-auth'` and register in `deviceStore`. Unauthenticated and `pending` phone sockets receive zero rooms, are capped at `5` per normalized source address and `20` total (`429` above cap), and auto-disconnect after `10s` if not approved. Renderer sockets must send `query: { type: 'renderer' }`, connect from loopback, and pass `auth: { token }` matching `DROPLAN_LOCAL_SECRET`.
+All Socket.IO handshakes enforce `Host` and `Origin` validation via `createSocketAllowRequest` and cap payloads via `maxHttpBufferSize: 100 KB`. Approved phone sockets join `'phones-auth'` and register in `deviceStore`. Unauthenticated and `pending` phone sockets receive zero rooms, are capped at `5` per normalized source address and `20` total (`429` above cap), and auto-disconnect after `10s` if not approved. Renderer sockets must send `query: { type: 'renderer' }`, connect from loopback on HTTP `:3000`, and pass `auth: { token }` matching `DROPLAN_LOCAL_SECRET`.
+
+---
+
+## Native Android HTTPS Protocol (`:3443`)
+
+For full details see [ANDROID_PROTOCOL.md](./ANDROID_PROTOCOL.md).
+
+- **Public HTTPS routes** (no Bearer token):
+  - `GET /api/health`
+  - `POST /api/pair`: `{ token, installId, deviceName }` → consumes single-use `90s` pairing token (`401` replay/expired) and creates mandatory pending approval (`202` `{ status: 'pending', pollToken, expiresAt }`).
+  - `POST /api/pair/status`: `{ pollToken }` → returns `pending | denied | expired | approved` (`approved` delivers `{ deviceId, deviceToken }` once).
+- **Authenticated HTTPS routes** (`Authorization: Bearer <deviceToken>`, rejected `401` on HTTP `:3000`): `/api/status`, `/api/info`, `/api/files*`, `/api/upload*`, `/api/push*`, `/api/messages*`. Browser cookies, PIN auth, `?q=` tokens, and localhost/admin routes are rejected on HTTPS.
+- **Localhost Android admin routes** (HTTP loopback + `X-DropLAN-Token` only):
+  - `GET /api/admin/android/info`: returns `{ httpsPort, serverId, fingerprintDisplay, tlsKeyLostWarning }`.
+  - `POST /api/admin/android/pair-qr`: mints single-use `90s` pairing token + SPKI `fingerprintBase64Url` / `fingerprintDisplay`.
+  - `GET /api/devices/trusted`: lists persisted trusted Android devices (`TrustedDeviceSummary[]`).
+  - `DELETE /api/devices/trusted/:id`: forgets device immediately, deletes hash from `trusted-devices.json`, emits `session:expired { reason: 'forgotten' }`, and closes active sockets.

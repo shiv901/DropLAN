@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, type JSX, type KeyboardEvent } from 'react';
-import { Check, Copy, QrCode } from 'lucide-react';
+import { Check, Copy, QrCode, Smartphone } from 'lucide-react';
 import type { ConnectedDevice, ServerInfo } from '@droplan/types';
 import { useUIStore } from '../../stores/uiStore';
 
@@ -11,6 +11,7 @@ interface Props {
   onCopyUrl: () => void;
   onRefreshQr?: () => void | Promise<void>;
   onClearQr?: () => void;
+  onOpenPairAndroid?: () => void | Promise<void>;
 }
 
 interface ViewProps extends Props {
@@ -35,6 +36,7 @@ export function CollapsibleQrCardView({
   secondsLeft,
   onToggle,
   onCollapse,
+  onOpenPairAndroid,
 }: ViewProps): JSX.Element {
   const toggleBtnRef = useRef<HTMLButtonElement | null>(null);
 
@@ -134,6 +136,17 @@ export function CollapsibleQrCardView({
             )}
           </button>
         </div>
+      )}
+
+      {onOpenPairAndroid && (
+        <button
+          type="button"
+          className="v2-pair-android-btn"
+          onClick={() => void onOpenPairAndroid()}
+        >
+          <Smartphone size={13} strokeWidth={2} aria-hidden="true" />
+          <span>Pair Android app</span>
+        </button>
       )}
     </div>
   );

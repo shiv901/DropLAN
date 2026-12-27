@@ -83,14 +83,15 @@ Fix before the next stable release. (Detailed evidence and behaviour notes are i
 
 ## 4. 🚀 Upcoming Major Features
 
-- [ ] **[P2/Major] Native Kotlin Android APK** — dedicated always-connected Android client (replaces keeping a mobile browser tab open)
+- [x] **[P2/Major · Step 1] Native Kotlin Android APK — Server + Mac Groundwork** ([ANDROID_PROTOCOL.md](./ANDROID_PROTOCOL.md))
+  - Dedicated SPKI-pinned ECDSA P-256 HTTPS/WSS listener (`:3443` default, always-on while sharing, key-preserving rebuilds via `@peculiar/x509` + explicit `tlsKeyLostWarning`).
+  - Single-use `90s` `droplan://pair` QR codes, mandatory Mac approval (`android_pair` inline modal & sidebar prompt), stable `installId` deduplication, SHA-256 hashed 32-byte Bearer tokens (`trusted-devices.json` `0o600`), strict HTTP/HTTPS credential isolation, `_droplan._tcp` `httpsPort` + `serverId` TXT records, `· Browser` / `· App` separation, and **Settings → Trusted Android Devices → Forget**. _(Native iOS client is explicitly out of scope; iPhone stays browser-only.)_
+- [ ] **[P2/Major · Step 2] Native Kotlin Android APK (Client App)** — dedicated always-connected Android client against pinned HTTPS `:3443`
   - **Android Client**:
-    - Foreground Service (`dataSync` type + persistent notification for Android 14+) keeping Socket.IO connected in background/screen-off.
-    - `NsdManager` (`_droplan._tcp`) auto-discovery + CameraX QR scanner + manual PIN entry.
-    - `OkHttp` persistent cookie jar + chunked upload worker (`WorkManager` / foreground stream) + system `DownloadManager` / direct stream saving.
-    - Android Share Sheet integration (`ACTION_SEND`, `ACTION_SEND_MULTIPLE`) + `network_security_config` allowing cleartext LAN HTTP.
-  - **Server Prerequisite**:
-    - Persistent paired-device auth tokens stored on Mac (`userData`) so Android stays paired across Mac server restarts (currently `SESSION_CODE` and `activeSessions` reset on restart → `401`).
+    - Foreground Service (`dataSync` type + persistent notification for Android 14+) keeping Socket.IO connected over WSS in background/screen-off.
+    - `NsdManager` (`_droplan._tcp` + `serverId` / `httpsPort` TXT) auto-discovery + CameraX `droplan://pair` QR scanner.
+    - `OkHttp` `CertificatePinner` (SPKI SHA-256) + persistent `Authorization: Bearer` token in Keystore/`EncryptedSharedPreferences` (survives Mac restarts & DHCP IP changes until **Forget**).
+    - Chunked upload worker (`WorkManager` / foreground stream) + system `DownloadManager` / direct TLS stream saving + Android Share Sheet integration (`ACTION_SEND`, `ACTION_SEND_MULTIPLE`).
 
 ---
 
@@ -101,7 +102,7 @@ Fix before the next stable release. (Detailed evidence and behaviour notes are i
 - [x] **Send to phone (H1)** — push files from Mac to one or all connected phones ([SEND_TO_PHONE.md](./SEND_TO_PHONE.md))
   - `app:selectFiles`, `FileList` quick-send, `SendToPhoneModal`, `pushStore` (15m TTL), `GET /api/push/:token` (Range + `push:progress`), `file:push`/`push:status`/`push:cancelled`, phone `"Incoming from Mac"` card + `GET /api/push/pending`.
 - [ ] **[P3] Request-to-connect mode** — phone discovers DropLAN via mDNS and requests to join; Mac approves/declines via IPC dialog.
-- [ ] **[P2/Security] Remember approved devices across sessions & server restarts** — once a device is approved on the Mac, optionally save its signed device trust record (`droplan_device` + device fingerprint/name/last-seen) in `userData` (`0o600`) so previously allowed phones skip re-approval on subsequent sessions/restarts until revoked via **Forget / Block** (paired with Settings / Devices list controls and persistent Android APK auth tokens).
+- [ ] **[P2/Security] Remember approved web browser devices across sessions & server restarts** — native Android apps already persist trusted SHA-256 tokens until **Forget**; extend optional persistent trust to **browser** sessions (`droplan_device`) with Settings revocation.
 - [ ] **[P3] Remember devices & nicknames** — store custom device nicknames in Mac preferences keyed by `droplan_device`, show nickname + last-seen time in device list & picker.
 - [ ] **[P3] Selective folder sharing** — toggle whether `~/Downloads/DropLAN` contents are browsable/downloadable by connected phones (currently all authenticated phones can list & download all files).
 - [ ] **[P3] Configurable PIN length (3–8 digits)** — extend beyond `4 | 6` once `pinLength` wiring is complete.
@@ -187,5 +188,5 @@ Fix before the next stable release. (Detailed evidence and behaviour notes are i
 ## 8. Recommended Implementation Order
 
 1. **Completed**: P1 security/reliability hardening (`0.9.0`), **Bidirectional Text & Clipboard Sharing (`0.10.0`)**, **DropLAN V2 UI (`0.11.0`, default on `main`)**, **P2 Polish (`0.12.0`)**, **V2 Mac Interaction Polish (`0.13.0`)**, **Unified V2 Activity Feed (`0.14.0`)**, **Phone Web Client V2 Redesign (`0.15.0`)**, **Phone V2 Collapsible Push/Upload Groups & Playwright E2E (`0.15.1`)**, and **Mac Transfers Feed V2 & Cleanup (`0.16.0` / `0.16.1`)**.
-2. **Upcoming Major Feature**: **Native Kotlin Android APK** + persistent paired-device auth on server.
-3. **Optional Future (`P3`)**: Selective folder sharing, request-to-connect mode, remember devices & nicknames, in-app Start Sharing after Stop, configurable PIN length (3–8), Windows/Linux, auto-update, local TLS / HTTPS evaluation.
+2. **Upcoming Major Feature**: **Native Kotlin Android APK (Step 2 client)** against shipped pinned HTTPS `:3443` groundwork (Step 1 complete; no native iOS work).
+3. **Optional Future (`P3`)**: Selective folder sharing, request-to-connect mode, remember browser devices & nicknames, in-app Start Sharing after Stop, configurable PIN length (3–8), Windows/Linux, auto-update, mobile-browser TLS evaluation.

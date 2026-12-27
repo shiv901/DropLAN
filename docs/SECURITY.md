@@ -66,14 +66,16 @@ Otherwise                            →  401 Unauthorized (generic body; never 
 
 ## Localhost-Only Admin Endpoints
 
-Require loopback IP (`403` off-loopback) **and** valid `X-DropLAN-Token` (`401` on loopback without secret):
+Require loopback IP (`403` off-loopback) **and** valid `X-DropLAN-Token` (`401` on loopback without secret), and are rejected on HTTPS `:3443`:
 
 - `GET /api/session-code` — returns the PIN.
-- `GET /api/devices` — lists connected devices.
+- `GET /api/devices` — lists connected devices (`clientType`: `'browser'` | `'android'`).
+- `GET /api/devices/trusted` & `DELETE /api/devices/trusted/:id` — list/forget paired Android apps.
+- `GET /api/admin/android/info` & `POST /api/admin/android/pair-qr` — read TLS pin/status and mint single-use Android pairing QR tokens.
 - `POST /api/shutdown` — stops server.
 - `POST /api/admin/set-download-folder` — updates download directory.
 - `GET /api/admin/ui-version` & `POST /api/admin/set-ui-version` — reads/switches phone UI version (`v1` | `v2`).
-- `GET /api/devices/pending`, `POST /api/devices/:id/{approve,deny,block,disconnect}` — device approval, blocking & session revocation.
+- `GET /api/devices/pending`, `POST /api/devices/:id/{approve,deny,block,disconnect}` — device approval, blocking & session revocation (also handles `android_pair` requests).
 - `POST /api/admin/pin-length`, `POST /api/admin/require-approval`, `POST /api/admin/qr` — live security config & single-use QR token minting.
 - `DELETE /api/files/:id` & `DELETE /api/messages` — file removal and history clearing.
 
@@ -107,11 +109,22 @@ Require loopback IP (`403` off-loopback) **and** valid `X-DropLAN-Token` (`401` 
 
 ---
 
+## Native Android Pinned HTTPS Listener (`:3443`)
+
+For the complete wire spec see [ANDROID_PROTOCOL.md](./ANDROID_PROTOCOL.md):
+
+- **Always-on SPKI-pinned TLS (`tlsCert.ts`)**: Generates ECDSA P-256 self-signed certificates (`@peculiar/x509`) with `server-key.pem` (`0o600`) and `server-cert.pem` (`0o600`) under `DROPLAN_DATA_DIR/tls/` (`0o700`). Persisted private keys are never replaced silently; missing/corrupt/expiring certificates rebuild from the existing key (preserving the SHA-256 SPKI pin), while missing private keys trigger `tlsKeyLostWarning`.
+- **Mandatory approval + one-time token delivery**: `POST /api/pair` validates the single-use `90s` `droplan://pair` token and always creates an `android_pair` pending approval request on Mac (even when browser `requireApproval` is off). After Mac Allow, `POST /api/pair/status` returns a 32-byte `deviceToken` once. Server persists only its SHA-256 hash (`trusted-devices.json`, `0o600`) checked via `crypto.timingSafeEqual`.
+- **Strict credential separation**: `Authorization: Bearer` tokens fail (`401`) on HTTP `:3000`; browser cookies, PIN auth, `?q=` QR tokens, HTML pages, `X-DropLAN-Token`, and admin routes fail on HTTPS `:3443` (only `/api/health`, `/api/pair`, and `/api/pair/status` respond without a Bearer token on HTTPS).
+- **Separate client identities & revocation**: Same physical phone using both browser (`· Browser`) and Android app (`· App`) receives separate IDs; browser blocks never revoke a paired app, while Mac **Settings → Trusted Android Devices → Forget** immediately deletes the hash and disconnects the Android WSS session (`reason: 'forgotten'`).
+
+---
+
 ## What Is NOT Protected
 
 - **Renderer raw-path residual risk on `POST /api/push`**: Because the renderer holds `DROPLAN_LOCAL_SECRET` and calls `POST /api/push` directly with `filePaths`, main-process checks on `app:selectFiles` / `app:validateDropPaths` do not stop a compromised renderer from pushing arbitrary Mac-readable files (mitigated partially by server `realpathSync` / `isFile()` checks). Planned follow-up (tracked in `TODO.md` alongside Zero-CORS main-process proxying): main issues opaque one-time **path grants** when files are picked/dropped and `POST /api/push` redeems grants rather than raw paths.
 - **Download without knowing filename** — `GET /api/files/:id/download` is protected by auth, but no per-file access control beyond session.
-- **Encryption in transit** — Plain HTTP/WS. LAN eavesdropping is possible.
+- **Browser encryption in transit** — Phone browser traffic on `:3000` remains plain HTTP/WS (`:3443` HTTPS is native-app-only).
 - **Public network safety** — PIN is visible on the Mac screen. Avoid use on untrusted networks.
 
 ---
@@ -121,4 +134,5 @@ Require loopback IP (`403` off-loopback) **and** valid `X-DropLAN-Token` (`401` 
 - [x] Global brute-force protection, 6-digit default PIN, single-use `?q=` QR tokens, device approval, strict CSP & session limits (`F-04`, `F-05`, `F-09`, `F-11`)
 - [x] Configurable PIN length (`4` / `6` digits live in settings panel)
 - [x] Device approval prompt (`Allow` / `Deny` / `Block` & per-device `Disconnect`)
-- [ ] HTTPS via self-signed cert (for encrypted LAN transport)
+- [x] Persistent pinned HTTPS `:3443` + SHA-256 Bearer tokens for native Android (`ANDROID_PROTOCOL.md`)
+- [ ] HTTPS for mobile browsers (P3)

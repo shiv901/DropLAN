@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type DragEvent, type JSX } from 'react';
+import { useEffect, useMemo, useRef, useState, type DragEvent, type JSX } from 'react';
 import {
   AlertTriangle,
   CircleAlert,
@@ -25,12 +25,13 @@ import {
 } from '../../hooks/useActivityFeed';
 import type { DropLanController } from '../../hooks/useDropLanController';
 import { formatMiddleTruncatedPath, openDownloadFolderSafe } from '../../utils/fileActions';
-import { getSendCandidates } from '../../utils/targetResolver';
-import type { ReceivedFile } from '@droplan/types';
+import { formatDeviceLabel, getSendCandidates } from '../../utils/targetResolver';
+import type { ClientTransportType, ReceivedFile } from '@droplan/types';
 import { CollapsibleQrCard } from './CollapsibleQrCard';
 import { FeedFilters } from './FeedFilters';
 import { ActivityFeed } from './ActivityFeed';
 import { Composer } from './Composer';
+import { PairAndroidModal } from './PairAndroidModal';
 
 interface Props {
   controller: DropLanController;
@@ -62,7 +63,11 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
   const [anchorId, setAnchorId] = useState<string | null>(null);
   const [singleTrashTarget, setSingleTrashTarget] = useState<ReceivedFile | null>(null);
   const [groupExpandedMap, setGroupExpandedMap] = useState<Map<string, boolean>>(() => new Map());
-  const [seenDevices, setSeenDevices] = useState<Array<{ id: string; name: string }>>([]);
+  const [seenDevices, setSeenDevices] = useState<
+    Array<{ id: string; name: string; clientType?: ClientTransportType }>
+  >([]);
+  const [pairModalOpen, setPairModalOpen] = useState(false);
+  const [pairLoading, setPairLoading] = useState(false);
 
   const {
     serverInfo,
@@ -70,6 +75,9 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
     devices,
     connectedDevices,
     pendingRequests = [],
+    pairQr = null,
+    mintAndroidPairQr,
+    clearPairQr,
     files,
     activeUploads,
     pushHistory,
@@ -107,10 +115,10 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
       for (const dev of devices) {
         const idx = map.get(dev.id);
         if (idx === undefined) {
-          next.unshift({ id: dev.id, name: dev.name });
+          next.unshift({ id: dev.id, name: dev.name, clientType: dev.clientType });
           changed = true;
-        } else if (next[idx]?.name !== dev.name) {
-          next[idx] = { id: dev.id, name: dev.name };
+        } else if (next[idx]?.name !== dev.name || next[idx]?.clientType !== dev.clientType) {
+          next[idx] = { id: dev.id, name: dev.name, clientType: dev.clientType };
           changed = true;
         }
       }
@@ -337,6 +345,31 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
     }
   };
 
+  const hadPairQrRef = useRef(false);
+
+  useEffect(() => {
+    if (pairQr) {
+      hadPairQrRef.current = true;
+      return;
+    }
+    if (pairModalOpen && hadPairQrRef.current) {
+      hadPairQrRef.current = false;
+      setPairModalOpen(false);
+    }
+  }, [pairModalOpen, pairQr]);
+
+  const handleOpenPairAndroid = async () => {
+    hadPairQrRef.current = false;
+    setPairModalOpen(true);
+    setPairLoading(true);
+    try {
+      const minted = await mintAndroidPairQr?.();
+      if (!minted) setPairModalOpen(false);
+    } finally {
+      setPairLoading(false);
+    }
+  };
+
   const handleCopyUrl = async () => {
     if (!serverInfo?.lanUrl) return;
     const ok = await copyMessageText(serverInfo.lanUrl);
@@ -419,6 +452,7 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
             onCopyUrl={() => void handleCopyUrl()}
             onRefreshQr={refreshQr}
             onClearQr={clearQrImage}
+            onOpenPairAndroid={mintAndroidPairQr ? () => handleOpenPairAndroid() : undefined}
           />
 
           {/* Connected & Session-Seen Devices (click toggles feed filter) */}
@@ -433,7 +467,11 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
                   <div key={req.id} className="v2-approval-card">
                     <div className="v2-approval-head">
                       <ShieldAlert size={14} strokeWidth={2} className="v2-approval-icon" />
-                      <span className="v2-approval-title">Connection request</span>
+                      <span className="v2-approval-title">
+                        {req.kind === 'android_pair'
+                          ? 'Android app pairing request'
+                          : 'Connection request'}
+                      </span>
                     </div>
                     <div className="v2-approval-device">{req.deviceName}</div>
                     <div className="v2-approval-meta">
@@ -470,10 +508,12 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
             )}
 
             {feedDevices.length === 0 ? (
-              <div className="v2-empty-devices">
-                <p className="v2-empty-title">No phones connected</p>
-                <p className="v2-muted-note">Scan the QR code or enter the PIN above</p>
-              </div>
+              pendingRequests.length === 0 ? (
+                <div className="v2-empty-devices">
+                  <p className="v2-empty-title">No phones connected</p>
+                  <p className="v2-muted-note">Scan the QR code or enter the PIN above</p>
+                </div>
+              ) : null
             ) : (
               <ul className="v2-device-list" aria-label="Filter transfers by device">
                 {feedDevices.map((d) => {
@@ -487,12 +527,12 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
                         onClick={() => setDeviceFilter((prev) => (prev === d.id ? 'all' : d.id))}
                         title={
                           d.online
-                            ? `Filter transfers for ${d.name}`
-                            : `${d.name} (offline) — click to filter`
+                            ? `Filter transfers for ${formatDeviceLabel(d)}`
+                            : `${formatDeviceLabel(d)} (offline) — click to filter`
                         }
                       >
                         <span className="v2-device-icon">{renderDeviceIcon(d.name)}</span>
-                        <span className="v2-device-name">{d.name}</span>
+                        <span className="v2-device-name">{formatDeviceLabel(d)}</span>
                         {!d.online && <span className="v2-device-offline-tag">Offline</span>}
                         <span
                           className="v2-device-status"
@@ -694,6 +734,27 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
         </main>
       </div>
       <ToastContainer />
+      <PairAndroidModal
+        open={pairModalOpen}
+        pairQr={pairQr}
+        loading={pairLoading}
+        pendingPairRequests={pendingRequests.filter((r) => r.kind === 'android_pair')}
+        onApprovePair={(id) => approvePendingRequest?.(id)}
+        onDenyPair={(id) => denyPendingRequest?.(id)}
+        onBlockPair={(id) => blockPendingRequest?.(id)}
+        onRefresh={async () => {
+          setPairLoading(true);
+          try {
+            await mintAndroidPairQr?.();
+          } finally {
+            setPairLoading(false);
+          }
+        }}
+        onClose={() => {
+          setPairModalOpen(false);
+          clearPairQr?.();
+        }}
+      />
     </div>
   );
 }

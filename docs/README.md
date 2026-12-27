@@ -13,6 +13,7 @@ This folder contains living documentation for the DropLAN project. These files a
 | [FOLDER_STRUCTURE.md](./FOLDER_STRUCTURE.md)     | Full annotated directory tree                                                        |
 | [STATE_MANAGEMENT.md](./STATE_MANAGEMENT.md)     | React state, Zustand stores, server stores, IPC contract                             |
 | [SECURITY.md](./SECURITY.md)                     | Auth model, threat model, what is/isn't protected                                    |
+| [ANDROID_PROTOCOL.md](./ANDROID_PROTOCOL.md)     | Pinned HTTPS `:3443` listener, SPKI pinning, `droplan://pair` & credential isolation |
 | [AUDIT.md](./AUDIT.md)                           | Security/performance audit (`F-01`..`F-11` Fixed), Electron 45 benchmarks & Re-audit |
 | [DEBUGGING.md](./DEBUGGING.md)                   | Common issues + curl commands                                                        |
 | [KNOWN_ISSUES.md](./KNOWN_ISSUES.md)             | Active bugs, parked issues, fixed issues                                             |

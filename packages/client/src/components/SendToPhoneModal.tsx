@@ -1,6 +1,7 @@
 import { useEffect, type JSX } from 'react';
 import { ArrowRight, Laptop, Radio, Smartphone, Tablet, X } from 'lucide-react';
 import type { ConnectedDevice } from '@droplan/types';
+import { formatDeviceLabel } from '../utils/targetResolver';
 
 interface Props {
   open: boolean;
@@ -92,7 +93,7 @@ export function SendToPhoneModal({
                 <DeviceIcon name={dev.name} />
               </span>
               <span className="device-picker-info">
-                <strong>{dev.name}</strong>
+                <strong>{formatDeviceLabel(dev)}</strong>
                 <small>
                   Connected{' '}
                   {new Date(dev.connectedAt).toLocaleTimeString([], {
