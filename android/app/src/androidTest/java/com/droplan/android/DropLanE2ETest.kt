@@ -252,8 +252,9 @@ class DropLanE2ETest {
         // 8. Bidirectional text exchange
         val sentText = "From Android 🧪"
         composeRule.onNodeWithText("Paste a link or text for Mac").performTextInput(sentText)
-        composeRule.onNodeWithContentDescription("Send").performClick()
         runCatching { Espresso.closeSoftKeyboard() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Send").performClick()
         waitUntilNodeExists(sentText)
         composeRule.waitUntil(10_000L) {
             callCtrlGet("/test/messages").contains(sentText)

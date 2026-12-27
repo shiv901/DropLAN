@@ -18,6 +18,7 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.droplan.android.DropLanApp
 import com.droplan.android.MainActivity
+import com.droplan.android.R
 import com.droplan.android.data.ConnectionState
 import com.droplan.android.data.DropLanUiState
 import com.droplan.android.data.OfferSaveState
@@ -167,7 +168,7 @@ class DropLanConnectionService : Service() {
         )
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_sys_upload_done)
+            .setSmallIcon(R.drawable.ic_stat_droplan)
             .setContentTitle("DropLAN")
             .setContentText(formatStatusLine(state))
             .setOngoing(true)

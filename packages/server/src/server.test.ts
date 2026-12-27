@@ -636,6 +636,8 @@ describe('Server Auth, QR Auto-Login & Browser UI', () => {
     expect(v2Html).toContain('composer-send-btn');
     expect(v2Html).toContain('M10.03 15.76');
     expect(v2Html).toContain('onmac-search');
+    expect(v2Html).toContain('href="/favicon.svg"');
+    expect(indexHtml).toContain('href="/favicon.svg"');
     expect(v2Html).toContain('RECENT TRANSFERS');
     expect(v2Html).toContain('Drop to send to Mac');
     expect(v2Html).toContain("Folders can't be sent");

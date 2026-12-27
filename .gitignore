@@ -12,6 +12,8 @@ playwright-report/
 # Production
 dist/
 build/
+!packages/electron/build/
+!packages/electron/build/**
 out/
 
 # Misc

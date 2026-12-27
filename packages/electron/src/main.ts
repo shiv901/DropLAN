@@ -1277,6 +1277,15 @@ function setupEventHandlers(): void {
   }
 
   app.on('ready', () => {
+    if (process.platform === 'darwin' && !app.isPackaged) {
+      const dockIconPath = join(__dirname, '..', '..', 'packages', 'electron', 'build', 'icon.png');
+      if (existsSync(dockIconPath)) {
+        const dockIcon = nativeImage.createFromPath(dockIconPath);
+        if (!dockIcon.isEmpty()) {
+          app.dock?.setIcon(dockIcon);
+        }
+      }
+    }
     setPowerSaveMode('sharing');
     configureSessionHardening(process.env['VITE_DEV_SERVER_URL']);
     installPackagedAppMenu();

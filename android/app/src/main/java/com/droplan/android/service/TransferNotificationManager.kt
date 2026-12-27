@@ -14,6 +14,7 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.droplan.android.MainActivity
+import com.droplan.android.R
 
 internal data class TransferAlertContent(
     val title: String,
@@ -161,7 +162,7 @@ class TransferNotificationManager(private val context: Context) {
         val content = NotificationVisibilityPolicy.formatIncomingFiles(macName, snapshot)
         postNotification(
             notificationId = FILE_NOTIFICATION_ID,
-            smallIcon = android.R.drawable.stat_sys_download_done,
+            smallIcon = R.drawable.ic_stat_droplan,
             content = content,
             useBigTextForSingle = false
         )
@@ -183,7 +184,7 @@ class TransferNotificationManager(private val context: Context) {
         val content = NotificationVisibilityPolicy.formatIncomingTexts(macName, snapshot)
         postNotification(
             notificationId = TEXT_NOTIFICATION_ID,
-            smallIcon = android.R.drawable.stat_notify_chat,
+            smallIcon = R.drawable.ic_stat_droplan,
             content = content,
             useBigTextForSingle = true
         )

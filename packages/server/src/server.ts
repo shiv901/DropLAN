@@ -888,6 +888,16 @@ export function createApp(
 
   app.use('/fonts', express.static(join(serverDir, 'browser-ui', 'fonts'), { maxAge: '1d' }));
 
+  const faviconPath = join(serverDir, 'browser-ui', 'favicon.svg');
+  app.get('/favicon.svg', (_req: Request, res: Response) => {
+    if (!existsSync(faviconPath)) {
+      res.status(404).end();
+      return;
+    }
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.sendFile(faviconPath);
+  });
+
   const socketClientBundled = join(serverDir, 'browser-ui', 'socket.io.min.js');
   const socketClientRootNodeModules = join(
     serverDir,

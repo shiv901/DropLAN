@@ -42,6 +42,7 @@ droplan/
 │   │   │   │   ├── socketRooms.ts ← Socket.IO room routing helpers
 │   │   │   │   └── streamFile.ts  ← shared O_RDONLY | O_NOFOLLOW HTTP Range streaming helper
 │   │   │   └── browser-ui/
+│   │   │       ├── favicon.svg    ← DropLAN browser tab favicon SVG
 │   │   │       ├── index.html     ← V1 phone web UI (frozen fallback, vanilla HTML/JS/CSS)
 │   │   │       ├── v2.html        ← V2 mobile web UI (Transfers + Mac files, timeline cards, state machine)
 │   │   │       ├── pending.html   ← phone device-approval waiting/denied/expired page
@@ -93,6 +94,7 @@ droplan/
 │   │   └── vite.config.ts
 │   │
 │   ├── electron/
+│   │   ├── build/                 ← app icons (icon.icns, icon.png, icon.svg, trayTemplate*.png)
 │   │   ├── afterPack.mjs          ← electron-builder hook flipping 6 production Electron fuses (staged on macOS)
 │   │   └── src/
 │   │       ├── main.ts            ← lifecycle, IPC handlers, app://droplan protocol, fetchSessionCode, QR gen

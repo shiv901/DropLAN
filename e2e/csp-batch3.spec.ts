@@ -95,6 +95,10 @@ test.describe('Phone Browser Strict CSP Verification (Chromium & WebKit)', () =>
       await expect(page.locator('#pinRow')).toBeVisible();
       await expect(page.locator('.pin-box')).toHaveCount(h.pin.length);
 
+      const favRes = await fetch(`${h.baseUrl}/favicon.svg`);
+      expect(favRes.status).toBe(200);
+      expect(favRes.headers.get('content-type') ?? '').toContain('image/svg+xml');
+
       // Submit PIN digits manually to exercise auth.html flow -> lands on pending.html
       const digits = h.pin.split('');
       for (let i = 0; i < digits.length; i++) {
