@@ -511,6 +511,18 @@ test.describe('Security Batch 2 E2E (F-06 & F-08)', () => {
       await retryBtn.click();
       await expect(page.locator('#panel-transfers')).toContainText('Delivered');
 
+      // Composer matches Android without browser clipboard button: icon-only Send button height-aligned with text input
+      const sendBtnBox = await page.locator('#composer-dock #text-send-btn').boundingBox();
+      const inputWrapBox = await page.locator('#composer-dock .composer-input-wrap').boundingBox();
+      expect(sendBtnBox).not.toBeNull();
+      expect(inputWrapBox).not.toBeNull();
+      if (sendBtnBox && inputWrapBox) {
+        expect(Math.abs(sendBtnBox.height - inputWrapBox.height)).toBeLessThanOrEqual(2);
+      }
+      await expect(page.locator('#composer-dock #paste-action-btn')).toHaveCount(0);
+      await expect(page.locator('#text-send-btn')).toHaveText('');
+      await expect(page.locator('#text-send-btn')).toHaveAttribute('aria-label', 'Send');
+
       // One-tap Send while keyboard-open keeps #text-input focused AND keeps #v2-bottom-nav visible
       const textInput = page.locator('#text-input');
       await textInput.focus();

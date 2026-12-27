@@ -390,13 +390,15 @@ export function filterActivityFeed(
 export function collectFeedDevices(
   items: TransferItem[],
   connectedDevices: ConnectedDevice[],
-  seenDevices: ReadonlyArray<Pick<ConnectedDevice, 'id' | 'name' | 'clientType'>> = []
+  seenDevices: ReadonlyArray<Pick<ConnectedDevice, 'id' | 'name' | 'clientType'>> = [],
+  removedDeviceIds?: ReadonlySet<string>
 ): FeedDeviceOption[] {
   const map = new Map<string, FeedDeviceOption>();
   for (const d of connectedDevices) {
     map.set(d.id, { id: d.id, name: d.name, online: true, clientType: d.clientType });
   }
   for (const d of seenDevices) {
+    if (removedDeviceIds?.has(d.id)) continue;
     if (!map.has(d.id)) {
       map.set(d.id, {
         id: d.id,
@@ -408,6 +410,7 @@ export function collectFeedDevices(
   }
   for (const item of items) {
     if (!item.deviceId || item.deviceId === 'all' || item.deviceId === 'mac') continue;
+    if (removedDeviceIds?.has(item.deviceId)) continue;
     if (!map.has(item.deviceId)) {
       map.set(item.deviceId, {
         id: item.deviceId,
@@ -427,6 +430,7 @@ export function useActivityFeed(params: {
   uploads: UploadProgress[];
   devices: ConnectedDevice[];
   seenDevices?: ReadonlyArray<Pick<ConnectedDevice, 'id' | 'name' | 'clientType'>>;
+  removedDeviceIds?: ReadonlySet<string>;
   filters: ActivityFeedFilters;
 }): {
   items: TransferItem[];
@@ -434,7 +438,8 @@ export function useActivityFeed(params: {
   entries: TransferFeedEntry[];
   feedDevices: FeedDeviceOption[];
 } {
-  const { files, messages, pushes, uploads, devices, seenDevices, filters } = params;
+  const { files, messages, pushes, uploads, devices, seenDevices, removedDeviceIds, filters } =
+    params;
 
   const items = useMemo(
     () => buildActivityFeed({ files, messages, pushes, uploads, devices }),
@@ -442,8 +447,8 @@ export function useActivityFeed(params: {
   );
 
   const feedDevices = useMemo(
-    () => collectFeedDevices(items, devices, seenDevices),
-    [items, devices, seenDevices]
+    () => collectFeedDevices(items, devices, seenDevices, removedDeviceIds),
+    [items, devices, seenDevices, removedDeviceIds]
   );
 
   const filteredItems = useMemo(() => filterActivityFeed(items, filters), [items, filters]);

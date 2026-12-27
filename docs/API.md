@@ -95,6 +95,7 @@ Remove file from registry and disk (**localhost + `X-DropLAN-Token` only** — `
 Upload one or more files (multipart field `files`, max 50 files, 500 GB per file) or resumable binary chunks (`<= 16 MiB` per chunk, `0 <= offset < totalSize` or `offset === 0` for empty files):
 
 - Rejects chunks exceeding `min(totalSize - offset, 16 MiB)` immediately with `413` (`CHUNK_TOO_LARGE`) without corrupting prior verified chunks; malformed/negative/out-of-range offsets return `400`.
+- `GET /api/upload/chunk/:uploadId` and `POST /api/upload/complete` retain completed upload summaries for the 30-minute TTL (`MAX_COMPLETED_CHUNK_CACHE = 256`, device-scoped) so retrying after a lost `/api/upload/complete` response returns `{ completed: true, uploaded }` / `{ uploaded }` idempotently without creating duplicate files.
 - Enforces `statfsSync` free-space pre-checks (`free >= totalSize + max(1 GiB, 5% of volume) + reservedBytesByOtherSessions`) returning `507` (`"Not enough free space on the Mac"`, `code: 'INSUFFICIENT_STORAGE'`), upload initiation rate limit (`60/min` per device → `429`), and quotas (`8` active chunk sessions / `64 GiB` pending per device, `32` total sessions → `429`).
 - Applies macOS `com.apple.quarantine` (`0081;<hex>;DropLAN;`) on received files at completion and sanitizes names via `sanitizeFileName` (NFC, control/bidi strip, `255` UTF-8 byte cap).
 
@@ -292,6 +293,7 @@ Read or switch active phone browser interface (`'v1'` → `index.html`, `'v2'` �
 | `device:pending`          | `{ id, kind?, deviceId, deviceName, sourceIp, createdAt, expiresAt }`                               | New browser or Android pairing device waiting for approval (`'renderer'`) |
 | `device:pending:resolved` | `{ id, status }`                                                                                    | Pending request approved, denied, cancelled, or expired (`'renderer'`)    |
 | `devices:trusted`         | `{ devices: TrustedDeviceSummary[] }`                                                               | Updated trusted Android device list (`'renderer'` room only)              |
+| `device:removed`          | `{ deviceId, reason }` (`'forgotten' \| 'replaced'`)                                                | Evict forgotten/re-paired device from Mac sidebar (`'renderer'` room)     |
 | `session:pin-changed`     | `{ reason }`                                                                                        | Active PIN rotated (`'brute_force'` or `'settings'`, `'renderer'`)        |
 | `session:expired`         | `{ reason, message? }`                                                                              | Sent to a disconnected/blocked/`'forgotten'` client before disconnect     |
 | `auth:pending`            | `{ status: 403, pending: true }`                                                                    | Sent to pending phone sockets (no room memberships)                       |

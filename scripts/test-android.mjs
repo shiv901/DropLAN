@@ -64,7 +64,7 @@ function getBootedSerial() {
   if (res.status !== 0) return null;
   for (const line of res.stdout.split('\n')) {
     const trimmed = line.trim();
-    if (trimmed.endsWith('\tdevice')) {
+    if (trimmed.startsWith('emulator-') && trimmed.endsWith('\tdevice')) {
       return trimmed.split('\t')[0];
     }
   }
@@ -285,6 +285,18 @@ async function main() {
             });
             res.writeHead(200, { 'content-type': 'application/json' });
             res.end(JSON.stringify(out));
+            return;
+          }
+
+          if (req.method === 'POST' && req.url === '/test/disconnect-all') {
+            const { devices } = await callMacLocal('GET', '/api/devices');
+            for (const d of devices || []) {
+              if (d.clientType === 'android') {
+                await callMacLocal('POST', `/api/devices/${encodeURIComponent(d.id)}/disconnect`);
+              }
+            }
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({ disconnected: (devices || []).length }));
             return;
           }
 

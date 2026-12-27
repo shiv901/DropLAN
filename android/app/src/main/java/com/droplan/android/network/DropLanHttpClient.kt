@@ -252,10 +252,14 @@ class DropLanHttpClient(
         )
 
         var offset = 0L
-        if (probeExisting && totalSize > 0L) {
+        if (probeExisting) {
             when (val status = probeChunkStatus(deviceToken, uploadId)) {
                 is ApiResult.Success -> {
-                    if (status.value.exists && status.value.receivedBytes in 0L..totalSize) {
+                    if (status.value.completed && status.value.uploaded != null) {
+                        onProgress(totalSize, totalSize)
+                        return@withContext ApiResult.Success(status.value.uploaded)
+                    }
+                    if (totalSize > 0L && status.value.exists && status.value.receivedBytes in 0L..totalSize) {
                         offset = status.value.receivedBytes
                         onProgress(offset, totalSize)
                     }

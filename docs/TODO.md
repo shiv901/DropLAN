@@ -55,6 +55,7 @@ Fix before the next stable release. (Detailed evidence and behaviour notes are i
 > Scheduled after stabilizing the P1 security/reliability items above. Designed as a lightweight local-network text & clipboard utility — not a heavyweight chat platform.
 
 - [x] **[P2] Bidirectional Text & Clipboard Sharing (Mac ↔ Phone)** — completed in v0.10.0 (`messageStore.ts`, `/api/messages`, Socket.IO `message:received` / `messages:cleared`, `app:readClipboard` / `app:writeClipboard` IPC, `MessagesPanel.tsx`, and phone UI Messages section with `execCommand` HTTP clipboard fallback).
+- [ ] **[P2/P3] Delete individual text messages across all clients (Mac, Phone Web, Android)** — add `DELETE /api/messages/:id`, `message:deleted` Socket.IO event, per-device deletion authorization, and row delete actions on Mac V1/V2, phone web (`v2.html`/`index.html`), and Android _(requires revisiting the `"Editing or deleting individual texts"` exclusion in [PRODUCT_PRINCIPLES.md](./PRODUCT_PRINCIPLES.md))_.
 
 ### Other P2 Improvements & Edge-Case Fixes
 
@@ -92,9 +93,10 @@ Fix before the next stable release. (Detailed evidence and behaviour notes are i
   - Custom SPKI SHA-256 TLS pinning (`SpkiPinningTrustManager` + `PinnedHostnameVerifier`, `cleartextTrafficPermitted="false"` even in debug), AndroidKeyStore AES-256-GCM Bearer persistence in `noBackupFilesDir` (`allowBackup="false"`), and Android 17+ `ACCESS_LOCAL_NETWORK` permission gate & recovery UI.
   - `NsdManager` `_droplan._tcp` `serverId` IP-relocation + exponential backoff reconnect; clears pairing strictly on `session:expired` (`reason: "forgotten"`) or pinned HTTPS `401` (never on network errors or pin mismatch).
   - Resumable `8 MiB` chunked uploads (`x-file-name` RFC 3986 UTF-8 encoding preserving non-ASCII & emoji names), progress/cancel/retry, `Send` text + clipboard Paste/Copy, `Downloads/DropLAN` streaming save via `MediaStore.Downloads`, JVM unit tests, and instrumented emulator E2E (`npm run test:android`).
-- [ ] **[P2/Major · Step 3] Native Android Enhancements (Share Sheet, Foreground Service & Notifications)**
-  - Foreground Service (`dataSync` type + persistent notification) keeping Socket.IO connected over WSS while backgrounded/screen-off.
-  - Android Share Sheet integration (`ACTION_SEND`, `ACTION_SEND_MULTIPLE`) and native OS push notifications for incoming Mac files and texts.
+- [ ] **[P2/Major · Step 3] Native Android Enhancements (Share Sheet & Notifications)**
+  - [x] Foreground Service (`connectedDevice` type w/ calm ongoing notification, `Disconnect` action, transfer-only wake/Wi-Fi locks, network-change reconnect, offline `"Waiting for connection"` resume w/ `10m` cap, sticky Disconnect/Reconnect, and battery-optimization guidance — completed in Batch A).
+  - [x] High-priority OS notifications (`droplan_transfers` channel) for incoming Mac files and texts when the screen is off/locked or the app is in the background (`TransferNotificationManager`).
+  - [ ] Android Share Sheet integration (`ACTION_SEND`, `ACTION_SEND_MULTIPLE`).
 
 ---
 

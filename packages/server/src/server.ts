@@ -552,6 +552,10 @@ export function createApp(
         count: getDeviceCount(),
         devices: listDevices(),
       });
+      emitToRooms(io, RENDERER_ROOM, 'device:removed', {
+        deviceId: prevId,
+        reason: 'replaced',
+      });
     }
     if (outcome.request.kind === 'android_pair') {
       emitToRooms(io, RENDERER_ROOM, 'devices:trusted', {
@@ -612,6 +616,10 @@ export function createApp(
     emitToRooms(io, RENDERER_ROOM, 'devices:trusted', {
       devices: listTrustedDevices((devId) => getDeviceSockets(devId).length > 0),
       tlsKeyLostWarning: Boolean(options?.tlsIdentity?.keyLostWarning),
+    });
+    emitToRooms(io, RENDERER_ROOM, 'device:removed', {
+      deviceId: id,
+      reason: 'forgotten',
     });
     res.json({ ok: true });
   });

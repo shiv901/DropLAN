@@ -19,6 +19,7 @@ export interface FileIpcDeps {
   openPath: (realPath: string) => Promise<string>;
   previewFile: (realPath: string, displayName: string) => void;
   showItemInFolder: (realPath: string) => void;
+  copyFile?: (realPath: string) => Promise<void> | void;
   trashItem: (realPath: string) => Promise<void>;
   confirmDangerousOpen: (fileName: string) => Promise<boolean>;
 }
@@ -148,5 +149,25 @@ export async function trashValidatedFileById(
     return { ok: true };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : 'Failed to move to Trash' };
+  }
+}
+
+/** Copy a validated received file inside the download folder to the OS clipboard. */
+export async function copyValidatedFileById(
+  fileId: unknown,
+  deps: Pick<FileIpcDeps, 'fetchFileLocation' | 'getDownloadFolder' | 'copyFile'>
+): Promise<{ ok: boolean; error?: string }> {
+  const resolved = await resolveAndValidateDownloadFile(fileId, deps);
+  if (!resolved.ok) {
+    return { ok: false, error: resolved.error };
+  }
+  if (!deps.copyFile) {
+    return { ok: false, error: 'Copy is not supported' };
+  }
+  try {
+    await deps.copyFile(resolved.realPath);
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Failed to copy file' };
   }
 }

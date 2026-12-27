@@ -73,6 +73,8 @@ import kotlinx.coroutines.delay
 fun PairingScreen(
     pairingUiState: PairingUiState,
     forgottenNotice: String?,
+    canGoBack: Boolean = false,
+    onBack: () -> Unit = {},
     onScanUri: (String) -> Unit,
     onCancelWaiting: () -> Unit,
     onRetryScan: () -> Unit,
@@ -110,6 +112,17 @@ fun PairingScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            if (canGoBack && pairingUiState == PairingUiState.IdleScan) {
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    TextButton(
+                        onClick = onBack,
+                        modifier = Modifier.align(Alignment.CenterStart)
+                    ) {
+                        Text("Back to saved Macs")
+                    }
+                }
+            }
+
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
                     text = "DropLAN",

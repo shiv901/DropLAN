@@ -14,7 +14,9 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.test.espresso.Espresso
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
@@ -51,17 +53,17 @@ class DropLanE2ETest {
     private val composeRule = createAndroidComposeRule<MainActivity>()
 
     @get:Rule
-    val ruleChain: RuleChain = if (Build.VERSION.SDK_INT >= 37) {
-        RuleChain.outerRule(
-            GrantPermissionRule.grant(
-                Manifest.permission.CAMERA,
-                "android.permission.ACCESS_LOCAL_NETWORK"
-            )
-        ).around(composeRule)
-    } else {
-        RuleChain.outerRule(
-            GrantPermissionRule.grant(Manifest.permission.CAMERA)
-        ).around(composeRule)
+    val ruleChain: RuleChain = run {
+        val perms = buildList {
+            add(Manifest.permission.CAMERA)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            if (Build.VERSION.SDK_INT >= 37) {
+                add("android.permission.ACCESS_LOCAL_NETWORK")
+            }
+        }.toTypedArray()
+        RuleChain.outerRule(GrantPermissionRule.grant(*perms)).around(composeRule)
     }
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -251,6 +253,7 @@ class DropLanE2ETest {
         val sentText = "From Android 🧪"
         composeRule.onNodeWithText("Paste a link or text for Mac").performTextInput(sentText)
         composeRule.onNodeWithContentDescription("Send").performClick()
+        runCatching { Espresso.closeSoftKeyboard() }
         waitUntilNodeExists(sentText)
         composeRule.waitUntil(10_000L) {
             callCtrlGet("/test/messages").contains(sentText)
@@ -264,14 +267,31 @@ class DropLanE2ETest {
         val pushName = "from-mac-offer.txt"
         callCtrlPost("/test/push-file", """{"name":"$pushName","content":"hello from mac push"}""")
         waitUntilNodeExists(pushName)
-        composeRule.onNodeWithText("Save").performClick()
+        composeRule.onNodeWithText("Save").performScrollTo().performClick()
         waitUntilNodeExists("Saved to Downloads/DropLAN")
 
         // 10. Verify Mac files tab shows uploaded files
         composeRule.onNodeWithText("Mac files").performClick()
         waitUntilNodeExists(emojiName)
 
-        // 11. Forget from Mac revokes Bearer token & clears stored pairing
+        // 10b. Verify user Disconnect confirmation prompt opens & cancels cleanly
+        composeRule.onNodeWithContentDescription("Disconnect").performClick()
+        waitUntilNodeExists("Disconnect from ")
+        composeRule.onNodeWithText("Cancel").performClick()
+
+        // 11. Disconnect from Mac persists across recreate and restores cleanly with Reconnect (no QR)
+        composeRule.onNodeWithText("Transfers").performClick()
+        callCtrlPost("/test/disconnect-all")
+        waitUntilNodeExists("Disconnected by ")
+        waitUntilNodeExists("Reconnect")
+        assertNotNull(KeystoreTokenStore(targetContext).loadPairing())
+
+        composeRule.activityRule.scenario.recreate()
+        waitUntilNodeExists("Disconnected by ")
+        composeRule.onNodeWithText("Reconnect").performClick()
+        waitUntilNodeExists("Connected")
+
+        // 12. Forget from Mac revokes Bearer token & clears stored pairing
         callCtrlPost("/test/forget-all")
         waitUntilNodeExists("Pairing removed")
         composeRule.onNodeWithText("Scan the pairing QR code shown on your Mac").assertIsDisplayed()

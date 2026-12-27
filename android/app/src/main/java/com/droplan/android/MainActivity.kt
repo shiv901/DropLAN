@@ -1,5 +1,7 @@
 package com.droplan.android
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -20,6 +22,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -27,12 +30,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.WifiOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -45,6 +52,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -58,10 +66,16 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.droplan.android.data.ConnectionState
+import com.droplan.android.data.UploadStatus
 import com.droplan.android.ui.ConnectionStatusPill
 import com.droplan.android.ui.MacFilesScreen
 import com.droplan.android.ui.PairingScreen
+import com.droplan.android.ui.SavedMacsScreen
 import com.droplan.android.ui.TransfersScreen
 import com.droplan.android.ui.theme.DropLanColors
 import com.droplan.android.ui.theme.DropLanTheme
@@ -89,9 +103,48 @@ class MainActivity : ComponentActivity() {
                     hasLocalNetworkPermission = granted || checkLocalNetworkPermission(context)
                 }
 
+                var hasNotificationPermission by remember {
+                    mutableStateOf(checkNotificationPermission(context))
+                }
+                var askedNotifications by rememberSaveable { mutableStateOf(false) }
+                val notificationLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.RequestPermission()
+                ) { granted ->
+                    hasNotificationPermission = granted || checkNotificationPermission(context)
+                }
+
+                val lifecycleOwner = LocalLifecycleOwner.current
+                DisposableEffect(lifecycleOwner) {
+                    val observer = LifecycleEventObserver { _, event ->
+                        if (event == Lifecycle.Event.ON_RESUME) {
+                            hasNotificationPermission = checkNotificationPermission(context)
+                            repository.refreshBatteryOptimizationStatus()
+                            repository.setScreenUiVisible(true)
+                        } else if (event == Lifecycle.Event.ON_PAUSE) {
+                            repository.setScreenUiVisible(false)
+                        }
+                    }
+                    lifecycleOwner.lifecycle.addObserver(observer)
+                    onDispose {
+                        repository.setScreenUiVisible(false)
+                        lifecycleOwner.lifecycle.removeObserver(observer)
+                    }
+                }
+
                 LaunchedEffect(Unit) {
                     if (Build.VERSION.SDK_INT >= 37 && !hasLocalNetworkPermission) {
                         localNetworkLauncher.launch(PERMISSION_ACCESS_LOCAL_NETWORK)
+                    }
+                }
+
+                LaunchedEffect(uiState.pairing != null) {
+                    if (uiState.pairing != null &&
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        !hasNotificationPermission &&
+                        !askedNotifications
+                    ) {
+                        askedNotifications = true
+                        notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                     }
                 }
 
@@ -138,18 +191,34 @@ class MainActivity : ComponentActivity() {
                     return@DropLanTheme
                 }
 
-                if (uiState.pairing == null) {
+                val showDisconnectedHome =
+                    uiState.pairing == null ||
+                        uiState.connectionState == ConnectionState.DISCONNECTED_BY_MAC ||
+                        uiState.connectionState == ConnectionState.DISCONNECTED_BY_USER
+
+                if (uiState.showQrScanner || (uiState.pairing == null && uiState.savedPairings.isEmpty())) {
                     PairingScreen(
                         pairingUiState = uiState.pairingUiState,
                         forgottenNotice = uiState.forgottenNotice,
+                        canGoBack = uiState.savedPairings.isNotEmpty(),
+                        onBack = repository::closeQrScanner,
                         onScanUri = repository::startPairing,
                         onCancelWaiting = repository::cancelPairing,
                         onRetryScan = repository::resetPairingPrompt,
                         onDismissForgottenNotice = repository::dismissForgottenNotice
                     )
+                } else if (showDisconnectedHome) {
+                    SavedMacsScreen(
+                        uiState = uiState,
+                        onReconnectMac = repository::reconnectToSavedMac,
+                        onRemoveSavedMac = repository::removeSavedMac,
+                        onScanNewMac = repository::openQrScanner,
+                        onDismissForgottenNotice = repository::dismissForgottenNotice
+                    )
                 } else {
                     ConnectedMainScaffold(
                         uiState = uiState,
+                        hasNotificationPermission = hasNotificationPermission,
                         snackbarHostState = snackbarHostState,
                         onPickPhotos = {
                             photoPickerLauncher.launch(
@@ -174,7 +243,26 @@ class MainActivity : ComponentActivity() {
                         },
                         onRefreshMacFiles = repository::refreshMacFiles,
                         onSaveMacFile = repository::saveMacFile,
-                        onRetryNow = repository::retryReconnectNow
+                        onRetryNow = repository::retryReconnectNow,
+                        onDisconnect = repository::disconnectByUser,
+                        onReconnect = repository::reconnectManually,
+                        onPairNewMac = repository::pairNewMac,
+                        onRequestNotifications = {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                if (!askedNotifications ||
+                                    shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)
+                                ) {
+                                    askedNotifications = true
+                                    notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                } else {
+                                    openNotificationSettings(context)
+                                }
+                            }
+                        },
+                        onRequestBatteryOptimization = {
+                            openBatteryOptimizationPrompt(context)
+                        },
+                        onDismissBatteryPrompt = repository::dismissBatteryPrompt
                     )
                 }
             }
@@ -186,6 +274,43 @@ private fun checkLocalNetworkPermission(context: Context): Boolean {
     if (Build.VERSION.SDK_INT < 37) return true
     return ContextCompat.checkSelfPermission(context, PERMISSION_ACCESS_LOCAL_NETWORK) ==
         PackageManager.PERMISSION_GRANTED
+}
+
+private fun checkNotificationPermission(context: Context): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+    return ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+        PackageManager.PERMISSION_GRANTED
+}
+
+private fun openNotificationSettings(context: Context) {
+    val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+    }
+    runCatching { context.startActivity(intent) }.onFailure {
+        val fallback = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.fromParts("package", context.packageName, null)
+        )
+        runCatching { context.startActivity(fallback) }
+    }
+}
+
+@SuppressLint("BatteryLife")
+private fun openBatteryOptimizationPrompt(context: Context) {
+    val direct = Intent(
+        Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+        Uri.parse("package:${context.packageName}")
+    )
+    runCatching { context.startActivity(direct) }.onFailure {
+        val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+        runCatching { context.startActivity(fallback) }.onFailure {
+            val details = Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", context.packageName, null)
+            )
+            runCatching { context.startActivity(details) }
+        }
+    }
 }
 
 private fun readClipboardText(context: Context): String? {
@@ -213,6 +338,7 @@ private fun openDownloadUri(context: Context, uri: Uri) {
 @Composable
 private fun ConnectedMainScaffold(
     uiState: com.droplan.android.data.DropLanUiState,
+    hasNotificationPermission: Boolean,
     snackbarHostState: SnackbarHostState,
     onPickPhotos: () -> Unit,
     onPickFiles: () -> Unit,
@@ -227,9 +353,83 @@ private fun ConnectedMainScaffold(
     onOpenSaved: (String) -> Unit,
     onRefreshMacFiles: () -> Unit,
     onSaveMacFile: (com.droplan.android.data.RemoteFileDto) -> Unit,
-    onRetryNow: () -> Unit
+    onRetryNow: () -> Unit,
+    onDisconnect: () -> Unit,
+    onReconnect: () -> Unit,
+    onPairNewMac: () -> Unit,
+    onRequestNotifications: () -> Unit,
+    onRequestBatteryOptimization: () -> Unit,
+    onDismissBatteryPrompt: () -> Unit
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    var showDisconnectConfirm by remember { mutableStateOf(false) }
+    val isManuallyDisconnected =
+        uiState.connectionState == ConnectionState.DISCONNECTED_BY_MAC ||
+            uiState.connectionState == ConnectionState.DISCONNECTED_BY_USER
+    val activeSendCount = uiState.uploads.count {
+        it.status == UploadStatus.UPLOADING || it.status == UploadStatus.WAITING_FOR_CONNECTION
+    }
+
+    if (showDisconnectConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDisconnectConfirm = false },
+            containerColor = DropLanColors.Surface,
+            titleContentColor = DropLanColors.TextPrimary,
+            textContentColor = DropLanColors.TextSecondary,
+            title = { Text("Disconnect from ${uiState.macName}?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("You can reconnect anytime without scanning the QR code again.")
+                    if (activeSendCount > 0) {
+                        Surface(
+                            color = DropLanColors.RedContainer,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, DropLanColors.Red.copy(alpha = 0.6f))
+                        ) {
+                            Text(
+                                text = if (activeSendCount == 1) {
+                                    "1 active transfer will be interrupted and cancelled."
+                                } else {
+                                    "$activeSendCount active transfers will be interrupted and cancelled."
+                                },
+                                color = DropLanColors.Red,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            showDisconnectConfirm = false
+                            onPairNewMac()
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Disconnect & pair new Mac")
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDisconnectConfirm = false
+                        onDisconnect()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = DropLanColors.Red,
+                        contentColor = DropLanColors.TextPrimary
+                    )
+                ) {
+                    Text("Disconnect")
+                }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { showDisconnectConfirm = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
 
     Scaffold(
         containerColor = DropLanColors.Background,
@@ -255,8 +455,21 @@ private fun ConnectedMainScaffold(
                     }
                 },
                 actions = {
-                    Row(modifier = Modifier.padding(end = 12.dp)) {
+                    Row(
+                        modifier = Modifier.padding(end = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         ConnectionStatusPill(uiState.connectionState)
+                        if (!isManuallyDisconnected) {
+                            IconButton(onClick = { showDisconnectConfirm = true }) {
+                                Icon(
+                                    imageVector = Icons.Default.PowerSettingsNew,
+                                    contentDescription = "Disconnect",
+                                    tint = DropLanColors.TextSecondary
+                                )
+                            }
+                        }
                     }
                 }
             )
@@ -282,10 +495,12 @@ private fun ConnectedMainScaffold(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
         ) {
             if (selectedTab == 0) {
                 TransfersScreen(
                     uiState = uiState,
+                    hasNotificationPermission = hasNotificationPermission,
                     onPickPhotos = onPickPhotos,
                     onPickFiles = onPickFiles,
                     onPasteFromClipboard = onPasteFromClipboard,
@@ -297,7 +512,12 @@ private fun ConnectedMainScaffold(
                     onSavePush = onSavePush,
                     onSaveAllPushes = onSaveAllPushes,
                     onOpenSavedPush = onOpenSaved,
-                    onRetryNow = onRetryNow
+                    onRetryNow = onRetryNow,
+                    onReconnect = onReconnect,
+                    onSwitchMac = onDisconnect,
+                    onRequestNotifications = onRequestNotifications,
+                    onRequestBatteryOptimization = onRequestBatteryOptimization,
+                    onDismissBatteryPrompt = onDismissBatteryPrompt
                 )
             } else {
                 MacFilesScreen(

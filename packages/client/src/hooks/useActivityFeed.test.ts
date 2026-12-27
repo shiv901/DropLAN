@@ -211,6 +211,16 @@ describe('useActivityFeed helpers', () => {
     expect(
       filterActivityFeed(items, { kindFilter: 'text', deviceFilter: 'old-ipad', searchQuery: '' })
     ).toHaveLength(0);
+
+    // Forgotten/re-paired devices leave the sidebar immediately while past transfers stay in items
+    const devsWithoutForgotten = collectFeedDevices(
+      items,
+      [iphone],
+      [{ id: 'seen-only', name: 'Galaxy' }],
+      new Set(['seen-only', 'old-ipad'])
+    );
+    expect(devsWithoutForgotten).toEqual([{ id: 'd1', name: 'iPhone', online: true }]);
+    expect(items.some((item) => item.deviceId === 'old-ipad')).toBe(true);
   });
 
   it('unifies unread counters for V2 while preserving V1 tab split', () => {

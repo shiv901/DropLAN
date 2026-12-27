@@ -39,6 +39,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -90,6 +91,8 @@ fun ConnectionStatusPill(state: ConnectionState) {
         ConnectionState.CONNECTING -> "Connecting" to DropLanColors.Amber
         ConnectionState.RECONNECTING -> "Reconnecting" to DropLanColors.Amber
         ConnectionState.UNREACHABLE -> "Can't reach Mac" to DropLanColors.Red
+        ConnectionState.DISCONNECTED_BY_MAC, ConnectionState.DISCONNECTED_BY_USER ->
+            "Disconnected" to DropLanColors.TextMuted
         ConnectionState.STOPPED -> "Offline" to DropLanColors.TextMuted
     }
     Surface(
@@ -123,7 +126,9 @@ fun BannerAlertCard(
     body: String,
     isError: Boolean,
     actionLabel: String? = null,
-    onAction: (() -> Unit)? = null
+    onAction: (() -> Unit)? = null,
+    secondaryLabel: String? = null,
+    onSecondary: (() -> Unit)? = null
 ) {
     val bg = if (isError) DropLanColors.RedContainer else DropLanColors.AmberContainer
     val border = if (isError) DropLanColors.Red else DropLanColors.Amber
@@ -156,6 +161,17 @@ fun BannerAlertCard(
                     style = MaterialTheme.typography.bodyMedium,
                     color = DropLanColors.TextSecondary
                 )
+                if (secondaryLabel != null && onSecondary != null) {
+                    TextButton(
+                        onClick = onSecondary,
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                            horizontal = 0.dp,
+                            vertical = 2.dp
+                        )
+                    ) {
+                        Text(secondaryLabel, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
             }
             if (actionLabel != null && onAction != null) {
                 OutlinedButton(onClick = onAction) {
@@ -478,7 +494,7 @@ fun SingleUploadCard(
                     modifier = Modifier.weight(1f)
                 )
                 when (upload.status) {
-                    UploadStatus.UPLOADING -> IconButton(onClick = onCancel) {
+                    UploadStatus.UPLOADING, UploadStatus.WAITING_FOR_CONNECTION -> IconButton(onClick = onCancel) {
                         Icon(
                             imageVector = Icons.Default.Close,
                             contentDescription = "Cancel",
@@ -499,7 +515,9 @@ fun SingleUploadCard(
                     UploadStatus.CANCELLED -> Unit
                 }
             }
-            if (upload.status == UploadStatus.UPLOADING) {
+            if (upload.status == UploadStatus.UPLOADING ||
+                upload.status == UploadStatus.WAITING_FOR_CONNECTION
+            ) {
                 val fraction = if (upload.size > 0L) {
                     (upload.sentBytes.toFloat() / upload.size.toFloat()).coerceIn(0f, 1f)
                 } else {
@@ -508,12 +526,21 @@ fun SingleUploadCard(
                 LinearProgressIndicator(
                     progress = { fraction },
                     modifier = Modifier.fillMaxWidth(),
-                    color = DropLanColors.Purple,
+                    color = if (upload.status == UploadStatus.WAITING_FOR_CONNECTION) {
+                        DropLanColors.Amber
+                    } else {
+                        DropLanColors.Purple
+                    },
                     trackColor = DropLanColors.Border
                 )
-                val speedText = if (upload.speedBps > 0L) " · ${formatByteSize(upload.speedBps)}/s" else ""
+                val statusDetail = if (upload.status == UploadStatus.WAITING_FOR_CONNECTION) {
+                    "Waiting for connection · resumes at ${upload.pct}%"
+                } else {
+                    val speedText = if (upload.speedBps > 0L) " · ${formatByteSize(upload.speedBps)}/s" else ""
+                    "${upload.pct}%$speedText"
+                }
                 Text(
-                    text = "${upload.pct}%$speedText",
+                    text = statusDetail,
                     style = MaterialTheme.typography.labelSmall,
                     color = DropLanColors.TextSecondary
                 )
@@ -571,7 +598,7 @@ fun UploadGroupCard(
                     )
                 }
             }
-            if (uploads.any { it.status == UploadStatus.UPLOADING }) {
+            if (uploads.any { it.status == UploadStatus.UPLOADING || it.status == UploadStatus.WAITING_FOR_CONNECTION }) {
                 val fraction = if (totalBytes > 0L) (sentBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else 1f
                 LinearProgressIndicator(
                     progress = { fraction },
@@ -599,14 +626,19 @@ fun UploadGroupCard(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                val subLabel = if (item.status == UploadStatus.WAITING_FOR_CONNECTION) {
+                                    "${formatByteSize(item.size)} · waiting for connection (${item.pct}%)"
+                                } else {
+                                    "${formatByteSize(item.size)} · ${item.status.name.lowercase()}"
+                                }
                                 Text(
-                                    text = "${formatByteSize(item.size)} · ${item.status.name.lowercase()}",
+                                    text = subLabel,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = DropLanColors.TextSecondary
                                 )
                             }
                             when (item.status) {
-                                UploadStatus.UPLOADING -> IconButton(onClick = { onCancel(item.id) }) {
+                                UploadStatus.UPLOADING, UploadStatus.WAITING_FOR_CONNECTION -> IconButton(onClick = { onCancel(item.id) }) {
                                     Icon(Icons.Default.Close, contentDescription = "Cancel", tint = DropLanColors.TextSecondary)
                                 }
                                 UploadStatus.FAILED -> TextButton(onClick = { onRetry(item.id) }) {
@@ -626,6 +658,7 @@ fun UploadGroupCard(
 private fun UploadStatusBadge(upload: UploadTransferItem) {
     val (label, color) = when (upload.status) {
         UploadStatus.UPLOADING -> "Uploading" to DropLanColors.Purple
+        UploadStatus.WAITING_FOR_CONNECTION -> "Waiting" to DropLanColors.Amber
         UploadStatus.DELIVERED -> "Delivered" to DropLanColors.Green
         UploadStatus.FAILED -> "Failed" to DropLanColors.Red
         UploadStatus.CANCELLED -> "Cancelled" to DropLanColors.TextMuted

@@ -229,7 +229,7 @@ test.describe('Mac Desktop V2 Transfers Feed (Electron + Real Server)', () => {
       await expect(win.locator('.v2-count-pill')).toHaveText('1 online');
       await expect(qrTile).toHaveAttribute('aria-expanded', 'false');
 
-      // 2) File from Phone A -> "From iPhone" on left-aligned rectangular card <= 80% width, exactly 2 buttons (Preview + More actions), no "Send to" w/ 1 phone connected
+      // 2) File from Phone A -> "From iPhone" on left-aligned rectangular card <= 80% width, exactly 3 buttons (Preview + Copy + More actions), no "Send to" w/ 1 phone connected
       await uploadFilesAsPhone(baseUrl, phoneA, iphoneUa, [
         { name: 'hello-iphone.txt', content: 'from iphone' },
       ]);
@@ -238,7 +238,7 @@ test.describe('Mac Desktop V2 Transfers Feed (Electron + Real Server)', () => {
         .filter({ hasText: 'hello-iphone.txt' })
         .first();
       await expect(receivedCard).toContainText('From iPhone');
-      await expect(receivedCard.locator('.v2-feed-actions > button')).toHaveCount(2);
+      await expect(receivedCard.locator('.v2-feed-actions > button')).toHaveCount(3);
 
       // Stub openPath, previewFile, showItemInFolder, openExternal, and showMessageBox early so Preview/Finder/Open checks record every call
       await boot.app.evaluate(() => {
@@ -315,6 +315,12 @@ test.describe('Mac Desktop V2 Transfers Feed (Electron + Real Server)', () => {
       await win.keyboard.press('Escape');
       await expect(helloMenu).toHaveCount(0);
       await expect(moreBtnHello).toBeFocused();
+
+      // Visible Copy button copies file and shows toast
+      await receivedCard.getByRole('button', { name: 'Copy' }).click();
+      await expect(
+        win.locator('.v2-toast', { hasText: 'Copied hello-iphone.txt to clipboard' })
+      ).toBeVisible();
 
       await setElectronWindowSize(boot.app, win, 1200, 720);
       expect(
@@ -421,9 +427,9 @@ test.describe('Mac Desktop V2 Transfers Feed (Electron + Real Server)', () => {
       const burstRows = batch5Group.getByRole('listitem');
       await expect(burstRows).toHaveCount(5);
 
-      // Group row has 2 buttons (Preview + More actions), NO per-row Reveal button; row menu Reveal in Finder triggers showItemInFolder with right path
+      // Group row has 3 buttons (Preview + Copy + More actions), NO per-row Reveal button; row menu Reveal in Finder triggers showItemInFolder with right path
       const burstOneRow = burstRows.filter({ hasText: 'burst-1.txt' });
-      await expect(burstOneRow.locator('.v2-feed-actions > button')).toHaveCount(2);
+      await expect(burstOneRow.locator('.v2-feed-actions > button')).toHaveCount(3);
       await burstOneRow.getByRole('button', { name: 'More actions' }).click();
       await burstOneRow.getByRole('menuitem', { name: 'Reveal in Finder' }).click();
       await expect
@@ -660,6 +666,74 @@ test.describe('Mac Desktop V2 Transfers Feed (Electron + Real Server)', () => {
       );
       phones.push(p2);
       await expect(qrTile).toHaveAttribute('aria-expanded', 'false');
+    } finally {
+      for (const p of phones) p.close();
+      await closeElectronApp(electronApp);
+      removeDirWithRetry(userDataDir);
+      removeDirWithRetry(dlDir);
+    }
+  });
+
+  test('deduplicates connect/disconnect toasts, suppresses brief <4s drops, and fires single toast on Mac Disconnect', async () => {
+    const userDataDir = mkdtempSync(join(tmpdir(), 'droplan-e2e-toast-ud-'));
+    const dlDir = mkdtempSync(join(tmpdir(), 'droplan-e2e-toast-dl-'));
+    mkdirSync(dlDir, { recursive: true });
+    writeFileSync(
+      join(userDataDir, 'settings.json'),
+      JSON.stringify({
+        downloadFolder: dlDir,
+        launchAtLogin: false,
+        pinLength: 4,
+        uiVersion: 'v2',
+        toastPosition: 'top-right',
+      })
+    );
+
+    const phones: PhoneClient[] = [];
+    let electronApp: ElectronApplication | null = null;
+
+    try {
+      const port = await allocateFreePort();
+      const boot = await launchDesktopApp(userDataDir, port);
+      electronApp = boot.app;
+      const { win, pin, baseUrl, localSecret } = boot;
+
+      const phone = await authenticatePhone(baseUrl, pin, 'Mozilla/5.0 (iPhone)', localSecret);
+      phones.push(phone);
+
+      // Connect notice fires exactly once
+      await expect(win.locator('.v2-toast', { hasText: 'iPhone connected' })).toHaveCount(1);
+      await win.locator('.v2-toast-dismiss').first().click();
+
+      // Brief disconnect + reconnect within 4s grace stays silent
+      phone.socket.disconnect();
+      await expect(win.locator('.v2-count-pill')).toHaveText('0 online');
+      const sock2 = connectSocket(baseUrl, {
+        transports: ['polling', 'websocket'],
+        query: { type: 'phone' },
+        extraHeaders: {
+          Cookie: phone.cookieHeader,
+          'User-Agent': 'Mozilla/5.0 (iPhone)',
+        },
+        reconnection: false,
+      });
+      await new Promise<void>((resolve, reject) => {
+        sock2.once('connect', () => resolve());
+        sock2.once('connect_error', reject);
+      });
+      phones.push({
+        cookieHeader: phone.cookieHeader,
+        socket: sock2,
+        close: () => sock2.disconnect(),
+      });
+      await expect(win.locator('.v2-count-pill')).toHaveText('1 online');
+      await expect(win.locator('.v2-toast', { hasText: 'iPhone disconnected' })).toHaveCount(0);
+      await expect(win.locator('.v2-toast', { hasText: 'iPhone connected' })).toHaveCount(0);
+
+      // Intentional Disconnect from Mac sidebar emits "${name} disconnected" once (no duplicate "Device disconnected")
+      await win.getByRole('button', { name: 'Disconnect iPhone' }).click();
+      await expect(win.locator('.v2-toast', { hasText: 'iPhone disconnected' })).toHaveCount(1);
+      await expect(win.locator('.v2-toast', { hasText: 'Device disconnected' })).toHaveCount(0);
     } finally {
       for (const p of phones) p.close();
       await closeElectronApp(electronApp);

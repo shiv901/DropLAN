@@ -845,4 +845,97 @@ describe('Upload Routes', () => {
     const finalizedPath = seenUploadingDuringQuarantine[0]?.path ?? '';
     expect(isUploading(finalizedPath)).toBe(false);
   });
+
+  it('idempotently returns cached summary when upload/complete response is lost and retried without creating duplicates', async () => {
+    const { io, events: idempEvents } = createMockIo();
+    const idempApp = express();
+    idempApp.use(express.json());
+    idempApp.use('/api', createUploadRouter(io));
+
+    const devSess = createSession('dev-idemp-1');
+    const uploadId = 'up_lost_complete_1';
+    const payload = Buffer.from('exact-once-body-content');
+
+    const cRes = await dispatch(idempApp, {
+      method: 'POST',
+      url: '/api/upload/chunk',
+      remoteIp: '192.168.1.42',
+      headers: {
+        cookie: `droplan_sess=${devSess}`,
+        'x-upload-id': uploadId,
+        'x-file-name': 'report.pdf',
+        'x-file-size': String(payload.length),
+        'x-chunk-offset': '0',
+      },
+      body: payload,
+    });
+    expect(cRes.status).toBe(200);
+
+    const complete1 = await dispatch(idempApp, {
+      method: 'POST',
+      url: '/api/upload/complete',
+      remoteIp: '192.168.1.42',
+      headers: {
+        cookie: `droplan_sess=${devSess}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ uploadId }),
+    });
+    expect(complete1.status).toBe(200);
+    const firstUploaded = complete1.json()['uploaded'] as Array<{
+      id: string;
+      name: string;
+      size: number;
+    }>;
+    expect(firstUploaded).toHaveLength(1);
+    expect(firstUploaded[0]?.name).toBe('report.pdf');
+
+    const receivedCountBeforeRetry = idempEvents.filter((e) => e.event === 'file:received').length;
+
+    // Simulate lost HTTP response: client probes chunk status first
+    const probeAfterLostComplete = await dispatch(idempApp, {
+      method: 'GET',
+      url: `/api/upload/chunk/${uploadId}`,
+      remoteIp: '192.168.1.42',
+      headers: {
+        cookie: `droplan_sess=${devSess}`,
+      },
+    });
+    expect(probeAfterLostComplete.status).toBe(200);
+    expect(probeAfterLostComplete.json()).toMatchObject({
+      exists: false,
+      receivedBytes: payload.length,
+      completed: true,
+      uploaded: firstUploaded[0],
+    });
+
+    // Retrying POST /api/upload/complete returns the exact same uploaded record without creating "report (2).pdf"
+    const complete2 = await dispatch(idempApp, {
+      method: 'POST',
+      url: '/api/upload/complete',
+      remoteIp: '192.168.1.42',
+      headers: {
+        cookie: `droplan_sess=${devSess}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ uploadId }),
+    });
+    expect(complete2.status).toBe(200);
+    expect(complete2.json()['uploaded']).toEqual(firstUploaded);
+
+    // Another device must not access or probe the completed uploadId
+    const otherSess = createSession('dev-idemp-other');
+    const forbiddenProbe = await dispatch(idempApp, {
+      method: 'GET',
+      url: `/api/upload/chunk/${uploadId}`,
+      remoteIp: '192.168.1.43',
+      headers: { cookie: `droplan_sess=${otherSess}` },
+    });
+    expect(forbiddenProbe.status).toBe(403);
+
+    const filesOnDisk = readdirSync(dir).filter((name) => name.startsWith('report'));
+    expect(filesOnDisk).toHaveLength(1);
+    const receivedCountAfterRetry = idempEvents.filter((e) => e.event === 'file:received').length;
+    expect(receivedCountAfterRetry).toBe(receivedCountBeforeRetry);
+  });
 });

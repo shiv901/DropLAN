@@ -31,7 +31,7 @@ DropLAN is a macOS desktop app that turns your Mac into a private local transfer
 1. Launch DropLAN (desktop app or `npm run dev`)
 2. Scan the **QR code** (or enter the 4/6-digit PIN) on your phone
 3. Pick **Photos** / **Files**, drag-and-drop, or send links & text in **Transfers**
-4. Received files stream directly to `~/Downloads/DropLAN/` and appear in the real-time **Transfers** feed with thumbnails, Quick Look **Preview**, **Open**, **Reveal in Finder**, and **Move to Trash**
+4. Received files stream directly to `~/Downloads/DropLAN/` and appear in the real-time **Transfers** feed with thumbnails, Quick Look **Preview**, **Copy**, **Open**, **Reveal in Finder**, and **Move to Trash**
 5. Push files or clipboard text from Mac back to one phone or all connected devices via **Send to Phone**
 
 ---
@@ -211,7 +211,8 @@ DropLAN is designed for **trusted local networks** (home / small office). Key pr
 - [ ] **Main-process path grants & Zero-CORS renderer transport** — close raw-path `POST /api/push` residual surface and proxy renderer traffic via IPC
 - [x] **Android server + Mac groundwork (Step 1)** — pinned HTTPS `:3443` listener, `droplan://pair` QR & mandatory approval, persisted SHA-256 Bearer tokens, credential separation & Settings `Forget` (native iOS is out of scope)
 - [x] **Native Kotlin Android App Core (Step 2)** — Jetpack Compose client in [`android/`](android/) (`minSdk 29`, `targetSdk 37`): CameraX `droplan://pair` QR scanner, SPKI TLS pinning (`no cleartext`), Keystore AES-GCM Bearer storage, Android 17 `ACCESS_LOCAL_NETWORK` handling, mDNS reconnect (`_droplan._tcp`), chunked upload resume/cancel, Downloads saving, and `Forget` cleanup
-- [ ] **Native Android Step 3 (Share sheet, background service & notifications)** — `ACTION_SEND` / `ACTION_SEND_MULTIPLE` share target, `dataSync` foreground service, and OS notifications
+- [x] **Android Connection & Transfer Reliability (Batch A)** — `connectedDevice` foreground service w/ calm status & **Disconnect** action (wake/Wi-Fi locks strictly during transfers), `ConnectivityManager` network-change reconnect, quiet `<10s` reconnect & `4s` EMA speed, offline `"Waiting for connection"` resume (`10m` cap), idempotent `upload/complete`, sticky Disconnect/Reconnect, Mac sidebar cleanup on Forget, and `4s` connect/disconnect toast grace
+- [ ] **Native Android Step 3 (Share sheet & incoming transfer notifications)** — `ACTION_SEND` / `ACTION_SEND_MULTIPLE` share target and notifications for incoming Mac files/texts
 - [ ] **Request-to-connect approval & device nicknames**
 - [ ] **Auto folder `.zip` compression** before Send to Phone
 - [x] **Dependency advisory upgrades & ASAR/CI cleanup (`F-10`)** — Express 5, React 19, Vite 8, Vitest 5, ESLint 10, `audit:deps` = 0

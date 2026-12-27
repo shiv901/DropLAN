@@ -121,7 +121,9 @@ data class SendMessageResponse(
 @Serializable
 data class ChunkStatusResponse(
     val exists: Boolean,
-    val receivedBytes: Long
+    val receivedBytes: Long,
+    val completed: Boolean = false,
+    val uploaded: UploadedFileSummary? = null
 )
 
 @Serializable
@@ -147,6 +149,8 @@ enum class ConnectionState {
     CONNECTING,
     RECONNECTING,
     UNREACHABLE,
+    DISCONNECTED_BY_MAC,
+    DISCONNECTED_BY_USER,
     STOPPED
 }
 
@@ -184,6 +188,7 @@ data class PushOfferItem(
 
 enum class UploadStatus {
     UPLOADING,
+    WAITING_FOR_CONNECTION,
     DELIVERED,
     FAILED,
     CANCELLED

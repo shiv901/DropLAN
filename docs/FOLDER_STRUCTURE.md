@@ -55,6 +55,7 @@ droplan/
 │   │   │   │   ├── useDropLanController.ts ← shared state, Socket.IO & transfer logic
 │   │   │   │   └── useActivityFeed.ts      ← normalized newest-first V2 Transfers selector, grouping & filters
 │   │   │   ├── utils/
+│   │   │   │   ├── connectionNotifier.ts   ← 4s disconnect grace timer & connect/disconnect toast deduplication
 │   │   │   │   ├── fileActions.ts          ← shared Trash delete, reveal & Finder actions
 │   │   │   │   ├── localAuth.ts            ← IPC app:getLocalSecret fetcher + X-DropLAN-Token localFetch wrapper
 │   │   │   │   ├── targetResolver.ts       ← shared device target resolution (0/1/many)
@@ -69,7 +70,7 @@ droplan/
 │   │   │   │   │   ├── ActivityFeed.tsx    ← newest-first Transfers list, scroll preservation, pagination & selection
 │   │   │   │   │   ├── TransferGroupCard.tsx ← collapsible 5s received / batchId sent group cards w/ header checkbox
 │   │   │   │   │   ├── ActivityItemRow.tsx ← left/right directional cards (green left / purple right, 80% / @container 100%)
-│   │   │   │   │   ├── ReceivedFileActions.tsx ← row Preview + keyboard-accessible ⋯ menu w/ live Send-to candidates
+│   │   │   │   │   ├── ReceivedFileActions.tsx ← row Preview + Copy buttons + keyboard-accessible ⋯ menu w/ live Send-to candidates
 │   │   │   │   │   ├── PairAndroidModal.tsx ← single-use 90s Android pairing QR, SPKI pin & inline approval
 │   │   │   │   │   └── Composer.tsx        ← bottom text/Paste/Attach & drop bar
 │   │   │   │   ├── DropLANLogo.tsx ← SVG brand mark
@@ -114,9 +115,10 @@ droplan/
 │   ├── gradle/libs.versions.toml  ← pinned AGP 9.5.3, Kotlin 2.5.0, Compose BOM 2026.12.00, OkHttp 5.5.1
 │   ├── app/src/main/java/com/droplan/android/
 │   │   ├── data/                  ← Models, DropLanRepository, DownloadsSaver
-│   │   ├── network/               ← DropLanHttpClient, DropLanSocketClient, PairUriParser, MdnsDiscovery, ReconnectController, DeviceNameProvider
+│   │   ├── network/               ← DropLanHttpClient, DropLanSocketClient, PairUriParser, MdnsDiscovery, NetworkMonitor, ReconnectController, UploadSpeedTracker, UploadRetryPolicy, DeviceNameProvider
 │   │   ├── security/              ← SpkiPinningTls, KeystoreTokenStore, FilenameSanitizer
-│   │   └── ui/                    ← PairingScreen (CameraX+ZXing), TransfersScreen, MacFilesScreen, Components, DropLanTheme
+│   │   ├── service/               ← DropLanConnectionService (FGS + transfer locks), TransferNotificationManager (background/sleep transfer alerts)
+│   │   ├── ui/                    ← PairingScreen (CameraX+ZXing), SavedMacsScreen (Home reconnect/switch), TransfersScreen, MacFilesScreen, Components, DropLanTheme
 │   ├── app/src/test/              ← JVM unit tests (SPKI pinning, URI parsing, sanitizer, Keystore store, reconnect, grouping)
 │   └── app/src/androidTest/       ← Keystore hardware encryption & emulator DropLanE2ETest against real Node server
 │

@@ -1,5 +1,6 @@
 package com.droplan.android.network
 
+import android.util.Log
 import com.droplan.android.data.MessageDto
 import com.droplan.android.data.PushOfferDto
 import com.droplan.android.data.RemoteFileDto
@@ -85,11 +86,13 @@ class DropLanSocketClient {
         val sock = IO.socket(uri, options)
 
         sock.on(Socket.EVENT_CONNECT) {
+            Log.i(TAG, "Socket connected (${sock.id()})")
             _events.tryEmit(SocketEvent.Connected)
         }
 
         sock.on(Socket.EVENT_DISCONNECT) { args ->
             val reason = args.firstOrNull()?.toString().orEmpty()
+            Log.i(TAG, "Socket disconnected: reason=$reason")
             _events.tryEmit(SocketEvent.Disconnected(reason))
         }
 
@@ -98,6 +101,7 @@ class DropLanSocketClient {
             val throwable = errObj as? Throwable
             val msg = throwable?.message ?: errObj?.toString() ?: "Connection error"
             val isPinMismatch = throwable?.let { SpkiPinningTls.isPinOrTlsRejection(it) } == true
+            Log.w(TAG, "Socket connect error (pinMismatch=$isPinMismatch): $msg")
             _events.tryEmit(SocketEvent.ConnectError(msg, isPinMismatch))
         }
 
@@ -168,5 +172,9 @@ class DropLanSocketClient {
             else -> return null
         }
         return runCatching { json.decodeFromString(serializer, str) }.getOrNull()
+    }
+
+    companion object {
+        private const val TAG = "DropLanSocket"
     }
 }

@@ -632,7 +632,9 @@ describe('Server Auth, QR Auto-Login & Browser UI', () => {
     expect(v2Html).toContain('tab-macfiles');
     expect(v2Html).toContain('photos-input');
     expect(v2Html).toContain('files-input');
-    expect(v2Html).toContain('paste-action-btn');
+    expect(v2Html).not.toContain('paste-action-btn');
+    expect(v2Html).toContain('composer-send-btn');
+    expect(v2Html).toContain('M10.03 15.76');
     expect(v2Html).toContain('onmac-search');
     expect(v2Html).toContain('RECENT TRANSFERS');
     expect(v2Html).toContain('Drop to send to Mac');
@@ -1618,6 +1620,7 @@ describe('Android HTTPS listener & strict credential separation', () => {
   let dir: string;
   let dataDir: string;
   let localSecret: string;
+  const emittedRendererEvents: Array<{ event: string; payload: unknown }> = [];
 
   beforeAll(async () => {
     dir = mkdtempSync(join(tmpdir(), 'droplan-android-dl-'));
@@ -1655,8 +1658,13 @@ describe('Android HTTPS listener & strict credential separation', () => {
       hadTrustedDevices: false,
     });
 
+    emittedRendererEvents.length = 0;
     const noopIo = {
-      to: () => ({ emit: () => {} }),
+      to: (room: string) => ({
+        emit: (event: string, payload: unknown) => {
+          if (room === 'renderer') emittedRendererEvents.push({ event, payload });
+        },
+      }),
       emit: () => {},
       sockets: { sockets: new Map() },
     } as unknown as SocketIOServer;
@@ -1947,6 +1955,10 @@ describe('Android HTTPS listener & strict credential separation', () => {
       headers: { 'x-droplan-token': localSecret },
     });
     expect(forgetRes.status).toBe(200);
+    expect(emittedRendererEvents).toContainEqual({
+      event: 'device:removed',
+      payload: { deviceId: handover.deviceId, reason: 'forgotten' },
+    });
 
     const revokedFiles = await callApp(androidApp, {
       method: 'GET',

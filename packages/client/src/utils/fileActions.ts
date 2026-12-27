@@ -84,6 +84,17 @@ export function showInFinder(fileId: string): void {
   void window.electron?.invoke('app:showItemInFolder', fileId);
 }
 
+export async function copyFileById(fileId: string): Promise<{ ok: boolean; error?: string }> {
+  if (!window.electron) return { ok: false, error: 'Not running in desktop app' };
+  try {
+    const res = (await window.electron.invoke('app:copyFile', fileId)) as
+      { ok?: boolean; error?: string } | undefined;
+    return res?.ok ? { ok: true } : { ok: false, error: res?.error ?? 'Failed to copy file' };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Failed to copy file' };
+  }
+}
+
 /** Collapse /Users/<user> to ~ and middle-truncate long paths cleanly with an ellipsis. */
 export function formatMiddleTruncatedPath(rawPath: string, maxLen = 28): string {
   const short = rawPath.startsWith('/Users/') ? rawPath.replace(/^\/Users\/[^/]+/, '~') : rawPath;

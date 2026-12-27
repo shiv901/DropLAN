@@ -34,6 +34,7 @@ const EXPECTED_INVOKE_CHANNELS = [
   'app:validateDropPaths',
   'app:trashFile',
   'app:showItemInFolder',
+  'app:copyFile',
   'app:openExternal',
 ] as const;
 

@@ -7,6 +7,7 @@ import {
 } from 'react';
 import {
   ChevronRight,
+  Copy,
   Eye,
   FolderSearch,
   FolderUp,
@@ -15,6 +16,8 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { ConnectedDevice, ReceivedFile } from '@droplan/types';
+import { useUIStore } from '../../stores/uiStore';
+import { copyFileById } from '../../utils/fileActions';
 import { formatDeviceLabel, getSendCandidates } from '../../utils/targetResolver';
 
 export interface ReceivedFileMenuModel {
@@ -211,6 +214,15 @@ export function ReceivedFileActions({
     }
   };
 
+  const handleCopyFile = () => {
+    void copyFileById(file.id).then((res) => {
+      useUIStore.getState().addToast({
+        variant: res.ok ? 'success' : 'error',
+        message: res.ok ? `Copied ${file.name} to clipboard` : (res.error ?? 'Failed to copy file'),
+      });
+    });
+  };
+
   return (
     <div
       ref={wrapRef}
@@ -225,6 +237,16 @@ export function ReceivedFileActions({
         title="Preview"
       >
         <Eye size={iconSize} strokeWidth={2} />
+      </button>
+
+      <button
+        type="button"
+        className="v2-row-action-btn"
+        onClick={handleCopyFile}
+        aria-label="Copy"
+        title="Copy"
+      >
+        <Copy size={iconSize} strokeWidth={2} />
       </button>
 
       <button

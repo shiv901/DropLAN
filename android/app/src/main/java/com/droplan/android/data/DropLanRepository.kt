@@ -3,21 +3,33 @@ package com.droplan.android.data
 import android.content.Context
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import android.os.PowerManager
 import android.provider.OpenableColumns
+import android.util.Log
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ProcessLifecycleOwner
 import com.droplan.android.network.ApiResult
 import com.droplan.android.network.DeviceNameProvider
 import com.droplan.android.network.DiscoveredDropLanServer
 import com.droplan.android.network.DropLanHttpClient
 import com.droplan.android.network.DropLanSocketClient
 import com.droplan.android.network.MdnsDiscovery
+import com.droplan.android.network.NetworkMonitor
 import com.droplan.android.network.PairUriParser
 import com.droplan.android.network.PairingClearPolicy
 import com.droplan.android.network.ReconnectAttemptOutcome
 import com.droplan.android.network.ReconnectController
 import com.droplan.android.network.SocketEvent
 import com.droplan.android.network.UploadChunkSource
+import com.droplan.android.network.UploadFailureDecision
+import com.droplan.android.network.UploadRetryCoordinator
+import com.droplan.android.network.UploadSpeedTracker
+import com.droplan.android.security.DisconnectOrigin
 import com.droplan.android.security.FilenameSanitizer
 import com.droplan.android.security.KeystoreTokenStore
+import com.droplan.android.service.DropLanConnectionService
+import com.droplan.android.service.TransferNotificationManager
 import java.io.FileInputStream
 import java.io.InputStream
 import java.time.Instant
@@ -32,19 +44,26 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Call
 
 data class DropLanUiState(
     val initialized: Boolean = false,
     val pairing: StoredPairing? = null,
+    val savedPairings: List<StoredPairing> = emptyList(),
+    val showQrScanner: Boolean = false,
     val pairingUiState: PairingUiState = PairingUiState.IdleScan,
     val connectionState: ConnectionState = ConnectionState.CONNECTING,
     val macName: String = "Mac",
     val pinMismatchWarning: String? = null,
     val forgottenNotice: String? = null,
+    val isBatteryOptimizationIgnored: Boolean = true,
+    val batteryPromptDismissed: Boolean = false,
     val pushOffers: List<PushOfferItem> = emptyList(),
     val uploads: List<UploadTransferItem> = emptyList(),
     val texts: List<SharedTextItem> = emptyList(),
@@ -153,10 +172,25 @@ class DropLanRepository(
     val uiState: StateFlow<DropLanUiState> = _uiState.asStateFlow()
 
     private val socketClient = DropLanSocketClient()
+    private val transferNotifier = TransferNotificationManager(appContext)
     private var httpClient: DropLanHttpClient? = null
     private var mdnsDiscovery: MdnsDiscovery? = null
+    private var networkMonitor: NetworkMonitor? = null
     private var pairingPollJob: Job? = null
     private var reconnectJob: Job? = null
+    private var lifecycleRegistered = false
+    @Volatile
+    private var hasBaselineSyncCompleted = false
+
+    private val lifecycleObserver = object : DefaultLifecycleObserver {
+        override fun onStart(owner: LifecycleOwner) {
+            onAppForeground()
+        }
+
+        override fun onStop(owner: LifecycleOwner) {
+            transferNotifier.setUiVisible(false)
+        }
+    }
 
     private val uploadJobs = ConcurrentHashMap<String, Job>()
     private val uploadCalls = ConcurrentHashMap<String, Call>()
@@ -188,16 +222,81 @@ class DropLanRepository(
     fun initialize() {
         if (_uiState.value.initialized) return
         val existing = tokenStore.loadPairing()
+        val saved = tokenStore.loadSavedPairings()
+        val disconnectOrigin = tokenStore.loadDisconnectOrigin()
+        val initialConnectionState = when {
+            existing == null -> ConnectionState.STOPPED
+            disconnectOrigin == DisconnectOrigin.MAC -> ConnectionState.DISCONNECTED_BY_MAC
+            disconnectOrigin == DisconnectOrigin.USER -> ConnectionState.DISCONNECTED_BY_USER
+            else -> ConnectionState.CONNECTING
+        }
+
         _uiState.update {
             it.copy(
                 initialized = true,
                 pairing = existing,
+                savedPairings = saved,
+                showQrScanner = false,
                 macName = existing?.macName ?: "Mac",
-                connectionState = if (existing != null) ConnectionState.CONNECTING else ConnectionState.STOPPED
+                connectionState = initialConnectionState,
+                isBatteryOptimizationIgnored = checkBatteryOptimizationIgnored()
             )
         }
-        if (existing != null) {
+
+        registerProcessLifecycleObserver()
+        transferNotifier.ensureChannel()
+
+        if (existing != null && disconnectOrigin == DisconnectOrigin.NONE) {
             startConnectedSession(existing)
+        }
+    }
+
+    fun setScreenUiVisible(visible: Boolean) {
+        transferNotifier.setUiVisible(visible)
+    }
+
+    private fun registerProcessLifecycleObserver() {
+        if (lifecycleRegistered) return
+        runCatching {
+            ProcessLifecycleOwner.get().lifecycle.addObserver(lifecycleObserver)
+            lifecycleRegistered = true
+        }
+    }
+
+    fun refreshBatteryOptimizationStatus() {
+        _uiState.update {
+            it.copy(isBatteryOptimizationIgnored = checkBatteryOptimizationIgnored())
+        }
+    }
+
+    fun dismissBatteryPrompt() {
+        _uiState.update { it.copy(batteryPromptDismissed = true) }
+    }
+
+    private fun checkBatteryOptimizationIgnored(): Boolean {
+        val pm = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
+        return runCatching { pm.isIgnoringBatteryOptimizations(appContext.packageName) }.getOrDefault(true)
+    }
+
+    private fun onAppForeground() {
+        refreshBatteryOptimizationStatus()
+        val state = _uiState.value
+        val pairing = state.pairing ?: return
+        if (state.connectionState == ConnectionState.DISCONNECTED_BY_MAC ||
+            state.connectionState == ConnectionState.DISCONNECTED_BY_USER
+        ) {
+            return
+        }
+
+        DropLanConnectionService.start(appContext)
+        if (state.connectionState == ConnectionState.RECONNECTING ||
+            state.connectionState == ConnectionState.UNREACHABLE
+        ) {
+            val nextConnState = reconnectController.restartUnreachableTimer()
+            _uiState.update { it.copy(connectionState = nextConnState) }
+            retryReconnectNow()
+        } else if (state.connectionState == ConnectionState.STOPPED) {
+            startConnectedSession(pairing)
         }
     }
 
@@ -332,14 +431,29 @@ class DropLanRepository(
                                 deviceId = devId,
                                 deviceToken = token
                             )
+                            val prevServerId = _uiState.value.pairing?.serverId
+                            val isSwitchingMac = prevServerId != null && prevServerId != pairing.serverId
                             tokenStore.savePairing(pairing)
-                            _uiState.update {
-                                it.copy(
+                            tokenStore.saveDisconnectOrigin(DisconnectOrigin.NONE)
+                            val updatedSaved = tokenStore.loadSavedPairings()
+                            if (isSwitchingMac) {
+                                hasBaselineSyncCompleted = false
+                                transferNotifier.resetAll()
+                            }
+                            _uiState.update { state ->
+                                state.copy(
                                     pairing = pairing,
+                                    savedPairings = updatedSaved,
+                                    showQrScanner = false,
                                     macName = pairing.macName,
                                     pairingUiState = PairingUiState.IdleScan,
                                     connectionState = ConnectionState.CONNECTING,
-                                    pinMismatchWarning = null
+                                    pinMismatchWarning = null,
+                                    pushOffers = if (isSwitchingMac) emptyList() else state.pushOffers,
+                                    uploads = if (isSwitchingMac) emptyList() else state.uploads,
+                                    texts = if (isSwitchingMac) emptyList() else state.texts,
+                                    macFiles = if (isSwitchingMac) emptyList() else state.macFiles,
+                                    savedDownloadUris = if (isSwitchingMac) emptyMap() else state.savedDownloadUris
                                 )
                             }
                             startConnectedSession(pairing)
@@ -396,14 +510,22 @@ class DropLanRepository(
     private fun startConnectedSession(pairing: StoredPairing) {
         reconnectJob?.cancel()
         mdnsDiscovery?.stop()
+        networkMonitor?.stop()
         reconnectController.resetBackoff()
 
         val client = httpClientFor(pairing)
         httpClient = client
 
+        DropLanConnectionService.start(appContext)
+
         mdnsDiscovery = MdnsDiscovery(appContext, pairing.serverId) { discovered ->
             onMdnsDiscovered(discovered)
         }.also { it.start() }
+
+        networkMonitor = NetworkMonitor(
+            context = appContext,
+            onNetworkAvailable = { onNetworkChanged() }
+        ).also { it.start() }
 
         _uiState.update { it.copy(connectionState = ConnectionState.CONNECTING) }
         socketClient.connect(
@@ -418,16 +540,200 @@ class DropLanRepository(
         }
     }
 
+    private fun onNetworkChanged() {
+        val state = _uiState.value
+        if (state.pairing == null) return
+        if (state.connectionState == ConnectionState.DISCONNECTED_BY_MAC ||
+            state.connectionState == ConnectionState.DISCONNECTED_BY_USER
+        ) {
+            return
+        }
+        Log.i(TAG, "Network changed; state=${state.connectionState}")
+        if (state.connectionState != ConnectionState.ONLINE) {
+            reconnectController.onNetworkChangedResetBackoff()
+            retryReconnectNow()
+        }
+    }
+
+    fun disconnectByUser() {
+        handleDisconnected(DisconnectOrigin.USER)
+    }
+
+    fun openQrScanner() {
+        _uiState.update {
+            it.copy(
+                showQrScanner = true,
+                pairingUiState = PairingUiState.IdleScan
+            )
+        }
+    }
+
+    fun closeQrScanner() {
+        pairingPollJob?.cancel()
+        pairingPollJob = null
+        _uiState.update {
+            it.copy(
+                showQrScanner = false,
+                pairingUiState = PairingUiState.IdleScan
+            )
+        }
+    }
+
+    fun pairNewMac() {
+        if (_uiState.value.pairing != null) {
+            handleDisconnected(DisconnectOrigin.USER)
+        }
+        openQrScanner()
+    }
+
+    fun reconnectToSavedMac(serverId: String) {
+        val savedList = tokenStore.loadSavedPairings()
+        val target = savedList.firstOrNull { it.serverId == serverId } ?: return
+        val prevServerId = _uiState.value.pairing?.serverId
+        val isSwitchingMac = prevServerId != null && prevServerId != target.serverId
+
+        tokenStore.savePairing(target)
+        tokenStore.saveDisconnectOrigin(DisconnectOrigin.NONE)
+        val refreshedSaved = tokenStore.loadSavedPairings()
+
+        if (isSwitchingMac) {
+            hasBaselineSyncCompleted = false
+            transferNotifier.resetAll()
+        }
+
+        _uiState.update { state ->
+            state.copy(
+                pairing = target,
+                savedPairings = refreshedSaved,
+                showQrScanner = false,
+                macName = target.macName,
+                connectionState = ConnectionState.CONNECTING,
+                pinMismatchWarning = null,
+                forgottenNotice = null,
+                pushOffers = if (isSwitchingMac) emptyList() else state.pushOffers,
+                uploads = if (isSwitchingMac) emptyList() else state.uploads,
+                texts = if (isSwitchingMac) emptyList() else state.texts,
+                macFiles = if (isSwitchingMac) emptyList() else state.macFiles,
+                savedDownloadUris = if (isSwitchingMac) emptyMap() else state.savedDownloadUris
+            )
+        }
+        startConnectedSession(target)
+    }
+
+    fun removeSavedMac(serverId: String) {
+        val isRemovingActive = _uiState.value.pairing?.serverId == serverId
+        if (isRemovingActive) {
+            reconnectJob?.cancel()
+            reconnectJob = null
+            mdnsDiscovery?.stop()
+            mdnsDiscovery = null
+            networkMonitor?.stop()
+            networkMonitor = null
+            socketClient.disconnect()
+            httpClient = null
+            for ((_, job) in uploadJobs) job.cancel()
+            uploadJobs.clear()
+            for ((_, call) in uploadCalls) call.cancel()
+            uploadCalls.clear()
+            hasBaselineSyncCompleted = false
+            transferNotifier.resetAll()
+            DropLanConnectionService.stop(appContext)
+        }
+        val remaining = tokenStore.removeSavedPairing(serverId)
+        _uiState.update { state ->
+            if (isRemovingActive) {
+                state.copy(
+                    pairing = null,
+                    savedPairings = remaining,
+                    showQrScanner = remaining.isEmpty(),
+                    macName = remaining.firstOrNull()?.macName ?: "Mac",
+                    connectionState = ConnectionState.STOPPED,
+                    pushOffers = emptyList(),
+                    uploads = emptyList(),
+                    texts = emptyList(),
+                    macFiles = emptyList(),
+                    savedDownloadUris = emptyMap()
+                )
+            } else {
+                state.copy(
+                    savedPairings = remaining,
+                    showQrScanner = remaining.isEmpty() && state.pairing == null
+                )
+            }
+        }
+    }
+
+    fun reconnectManually() {
+        val targetId = _uiState.value.pairing?.serverId ?: _uiState.value.savedPairings.firstOrNull()?.serverId ?: return
+        reconnectToSavedMac(targetId)
+    }
+
+    private fun handleDisconnected(origin: DisconnectOrigin) {
+        val currentState = _uiState.value
+        if (currentState.pairing == null) return
+
+        tokenStore.saveDisconnectOrigin(origin)
+        reconnectJob?.cancel()
+        reconnectJob = null
+        mdnsDiscovery?.stop()
+        mdnsDiscovery = null
+        networkMonitor?.stop()
+        networkMonitor = null
+        socketClient.disconnect()
+
+        for ((_, job) in uploadJobs) job.cancel()
+        uploadJobs.clear()
+        for ((_, call) in uploadCalls) call.cancel()
+        uploadCalls.clear()
+
+        val targetConnState = if (origin == DisconnectOrigin.MAC) {
+            ConnectionState.DISCONNECTED_BY_MAC
+        } else {
+            ConnectionState.DISCONNECTED_BY_USER
+        }
+
+        _uiState.update { state ->
+            state.copy(
+                connectionState = targetConnState,
+                pinMismatchWarning = null,
+                uploads = state.uploads.map { item ->
+                    if (item.status == UploadStatus.UPLOADING ||
+                        item.status == UploadStatus.WAITING_FOR_CONNECTION
+                    ) {
+                        item.copy(status = UploadStatus.CANCELLED, speedBps = 0L, error = null)
+                    } else {
+                        item
+                    }
+                }
+            )
+        }
+        DropLanConnectionService.stop(appContext)
+    }
+
     private fun onMdnsDiscovered(discovered: DiscoveredDropLanServer) {
-        val current = _uiState.value.pairing ?: return
+        val currentState = _uiState.value
+        val current = currentState.pairing ?: return
+        if (currentState.connectionState == ConnectionState.DISCONNECTED_BY_MAC ||
+            currentState.connectionState == ConnectionState.DISCONNECTED_BY_USER
+        ) {
+            return
+        }
         if (!reconnectController.onMdnsDiscovered(current, discovered)) return
-        if (_uiState.value.connectionState != ConnectionState.ONLINE) {
+        if (currentState.connectionState == ConnectionState.RECONNECTING ||
+            currentState.connectionState == ConnectionState.UNREACHABLE
+        ) {
             retryReconnectNow()
         }
     }
 
     fun retryReconnectNow() {
-        val current = _uiState.value.pairing ?: return
+        val state = _uiState.value
+        val current = state.pairing ?: return
+        if (state.connectionState == ConnectionState.DISCONNECTED_BY_MAC ||
+            state.connectionState == ConnectionState.DISCONNECTED_BY_USER
+        ) {
+            return
+        }
         reconnectJob?.cancel()
         reconnectJob = scope.launch {
             runReconnectLoop(current, immediate = true)
@@ -435,7 +741,13 @@ class DropLanRepository(
     }
 
     private fun scheduleReconnectLoop() {
-        val current = _uiState.value.pairing ?: return
+        val state = _uiState.value
+        val current = state.pairing ?: return
+        if (state.connectionState == ConnectionState.DISCONNECTED_BY_MAC ||
+            state.connectionState == ConnectionState.DISCONNECTED_BY_USER
+        ) {
+            return
+        }
         if (reconnectJob?.isActive == true) return
         reconnectJob = scope.launch {
             runReconnectLoop(current, immediate = false)
@@ -446,12 +758,24 @@ class DropLanRepository(
         var current = initial
         var first = immediate
         while (scope.isActive && _uiState.value.pairing != null) {
+            val curConn = _uiState.value.connectionState
+            if (curConn == ConnectionState.DISCONNECTED_BY_MAC ||
+                curConn == ConnectionState.DISCONNECTED_BY_USER
+            ) {
+                return
+            }
             if (!first) {
                 val delayMs = reconnectController.currentBackoffDelayMs()
                 delay(delayMs)
             }
             first = false
             if (_uiState.value.pairing == null) return
+            val postDelayConn = _uiState.value.connectionState
+            if (postDelayConn == ConnectionState.DISCONNECTED_BY_MAC ||
+                postDelayConn == ConnectionState.DISCONNECTED_BY_USER
+            ) {
+                return
+            }
 
             when (val outcome = reconnectController.attemptReconnect(current)) {
                 is ReconnectAttemptOutcome.Online -> {
@@ -518,13 +842,23 @@ class DropLanRepository(
                         }
                     }
                     is SocketEvent.Disconnected -> {
-                        if (_uiState.value.pairing != null) {
+                        val cur = _uiState.value
+                        if (cur.pairing != null &&
+                            cur.connectionState != ConnectionState.DISCONNECTED_BY_MAC &&
+                            cur.connectionState != ConnectionState.DISCONNECTED_BY_USER
+                        ) {
+                            reconnectController.markDropped()
                             _uiState.update { it.copy(connectionState = ConnectionState.RECONNECTING) }
                             scheduleReconnectLoop()
                         }
                     }
                     is SocketEvent.ConnectError -> {
-                        if (_uiState.value.pairing != null) {
+                        val cur = _uiState.value
+                        if (cur.pairing != null &&
+                            cur.connectionState != ConnectionState.DISCONNECTED_BY_MAC &&
+                            cur.connectionState != ConnectionState.DISCONNECTED_BY_USER
+                        ) {
+                            reconnectController.markDropped()
                             if (event.isPinOrTlsMismatch) {
                                 _uiState.update {
                                     it.copy(
@@ -547,14 +881,21 @@ class DropLanRepository(
                             expiresAt = event.offer.expiresAt,
                             downloadUrl = event.offer.downloadUrl
                         )
+                        var insertedNew = false
+                        var macNameSnapshot = _uiState.value.macName
                         _uiState.update { state ->
+                            macNameSnapshot = state.macName
                             val existingIdx = state.pushOffers.indexOfFirst { it.token == incoming.token }
                             val next = if (existingIdx >= 0) {
                                 state.pushOffers
                             } else {
+                                insertedNew = true
                                 listOf(incoming) + state.pushOffers
                             }
                             state.copy(pushOffers = next)
+                        }
+                        if (insertedNew) {
+                            transferNotifier.notifyIncomingFiles(macNameSnapshot, listOf(incoming.name))
                         }
                     }
                     is SocketEvent.PushStatus -> {
@@ -573,7 +914,15 @@ class DropLanRepository(
                         }
                     }
                     is SocketEvent.MessageReceived -> {
+                        val isNewFromMac = event.message.sender == "mac" &&
+                            _uiState.value.texts.none { it.id == event.message.id }
                         upsertIncomingMessage(event.message)
+                        if (isNewFromMac) {
+                            transferNotifier.notifyIncomingTexts(
+                                _uiState.value.macName,
+                                listOf(event.message.text)
+                            )
+                        }
                     }
                     is SocketEvent.MessagesCleared -> {
                         _uiState.update { it.copy(texts = emptyList()) }
@@ -592,6 +941,8 @@ class DropLanRepository(
                     is SocketEvent.SessionExpired -> {
                         if (PairingClearPolicy.shouldClearOnSocketEvent(event)) {
                             clearPairingBecauseForgotten()
+                        } else if (event.reason == "disconnected") {
+                            handleDisconnected(DisconnectOrigin.MAC)
                         }
                     }
                 }
@@ -600,6 +951,7 @@ class DropLanRepository(
     }
 
     private suspend fun syncAll(pairing: StoredPairing, client: DropLanHttpClient) {
+        val notifyNew = hasBaselineSyncCompleted
         when (val infoRes = client.getInfo(pairing.deviceToken)) {
             is ApiResult.Success -> {
                 if (infoRes.value.hostname.isNotBlank()) {
@@ -616,7 +968,7 @@ class DropLanRepository(
         }
 
         when (val pendingRes = client.getPendingPushes(pairing.deviceToken)) {
-            is ApiResult.Success -> mergePendingOffers(pendingRes.value.pushes)
+            is ApiResult.Success -> mergePendingOffers(pendingRes.value.pushes, notifyNew)
             is ApiResult.Unauthorized -> {
                 if (PairingClearPolicy.shouldClearOnHttpResult(pendingRes)) {
                     clearPairingBecauseForgotten()
@@ -627,7 +979,7 @@ class DropLanRepository(
         }
 
         when (val msgRes = client.getMessages(pairing.deviceToken)) {
-            is ApiResult.Success -> mergeSyncedMessages(msgRes.value.messages)
+            is ApiResult.Success -> mergeSyncedMessages(msgRes.value.messages, notifyNew)
             is ApiResult.Unauthorized -> {
                 if (PairingClearPolicy.shouldClearOnHttpResult(msgRes)) {
                     clearPairingBecauseForgotten()
@@ -637,6 +989,7 @@ class DropLanRepository(
             else -> Unit
         }
 
+        hasBaselineSyncCompleted = true
         refreshMacFiles()
     }
 
@@ -764,116 +1117,264 @@ class DropLanRepository(
         val client = httpClient ?: httpClientFor(pairing).also { httpClient = it }
         uploadJobs[spec.id] = scope.launch {
             val source = UriUploadChunkSource(appContext, spec.uri, spec.size)
-            var lastUiTick = 0L
-            var speedStartAt = System.currentTimeMillis()
-            var speedBaseBytes = 0L
+            val retryCoordinator = UploadRetryCoordinator()
+            val speedTracker = UploadSpeedTracker()
+            var attemptProbe = probeExisting
+            var maxSentBytes = 0L
 
-            val result = client.uploadFileChunked(
-                deviceToken = pairing.deviceToken,
-                uploadId = spec.id,
-                rawFileName = spec.name,
-                source = source,
-                probeExisting = probeExisting,
-                onCallCreated = { call -> uploadCalls[spec.id] = call },
-                onProgress = { sentBytes, totalBytes ->
-                    val now = System.currentTimeMillis()
-                    if (now - lastUiTick >= 150L || sentBytes >= totalBytes) {
-                        lastUiTick = now
-                        val elapsedMs = maxOf(1L, now - speedStartAt)
-                        val deltaBytes = maxOf(0L, sentBytes - speedBaseBytes)
-                        val bps = if (deltaBytes > 0L) (deltaBytes * 1000L) / elapsedMs else 0L
-                        if (elapsedMs > 2_000L) {
-                            speedStartAt = now
-                            speedBaseBytes = sentBytes
-                        }
-                        val pct = if (totalBytes <= 0L) 100 else ((sentBytes * 100L) / totalBytes).toInt().coerceIn(0, 99)
-                        _uiState.update { state ->
-                            state.copy(
-                                uploads = state.uploads.map { item ->
-                                    if (item.id == spec.id && item.status == UploadStatus.UPLOADING) {
-                                        item.copy(sentBytes = sentBytes, pct = pct, speedBps = bps)
-                                    } else {
-                                        item
-                                    }
-                                }
-                            )
-                        }
-                    }
-                }
-            )
+            while (isActive) {
+                val curItem = _uiState.value.uploads.firstOrNull { it.id == spec.id }
+                if (curItem == null || curItem.status == UploadStatus.CANCELLED) return@launch
 
-            uploadCalls.remove(spec.id)
-            uploadJobs.remove(spec.id)
+                val conn = _uiState.value.connectionState
+                if (conn == ConnectionState.DISCONNECTED_BY_MAC ||
+                    conn == ConnectionState.DISCONNECTED_BY_USER
+                ) {
+                    return@launch
+                }
 
-            when (result) {
-                is ApiResult.Success -> {
-                    _uiState.update { state ->
-                        state.copy(
-                            uploads = state.uploads.map {
-                                if (it.id == spec.id) {
-                                    it.copy(
-                                        name = result.value.name,
-                                        sentBytes = result.value.size,
-                                        pct = 100,
-                                        status = UploadStatus.DELIVERED,
-                                        error = null
-                                    )
-                                } else {
-                                    it
-                                }
-                            }
-                        )
-                    }
-                }
-                is ApiResult.Unauthorized -> {
-                    if (PairingClearPolicy.shouldClearOnHttpResult(result)) {
-                        clearPairingBecauseForgotten()
-                    }
-                }
-                is ApiResult.PinOrTlsMismatch -> {
-                    _uiState.update { state ->
-                        state.copy(
-                            pinMismatchWarning = result.cause.message,
-                            uploads = state.uploads.map {
-                                if (it.id == spec.id) {
-                                    it.copy(
-                                        status = UploadStatus.FAILED,
-                                        error = "Certificate mismatch"
-                                    )
-                                } else {
-                                    it
-                                }
-                            }
-                        )
-                    }
-                }
-                is ApiResult.HttpError -> {
-                    _uiState.update { state ->
-                        state.copy(
-                            uploads = state.uploads.map {
-                                if (it.id == spec.id) {
-                                    it.copy(status = UploadStatus.FAILED, error = result.message)
-                                } else {
-                                    it
-                                }
-                            }
-                        )
-                    }
-                }
-                is ApiResult.NetworkFailure -> {
+                // Wait offline without burning retry budget (up to 10 minutes total wait)
+                if (conn == ConnectionState.RECONNECTING || conn == ConnectionState.UNREACHABLE) {
                     _uiState.update { state ->
                         state.copy(
                             uploads = state.uploads.map {
                                 if (it.id == spec.id && it.status != UploadStatus.CANCELLED) {
-                                    it.copy(status = UploadStatus.FAILED, error = "Connection interrupted")
+                                    it.copy(status = UploadStatus.WAITING_FOR_CONNECTION, speedBps = 0L, error = null)
                                 } else {
                                     it
                                 }
                             }
                         )
                     }
+                    val remainingWaitMs =
+                        (UploadRetryCoordinator.MAX_OFFLINE_WAIT_MS - retryCoordinator.currentWaitingElapsedMs())
+                            .coerceAtLeast(1L)
+                    val resumedState = withTimeoutOrNull(remainingWaitMs) {
+                        _uiState.first { state ->
+                            state.connectionState == ConnectionState.ONLINE ||
+                                state.connectionState == ConnectionState.DISCONNECTED_BY_MAC ||
+                                state.connectionState == ConnectionState.DISCONNECTED_BY_USER ||
+                                state.uploads.none { it.id == spec.id } ||
+                                state.uploads.firstOrNull { it.id == spec.id }?.status == UploadStatus.CANCELLED
+                        }
+                    }
+                    if (resumedState == null || retryCoordinator.isWaitExpired()) {
+                        _uiState.update { state ->
+                            state.copy(
+                                uploads = state.uploads.map {
+                                    if (it.id == spec.id && it.status != UploadStatus.CANCELLED) {
+                                        it.copy(
+                                            status = UploadStatus.FAILED,
+                                            speedBps = 0L,
+                                            error = "Timed out waiting for connection"
+                                        )
+                                    } else {
+                                        it
+                                    }
+                                }
+                            )
+                        }
+                        return@launch
+                    }
+                    val afterWaitItem = resumedState.uploads.firstOrNull { it.id == spec.id }
+                    if (afterWaitItem == null ||
+                        afterWaitItem.status == UploadStatus.CANCELLED ||
+                        resumedState.connectionState == ConnectionState.DISCONNECTED_BY_MAC ||
+                        resumedState.connectionState == ConnectionState.DISCONNECTED_BY_USER
+                    ) {
+                        return@launch
+                    }
+                    retryCoordinator.onConnectionRestored()
+                    attemptProbe = true
+                }
+
+                speedTracker.reset()
+                _uiState.update { state ->
+                    state.copy(
+                        uploads = state.uploads.map {
+                            if (it.id == spec.id && it.status != UploadStatus.CANCELLED) {
+                                it.copy(status = UploadStatus.UPLOADING, error = null)
+                            } else {
+                                it
+                            }
+                        }
+                    )
+                }
+
+                val result = client.uploadFileChunked(
+                    deviceToken = pairing.deviceToken,
+                    uploadId = spec.id,
+                    rawFileName = spec.name,
+                    source = source,
+                    probeExisting = attemptProbe,
+                    onCallCreated = { call -> uploadCalls[spec.id] = call },
+                    onProgress = { sentBytes, totalBytes ->
+                        if (sentBytes > maxSentBytes) {
+                            maxSentBytes = sentBytes
+                            retryCoordinator.onChunkProgressResetOnlineRetries()
+                        }
+                        val bps = speedTracker.record(sentBytes)
+                        val isTerminal = sentBytes >= totalBytes
+                        if (speedTracker.shouldEmitUi(isTerminal)) {
+                            val pct = if (totalBytes <= 0L) 100 else ((sentBytes * 100L) / totalBytes).toInt().coerceIn(0, 99)
+                            _uiState.update { state ->
+                                state.copy(
+                                    uploads = state.uploads.map { item ->
+                                        if (item.id == spec.id && item.status == UploadStatus.UPLOADING) {
+                                            item.copy(sentBytes = sentBytes, pct = pct, speedBps = bps)
+                                        } else {
+                                            item
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                    }
+                )
+
+                uploadCalls.remove(spec.id)
+
+                when (result) {
+                    is ApiResult.Success -> {
+                        uploadJobs.remove(spec.id)
+                        _uiState.update { state ->
+                            state.copy(
+                                uploads = state.uploads.map {
+                                    if (it.id == spec.id) {
+                                        it.copy(
+                                            name = result.value.name,
+                                            sentBytes = result.value.size,
+                                            pct = 100,
+                                            speedBps = 0L,
+                                            status = UploadStatus.DELIVERED,
+                                            error = null
+                                        )
+                                    } else {
+                                        it
+                                    }
+                                }
+                            )
+                        }
+                        return@launch
+                    }
+                    else -> {
+                        if (_uiState.value.uploads.firstOrNull { it.id == spec.id }?.status == UploadStatus.CANCELLED) {
+                            uploadJobs.remove(spec.id)
+                            return@launch
+                        }
+                        val isOnline = _uiState.value.connectionState == ConnectionState.ONLINE
+                        when (val decision = retryCoordinator.evaluateFailure(result, isOnline)) {
+                            is UploadFailureDecision.ClearPairingUnauthorized -> {
+                                uploadJobs.remove(spec.id)
+                                if (PairingClearPolicy.shouldClearOnHttpResult(result)) {
+                                    clearPairingBecauseForgotten()
+                                }
+                                return@launch
+                            }
+                            is UploadFailureDecision.PinMismatch -> {
+                                uploadJobs.remove(spec.id)
+                                _uiState.update { state ->
+                                    state.copy(
+                                        pinMismatchWarning = decision.message,
+                                        uploads = state.uploads.map {
+                                            if (it.id == spec.id) {
+                                                it.copy(
+                                                    status = UploadStatus.FAILED,
+                                                    speedBps = 0L,
+                                                    error = "Certificate mismatch"
+                                                )
+                                            } else {
+                                                it
+                                            }
+                                        }
+                                    )
+                                }
+                                return@launch
+                            }
+                            is UploadFailureDecision.FailTerminal -> {
+                                uploadJobs.remove(spec.id)
+                                _uiState.update { state ->
+                                    state.copy(
+                                        uploads = state.uploads.map {
+                                            if (it.id == spec.id && it.status != UploadStatus.CANCELLED) {
+                                                it.copy(
+                                                    status = UploadStatus.FAILED,
+                                                    speedBps = 0L,
+                                                    error = decision.message
+                                                )
+                                            } else {
+                                                it
+                                            }
+                                        }
+                                    )
+                                }
+                                return@launch
+                            }
+                            is UploadFailureDecision.WaitForConnection -> {
+                                attemptProbe = true
+                                _uiState.update { state ->
+                                    state.copy(
+                                        uploads = state.uploads.map {
+                                            if (it.id == spec.id && it.status != UploadStatus.CANCELLED) {
+                                                it.copy(
+                                                    status = UploadStatus.WAITING_FOR_CONNECTION,
+                                                    speedBps = 0L,
+                                                    error = null
+                                                )
+                                            } else {
+                                                it
+                                            }
+                                        }
+                                    )
+                                }
+                                val remainingWaitMs =
+                                    (UploadRetryCoordinator.MAX_OFFLINE_WAIT_MS - retryCoordinator.currentWaitingElapsedMs())
+                                        .coerceAtLeast(1L)
+                                val resumed = withTimeoutOrNull(remainingWaitMs) {
+                                    _uiState.first { state ->
+                                        state.connectionState == ConnectionState.ONLINE ||
+                                            state.connectionState == ConnectionState.DISCONNECTED_BY_MAC ||
+                                            state.connectionState == ConnectionState.DISCONNECTED_BY_USER ||
+                                            state.uploads.firstOrNull { it.id == spec.id }?.status == UploadStatus.CANCELLED
+                                    }
+                                }
+                                if (resumed == null) {
+                                    uploadJobs.remove(spec.id)
+                                    _uiState.update { state ->
+                                        state.copy(
+                                            uploads = state.uploads.map {
+                                                if (it.id == spec.id && it.status != UploadStatus.CANCELLED) {
+                                                    it.copy(
+                                                        status = UploadStatus.FAILED,
+                                                        speedBps = 0L,
+                                                        error = "Timed out waiting for connection"
+                                                    )
+                                                } else {
+                                                    it
+                                                }
+                                            }
+                                        )
+                                    }
+                                    return@launch
+                                }
+                                retryCoordinator.onConnectionRestored()
+                            }
+                            is UploadFailureDecision.RetryWithBackoff -> {
+                                attemptProbe = true
+                                _uiState.update { state ->
+                                    state.copy(
+                                        uploads = state.uploads.map {
+                                            if (it.id == spec.id) it.copy(speedBps = 0L) else it
+                                        }
+                                    )
+                                }
+                                delay(decision.delayMs)
+                            }
+                        }
+                    }
                 }
             }
+            uploadJobs.remove(spec.id)
         }
     }
 
@@ -984,15 +1485,17 @@ class DropLanRepository(
         }
 
         scope.launch {
-            val savedResult = runCatching {
-                DownloadsSaver.saveToDownloads(appContext, offer.name) { out ->
-                    kotlinx.coroutines.runBlocking {
-                        client.downloadToStream(
-                            deviceToken = pairing.deviceToken,
-                            relativePath = offer.downloadUrl,
-                            output = out,
-                            expectedSize = offer.size
-                        )
+            val savedResult = withContext(Dispatchers.IO) {
+                runCatching {
+                    DownloadsSaver.saveToDownloads(appContext, offer.name) { out ->
+                        kotlinx.coroutines.runBlocking {
+                            client.downloadToStream(
+                                deviceToken = pairing.deviceToken,
+                                relativePath = offer.downloadUrl,
+                                output = out,
+                                expectedSize = offer.size
+                            )
+                        }
                     }
                 }
             }
@@ -1173,33 +1676,54 @@ class DropLanRepository(
     }
 
     private fun clearPairingBecauseForgotten() {
+        val forgottenServerId = _uiState.value.pairing?.serverId
+        hasBaselineSyncCompleted = false
+        transferNotifier.resetAll()
         reconnectJob?.cancel()
+        reconnectJob = null
         mdnsDiscovery?.stop()
         mdnsDiscovery = null
+        networkMonitor?.stop()
+        networkMonitor = null
         socketClient.disconnect()
         httpClient = null
         for ((_, job) in uploadJobs) job.cancel()
         uploadJobs.clear()
         for ((_, call) in uploadCalls) call.cancel()
         uploadCalls.clear()
-        tokenStore.clearPairing()
+        val remaining = if (forgottenServerId != null) {
+            tokenStore.removeSavedPairing(forgottenServerId)
+        } else {
+            tokenStore.clearPairing()
+            tokenStore.loadSavedPairings()
+        }
+        DropLanConnectionService.stop(appContext)
 
         _uiState.update {
             DropLanUiState(
                 initialized = true,
                 pairing = null,
+                savedPairings = remaining,
+                showQrScanner = remaining.isEmpty(),
                 pairingUiState = PairingUiState.IdleScan,
                 connectionState = ConnectionState.STOPPED,
-                forgottenNotice = "Removed by Mac. Scan the pairing QR code to connect again."
+                forgottenNotice = "Removed by Mac. Scan the pairing QR code to connect again.",
+                isBatteryOptimizationIgnored = checkBatteryOptimizationIgnored()
             )
         }
     }
 
-    private fun mergePendingOffers(dtos: List<PushOfferDto>) {
+    private fun mergePendingOffers(dtos: List<PushOfferDto>, notifyNew: Boolean) {
+        val newlyArrivedNames = mutableListOf<String>()
+        var macNameSnapshot = _uiState.value.macName
         _uiState.update { state ->
+            macNameSnapshot = state.macName
             val byToken = state.pushOffers.associateBy { it.token }.toMutableMap()
             for (dto in dtos) {
                 val prev = byToken[dto.token]
+                if (prev == null && notifyNew) {
+                    newlyArrivedNames.add(dto.name)
+                }
                 byToken[dto.token] = prev ?: PushOfferItem(
                     token = dto.token,
                     name = dto.name,
@@ -1211,13 +1735,22 @@ class DropLanRepository(
             }
             state.copy(pushOffers = byToken.values.sortedByDescending { parseIsoMs(it.createdAt) })
         }
+        if (newlyArrivedNames.isNotEmpty()) {
+            transferNotifier.notifyIncomingFiles(macNameSnapshot, newlyArrivedNames)
+        }
     }
 
-    private fun mergeSyncedMessages(dtos: List<MessageDto>) {
+    private fun mergeSyncedMessages(dtos: List<MessageDto>, notifyNew: Boolean) {
+        val newlyArrivedTexts = mutableListOf<String>()
+        var macNameSnapshot = _uiState.value.macName
         _uiState.update { state ->
+            macNameSnapshot = state.macName
             val existingById = state.texts.associateBy { it.id }.toMutableMap()
             for (dto in dtos) {
                 val dir = if (dto.sender == "mac") TextDirection.FROM_MAC else TextDirection.TO_MAC
+                if (notifyNew && dto.sender == "mac" && dto.id !in existingById) {
+                    newlyArrivedTexts.add(dto.text)
+                }
                 existingById[dto.id] = SharedTextItem(
                     id = dto.id,
                     text = dto.text,
@@ -1227,6 +1760,9 @@ class DropLanRepository(
                 )
             }
             state.copy(texts = existingById.values.sortedByDescending { it.createdAtMs })
+        }
+        if (newlyArrivedTexts.isNotEmpty()) {
+            transferNotifier.notifyIncomingTexts(macNameSnapshot, newlyArrivedTexts)
         }
     }
 
@@ -1306,9 +1842,21 @@ class DropLanRepository(
     }
 
     fun destroy() {
+        if (lifecycleRegistered) {
+            runCatching {
+                ProcessLifecycleOwner.get().lifecycle.removeObserver(lifecycleObserver)
+            }
+            lifecycleRegistered = false
+        }
+        networkMonitor?.stop()
         mdnsDiscovery?.stop()
         socketClient.disconnect()
+        DropLanConnectionService.stop(appContext)
         scope.cancel()
+    }
+
+    companion object {
+        private const val TAG = "DropLanRepo"
     }
 }
 

@@ -74,6 +74,20 @@ class AndroidKeystoreAeadCipher(
     }
 }
 
+enum class DisconnectOrigin(val storedValue: String) {
+    NONE("none"),
+    USER("user"),
+    MAC("mac");
+
+    companion object {
+        fun fromStoredValue(raw: String?): DisconnectOrigin = when (raw?.trim()) {
+            USER.storedValue -> USER
+            MAC.storedValue -> MAC
+            else -> NONE
+        }
+    }
+}
+
 /**
  * Encrypted local store for paired device token & stable `installId`, excluded from Android backups.
  */
@@ -88,7 +102,9 @@ class KeystoreTokenStore(
 
     private val json = Json { ignoreUnknownKeys = true }
     private val pairingFile = File(noBackupDir, "pairing.enc")
+    private val savedPairingsFile = File(noBackupDir, "saved_pairings.enc")
     private val installIdFile = File(noBackupDir, "install_id.txt")
+    private val disconnectFile = File(noBackupDir, "disconnect_state.txt")
     private val lock = Any()
 
     fun getOrCreateInstallId(): String = synchronized(lock) {
@@ -122,12 +138,79 @@ class KeystoreTokenStore(
 
     fun savePairing(pairing: StoredPairing) = synchronized(lock) {
         if (!noBackupDir.exists()) noBackupDir.mkdirs()
-        val plain = json.encodeToString(pairing).toByteArray(Charsets.UTF_8)
-        val encrypted = cipher.encrypt(plain)
-        val tmp = File(noBackupDir, "pairing.enc.tmp")
+        writeEncryptedBlob(pairingFile, File(noBackupDir, "pairing.enc.tmp"), json.encodeToString(pairing))
+        val updatedList = listOf(pairing) + loadSavedPairingsInternal().filterNot { it.serverId == pairing.serverId }
+        writeEncryptedBlob(
+            savedPairingsFile,
+            File(noBackupDir, "saved_pairings.enc.tmp"),
+            json.encodeToString(updatedList)
+        )
+    }
+
+    fun loadSavedPairings(): List<StoredPairing> = synchronized(lock) {
+        loadSavedPairingsInternal()
+    }
+
+    fun removeSavedPairing(serverId: String): List<StoredPairing> = synchronized(lock) {
+        val next = loadSavedPairingsInternal().filterNot { it.serverId == serverId }
+        if (next.isEmpty()) {
+            if (savedPairingsFile.exists()) savedPairingsFile.delete()
+            File(noBackupDir, "saved_pairings.enc.tmp").takeIf { it.exists() }?.delete()
+        } else {
+            if (!noBackupDir.exists()) noBackupDir.mkdirs()
+            writeEncryptedBlob(
+                savedPairingsFile,
+                File(noBackupDir, "saved_pairings.enc.tmp"),
+                json.encodeToString(next)
+            )
+        }
+        val active = loadPairing()
+        if (active?.serverId == serverId) {
+            clearPairing()
+        }
+        next
+    }
+
+    private fun loadSavedPairingsInternal(): List<StoredPairing> {
+        if (savedPairingsFile.exists()) {
+            val decoded = try {
+                val blob = savedPairingsFile.readBytes()
+                val plain = cipher.decrypt(blob).toString(Charsets.UTF_8)
+                json.decodeFromString<List<StoredPairing>>(plain)
+            } catch (_: Exception) {
+                emptyList()
+            }
+            if (decoded.isNotEmpty()) return decoded
+        }
+        return loadPairing()?.let { listOf(it) } ?: emptyList()
+    }
+
+    private fun writeEncryptedBlob(target: File, tmp: File, plainText: String) {
+        val encrypted = cipher.encrypt(plainText.toByteArray(Charsets.UTF_8))
         tmp.writeBytes(encrypted)
-        if (!tmp.renameTo(pairingFile)) {
-            pairingFile.writeBytes(encrypted)
+        if (!tmp.renameTo(target)) {
+            target.writeBytes(encrypted)
+            tmp.delete()
+        }
+    }
+
+    fun loadDisconnectOrigin(): DisconnectOrigin = synchronized(lock) {
+        if (!disconnectFile.exists()) return DisconnectOrigin.NONE
+        return runCatching {
+            DisconnectOrigin.fromStoredValue(disconnectFile.readText(Charsets.UTF_8))
+        }.getOrDefault(DisconnectOrigin.NONE)
+    }
+
+    fun saveDisconnectOrigin(origin: DisconnectOrigin) = synchronized(lock) {
+        if (origin == DisconnectOrigin.NONE) {
+            if (disconnectFile.exists()) disconnectFile.delete()
+            return@synchronized
+        }
+        if (!noBackupDir.exists()) noBackupDir.mkdirs()
+        val tmp = File(noBackupDir, "disconnect_state.txt.tmp")
+        tmp.writeText("${origin.storedValue}\n", Charsets.UTF_8)
+        if (!tmp.renameTo(disconnectFile)) {
+            disconnectFile.writeText("${origin.storedValue}\n", Charsets.UTF_8)
             tmp.delete()
         }
     }
@@ -136,5 +219,8 @@ class KeystoreTokenStore(
         if (pairingFile.exists()) pairingFile.delete()
         val tmp = File(noBackupDir, "pairing.enc.tmp")
         if (tmp.exists()) tmp.delete()
+        if (disconnectFile.exists()) disconnectFile.delete()
+        val discTmp = File(noBackupDir, "disconnect_state.txt.tmp")
+        if (discTmp.exists()) discTmp.delete()
     }
 }

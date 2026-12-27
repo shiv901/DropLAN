@@ -3,6 +3,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  copyValidatedFileById,
   openValidatedFileById,
   previewValidatedFileById,
   resolveAndValidateDownloadFile,
@@ -33,6 +34,7 @@ describe('Electron ID-Based File IPC Guards', () => {
       openPath: vi.fn(async () => ''),
       previewFile: vi.fn(),
       showItemInFolder: vi.fn(),
+      copyFile: vi.fn(),
       trashItem: vi.fn(async () => {}),
       confirmDangerousOpen: vi.fn(async () => false),
     };
@@ -64,6 +66,13 @@ describe('Electron ID-Based File IPC Guards', () => {
     expect((await trashValidatedFileById('id-deleted', deps)).ok).toBe(false);
     expect((await trashValidatedFileById('id-swapped', deps)).ok).toBe(false);
     expect(deps.trashItem).not.toHaveBeenCalled();
+
+    expect((await copyValidatedFileById('id-unknown', deps)).ok).toBe(false);
+    expect((await copyValidatedFileById('id-outside', deps)).ok).toBe(false);
+    expect((await copyValidatedFileById('id-swapped', deps)).ok).toBe(false);
+    expect(deps.copyFile).not.toHaveBeenCalled();
+    expect(await copyValidatedFileById('id-valid', deps)).toEqual({ ok: true });
+    expect(deps.copyFile).toHaveBeenCalledWith(expect.stringContaining('photo.jpg'));
   });
 
   it('prompts only for dangerous types on Open (Cancel blocks shell.openPath; Open anyway runs it) and never prompts on Preview or Reveal', async () => {

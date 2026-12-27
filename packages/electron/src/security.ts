@@ -36,6 +36,7 @@ const ALLOWED_INVOKE_CHANNELS: Set<keyof IpcInvokeChannels> = new Set([
   'app:validateDropPaths',
   'app:trashFile',
   'app:showItemInFolder',
+  'app:copyFile',
   'app:openExternal',
 ]);
 

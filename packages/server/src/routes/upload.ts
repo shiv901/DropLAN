@@ -123,12 +123,30 @@ interface ChunkSession {
   lastActivityAt: number;
 }
 
-function isChunkOwner(req: Request, session: ChunkSession, now = Date.now()): boolean {
+interface CompletedChunkRecord {
+  ownerDeviceId?: string;
+  completedAtMs: number;
+  uploaded: {
+    id: string;
+    name: string;
+    size: number;
+    receivedAt: string;
+  };
+}
+
+const MAX_COMPLETED_CHUNK_CACHE = 256;
+
+function isChunkOwner(
+  req: Request,
+  session: { ownerDeviceId?: string },
+  now = Date.now()
+): boolean {
   if (isAuthorizedLocalRequest(req) || !session.ownerDeviceId) return true;
   return getAuthenticatedRequestDeviceId(req, now) === session.ownerDeviceId;
 }
 
 const chunkSessions = new Map<string, ChunkSession>();
+const completedChunkUploads = new Map<string, CompletedChunkRecord>();
 const requestInFlight = new WeakMap<Request, Set<string>>();
 const requestUploadIds = new WeakMap<Request, string>();
 
@@ -154,6 +172,23 @@ export function pruneIdleChunkSessions(now = Date.now()): void {
       chunkSessions.delete(id);
     }
   }
+  for (const [id, completed] of completedChunkUploads) {
+    if (now - completed.completedAtMs > CHUNK_IDLE_TTL_MS) {
+      completedChunkUploads.delete(id);
+    }
+  }
+}
+
+function recordCompletedChunkUpload(uploadId: string, record: CompletedChunkRecord): void {
+  if (completedChunkUploads.has(uploadId)) {
+    completedChunkUploads.delete(uploadId);
+  }
+  while (completedChunkUploads.size >= MAX_COMPLETED_CHUNK_CACHE) {
+    const oldestKey = completedChunkUploads.keys().next().value;
+    if (!oldestKey) break;
+    completedChunkUploads.delete(oldestKey);
+  }
+  completedChunkUploads.set(uploadId, record);
 }
 
 function getTmpDir(): string {
@@ -163,6 +198,7 @@ function getTmpDir(): string {
 /** Remove stale partial chunk files left behind by a previous crash/restart */
 export function cleanupTempDir(): void {
   chunkSessions.clear();
+  completedChunkUploads.clear();
   try {
     rmSync(getTmpDir(), { recursive: true, force: true });
   } catch {
@@ -529,6 +565,20 @@ export function createUploadRouter(io: SocketIOServer, options: UploadRouterOpti
     }
     if (!session || !existsSync(session.partPath)) {
       if (session) chunkSessions.delete(uploadId);
+      const completed = completedChunkUploads.get(uploadId);
+      if (completed) {
+        if (!isChunkOwner(req, completed, nowFn())) {
+          res.status(403).json({ error: 'Forbidden — upload belongs to another device' });
+          return;
+        }
+        res.json({
+          exists: false,
+          receivedBytes: completed.uploaded.size,
+          completed: true,
+          uploaded: completed.uploaded,
+        });
+        return;
+      }
       res.json({ exists: false, receivedBytes: 0 });
       return;
     }
@@ -865,6 +915,15 @@ export function createUploadRouter(io: SocketIOServer, options: UploadRouterOpti
     }
     if (!session || !existsSync(session.partPath)) {
       if (session) chunkSessions.delete(uploadId);
+      const completed = completedChunkUploads.get(uploadId);
+      if (completed) {
+        if (!isChunkOwner(req, completed, nowFn())) {
+          res.status(403).json({ error: 'Forbidden — upload belongs to another device' });
+          return;
+        }
+        res.json({ uploaded: [completed.uploaded] });
+        return;
+      }
       res.status(404).json({
         error: 'Upload session expired or not found — retry from the start',
         code: 'SESSION_NOT_FOUND',
@@ -929,15 +988,20 @@ export function createUploadRouter(io: SocketIOServer, options: UploadRouterOpti
 
       emitFileReceived(io, stored);
 
+      const summary = {
+        id: stored.id,
+        name: stored.name,
+        size: stored.size,
+        receivedAt: stored.receivedAt,
+      };
+      recordCompletedChunkUpload(uploadId, {
+        ownerDeviceId: session.ownerDeviceId,
+        completedAtMs: nowFn(),
+        uploaded: summary,
+      });
+
       res.json({
-        uploaded: [
-          {
-            id: stored.id,
-            name: stored.name,
-            size: stored.size,
-            receivedAt: stored.receivedAt,
-          },
-        ],
+        uploaded: [summary],
       });
     } catch (err) {
       const mapped = mapDiskError(err as Error & { code?: string });

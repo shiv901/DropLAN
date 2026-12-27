@@ -378,31 +378,35 @@
 
       .action-row {
         display: grid;
-        grid-template-columns: repeat(3, 1fr);
+        grid-template-columns: repeat(2, 1fr);
         gap: var(--sp-2);
       }
 
       .action-tile {
-        min-height: 60px;
-        border-radius: var(--radius-lg);
+        min-height: 44px;
+        border-radius: 999px;
         border: 1px solid var(--border);
-        background: var(--surface);
+        background: transparent;
         color: var(--text);
-        display: flex;
-        flex-direction: column;
+        display: inline-flex;
+        flex-direction: row;
         align-items: center;
         justify-content: center;
-        gap: 5px;
-        font-size: 13px;
+        gap: 6px;
+        font-size: 14px;
         font-weight: 600;
         cursor: pointer;
-        padding: 8px 6px;
+        padding: 0 14px;
       }
 
       .action-tile--primary {
         background: var(--accent);
         border-color: var(--accent);
         color: #ffffff;
+      }
+
+      .action-tile--primary:hover:not(:disabled) {
+        background: var(--accent-hover);
       }
 
       .preparing-banner {
@@ -804,7 +808,7 @@
       .composer-dock {
         border-top: 1px solid var(--border);
         background: rgba(15, 15, 19, 0.96);
-        padding: var(--sp-2) var(--sp-4);
+        padding: 10px 12px;
         flex-shrink: 0;
       }
 
@@ -814,27 +818,33 @@
         max-width: 680px;
         margin: 0 auto;
         display: flex;
-        align-items: flex-end;
+        align-items: stretch;
         gap: var(--sp-2);
       }
 
       .composer-input-wrap {
         flex: 1;
         min-width: 0;
+        min-height: 48px;
         background: var(--surface);
         border: 1px solid var(--border);
-        border-radius: var(--radius-lg);
-        padding: 8px 12px;
+        border-radius: 12px;
+        padding: 10px 12px;
         display: flex;
-        align-items: flex-end;
+        align-items: center;
         gap: var(--sp-2);
+        transition: border-color 0.15s;
+      }
+
+      .composer-input-wrap:focus-within {
+        border-color: var(--accent);
       }
 
       #text-input {
         flex: 1;
         min-width: 0;
-        min-height: 26px;
-        max-height: 96px;
+        min-height: 24px;
+        max-height: 72px;
         background: transparent;
         border: none;
         outline: none;
@@ -842,6 +852,32 @@
         color: var(--text);
         font-size: 14px;
         line-height: 1.4;
+      }
+
+      .composer-send-btn {
+        min-width: 48px;
+        min-height: 48px;
+        border-radius: 12px;
+        border: none;
+        background: var(--accent);
+        color: #ffffff;
+        padding: 0 14px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        flex-shrink: 0;
+        transition: background 0.15s, color 0.15s;
+      }
+
+      .composer-send-btn:hover:not(:disabled) {
+        background: var(--accent-hover);
+      }
+
+      .composer-send-btn:disabled {
+        background: var(--surface2);
+        color: var(--text-muted);
+        cursor: not-allowed;
       }
 
       #text-input::placeholder { color: var(--text-muted); }
@@ -1097,12 +1133,6 @@
               </svg>
               <span>Files</span>
             </button>
-            <button type="button" id="paste-action-btn" class="action-tile">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/>
-              </svg>
-              <span>Paste</span>
-            </button>
           </div>
           <div class="preparing-banner">
             <div class="spinner"></div>
@@ -1149,10 +1179,14 @@
     <div id="composer-dock" class="composer-dock">
       <div class="composer-inner">
         <div class="composer-input-wrap">
-          <textarea id="text-input" rows="1" placeholder="Send text or a link to your Mac"></textarea>
+          <textarea id="text-input" rows="1" placeholder="Paste a link or text for Mac"></textarea>
           <span id="text-counter"></span>
         </div>
-        <button type="button" id="text-send-btn" class="btn-primary btn-sm" disabled>Send</button>
+        <button type="button" id="text-send-btn" class="composer-send-btn" aria-label="Send" title="Send" disabled>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M10.03 15.76a3 3 0 0 0-1.8-1.8l-5.71-2.08a1 1 0 0 1 .1-1.8l17-7a1 1 0 0 1 1.3 1.3l-7 17a1 1 0 0 1-1.86-.04z"/><path d="M20.7 3.3 9.34 14.66"/>
+          </svg>
+        </button>
       </div>
     </div>
 
@@ -2925,16 +2959,15 @@
           }
         });
 
-        /* ── 8. Text Input & Paste Action ──────────────────────────────── */
+        /* ── 8. Text Input ─────────────────────────────────────────────── */
         const textInput = document.getElementById('text-input');
         const textSendBtn = document.getElementById('text-send-btn');
         const textCounter = document.getElementById('text-counter');
-        const pasteBtn = document.getElementById('paste-action-btn');
 
         function autoResizeTextInput() {
           if (!textInput) return;
           textInput.style.height = 'auto';
-          textInput.style.height = Math.min(96, Math.max(26, textInput.scrollHeight)) + 'px';
+          textInput.style.height = Math.min(72, Math.max(24, textInput.scrollHeight)) + 'px';
         }
 
         function updateTextInputState() {
@@ -2994,29 +3027,6 @@
         textSendBtn?.addEventListener('mousedown', keepFocusForSendTap);
         textSendBtn?.addEventListener('click', () => {
           if (textInput) void sendTextPayload(textInput.value, true);
-        });
-        pasteBtn?.addEventListener('click', async () => {
-          if (!(window.isSecureContext && navigator.clipboard && navigator.clipboard.readText)) {
-            showToast("Clipboard isn't available here. Long-press the box and choose Paste.", 'error');
-            textInput?.focus();
-            return;
-          }
-          try {
-            const clip = await navigator.clipboard.readText();
-            if (!clip || !clip.trim()) {
-              showToast('Clipboard is empty', 'error');
-              return;
-            }
-            if (getUtf8Bytes(clip) > MAX_TEXT_BYTES) {
-              showToast('Text exceeds 64 KB limit', 'error');
-              return;
-            }
-            const ok = await sendTextPayload(clip, false);
-            if (ok) showToast('Delivered', 'success');
-          } catch {
-            showToast("Clipboard isn't available here. Long-press the box and choose Paste.", 'error');
-            textInput?.focus();
-          }
         });
 
         /* ── 9. Upload Engine (Chunked + Small + >3 Grouping + WakeLock) ─ */

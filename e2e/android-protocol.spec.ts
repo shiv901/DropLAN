@@ -527,6 +527,22 @@ test.describe('Android Pinned HTTPS & Pairing Protocol E2E', () => {
         deviceToken: handover.deviceToken,
       });
 
+      // Send a text from Pixel 8 so it has a live feed item before Forget
+      const keepMsgRes = await pinnedHttpsCall({
+        port: httpsPort2,
+        expectedFpBase64Url: expectedFp,
+        method: 'POST',
+        path: '/api/messages',
+        headers: {
+          Authorization: `Bearer ${handover.deviceToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ id: 'keep-after-forget-1', text: 'keep-feed-after-forget' }),
+      });
+      expect(keepMsgRes.status).toBe(200);
+      await expect(win2.locator('.v2-feed-scroll')).toContainText('keep-feed-after-forget');
+      await expect(win2.locator('.v2-device-list')).toContainText('Pixel 8');
+
       const forgottenPromise = new Promise<string>((resolve) => {
         androidSock!.once('session:expired', (payload: { reason?: string }) =>
           resolve(payload?.reason ?? '')
@@ -534,7 +550,7 @@ test.describe('Android Pinned HTTPS & Pairing Protocol E2E', () => {
         androidSock!.once('disconnect', (reason: string) => resolve(reason));
       });
 
-      // 9. Open Settings -> Forget "Pixel 8" -> cuts off socket and revokes token immediately
+      // 9. Open Settings -> Forget "Pixel 8" -> cuts off socket, revokes token, and removes device from sidebar immediately (feed item stays)
       await win2.getByRole('button', { name: 'Open settings' }).click();
       const settingsDialog = win2.getByRole('dialog', { name: 'Settings' });
       await expect(settingsDialog.getByText('Pixel 8')).toBeVisible();
@@ -542,6 +558,11 @@ test.describe('Android Pinned HTTPS & Pairing Protocol E2E', () => {
 
       const discReason = await forgottenPromise;
       expect(discReason).toBeTruthy();
+
+      await settingsDialog.getByRole('button', { name: 'Close' }).click();
+      await expect(win2.locator('.v2-device-list')).toHaveCount(0);
+      await expect(win2.getByText('No phones connected')).toBeVisible();
+      await expect(win2.locator('.v2-feed-scroll')).toContainText('keep-feed-after-forget');
 
       const afterForget = await pinnedHttpsCall({
         port: httpsPort2,

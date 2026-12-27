@@ -84,4 +84,38 @@ class KeystoreTokenStoreTest {
         blobFile.writeText("corrupt-data")
         assertNull(store.loadPairing())
     }
+
+    @Test
+    fun persistsDisconnectOriginAndClearsWhenUnpaired() {
+        val store = KeystoreTokenStore(tempDir, xorCipher)
+        assertEquals(DisconnectOrigin.NONE, store.loadDisconnectOrigin())
+
+        store.saveDisconnectOrigin(DisconnectOrigin.MAC)
+        assertEquals(DisconnectOrigin.MAC, KeystoreTokenStore(tempDir, xorCipher).loadDisconnectOrigin())
+
+        store.saveDisconnectOrigin(DisconnectOrigin.USER)
+        assertEquals(DisconnectOrigin.USER, KeystoreTokenStore(tempDir, xorCipher).loadDisconnectOrigin())
+
+        store.clearPairing()
+        assertEquals(DisconnectOrigin.NONE, store.loadDisconnectOrigin())
+    }
+
+    @Test
+    fun tracksMultipleSavedMacsDeduplicatesByServerIdAndRemovesCleanly() {
+        val store = KeystoreTokenStore(tempDir, xorCipher)
+        val mac1 = StoredPairing("192.168.1.5", 3443, "fp1", "srv-1", "Home Mac", "dev-1", "tok-1")
+        val mac2 = StoredPairing("10.0.0.8", 3443, "fp2", "srv-2", "Office Mac", "dev-2", "tok-2")
+        val mac1Updated = mac1.copy(host = "192.168.1.9", deviceToken = "tok-1-new")
+
+        store.savePairing(mac1)
+        store.savePairing(mac2)
+        store.savePairing(mac1Updated)
+
+        val saved = store.loadSavedPairings()
+        assertEquals(listOf(mac1Updated, mac2), saved)
+
+        val remaining = store.removeSavedPairing("srv-1")
+        assertEquals(listOf(mac2), remaining)
+        assertNull(store.loadPairing())
+    }
 }

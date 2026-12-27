@@ -112,6 +112,11 @@ export interface PushProgressEvent {
   deviceName?: string;
 }
 
+export interface DeviceRemovedEvent {
+  deviceId: string;
+  reason: 'forgotten' | 'replaced';
+}
+
 export const MAX_MESSAGE_BYTES = 64 * 1024;
 
 export interface SharedMessage {

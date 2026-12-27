@@ -29,24 +29,48 @@ class ReconnectControllerTest {
         assertFalse(PairingClearPolicy.shouldClearOnHttpResult(ApiResult.HttpError(500, "err")))
 
         assertTrue(PairingClearPolicy.shouldClearOnSocketEvent(SocketEvent.SessionExpired("forgotten")))
+        assertFalse(PairingClearPolicy.shouldClearOnSocketEvent(SocketEvent.SessionExpired("disconnected")))
         assertFalse(PairingClearPolicy.shouldClearOnSocketEvent(SocketEvent.SessionExpired("other")))
         assertFalse(PairingClearPolicy.shouldClearOnSocketEvent(SocketEvent.ConnectError("pin", isPinOrTlsMismatch = true)))
         assertFalse(PairingClearPolicy.shouldClearOnSocketEvent(SocketEvent.Disconnected("transport close")))
     }
 
     @Test
-    fun backsOffExponentiallyAndTransitionsToUnreachableAfterThreshold() = runTest {
-        val controller = ReconnectController { ApiResult.NetworkFailure(IOException("unreachable")) }
+    fun backsOffToLongIntervalsAndTransitionsToUnreachableOnlyAfterTenSeconds() = runTest {
+        var now = 10_000L
+        val controller = ReconnectController(nowMs = { now }) {
+            ApiResult.NetworkFailure(IOException("unreachable"))
+        }
 
-        val outcomes = (1..5).map { controller.attemptReconnect(samplePairing) }
-        val delays = outcomes.map { (it as ReconnectAttemptOutcome.RetryLater).nextDelayMs }
-        val states = outcomes.map { (it as ReconnectAttemptOutcome.RetryLater).state }
+        // First failures under 10s stay quietly in RECONNECTING
+        val delays = mutableListOf<Long>()
+        val states = mutableListOf<ConnectionState>()
+        val stepTimes = listOf(0L, 1_000L, 3_000L, 7_000L, 10_000L, 25_000L, 55_000L, 115_000L, 235_000L)
+        for (elapsed in stepTimes) {
+            now = 10_000L + elapsed
+            val outcome = controller.attemptReconnect(samplePairing) as ReconnectAttemptOutcome.RetryLater
+            delays.add(outcome.nextDelayMs)
+            states.add(outcome.state)
+        }
 
-        assertEquals(listOf(1_000L, 2_000L, 4_000L, 8_000L, 15_000L), delays)
+        assertEquals(
+            listOf(1_000L, 2_000L, 4_000L, 8_000L, 15_000L, 30_000L, 60_000L, 120_000L, 120_000L),
+            delays
+        )
         assertEquals(ConnectionState.RECONNECTING, states[0])
-        assertEquals(ConnectionState.RECONNECTING, states[1])
-        assertEquals(ConnectionState.UNREACHABLE, states[2])
-        assertEquals(ConnectionState.UNREACHABLE, states[4])
+        assertEquals(ConnectionState.RECONNECTING, states[3]) // 7s < 10s
+        assertEquals(ConnectionState.UNREACHABLE, states[4]) // 10s >= 10s
+
+        // Foreground resume restarts the 10s timer & resets backoff to 1s
+        now = 250_000L
+        assertEquals(ConnectionState.RECONNECTING, controller.restartUnreachableTimer())
+        assertEquals(1_000L, controller.currentBackoffDelayMs())
+        now = 254_000L
+        val afterForeground = controller.attemptReconnect(samplePairing) as ReconnectAttemptOutcome.RetryLater
+        assertEquals(ConnectionState.RECONNECTING, afterForeground.state)
+        now = 260_000L
+        val afterTenMore = controller.attemptReconnect(samplePairing) as ReconnectAttemptOutcome.RetryLater
+        assertEquals(ConnectionState.UNREACHABLE, afterTenMore.state)
     }
 
     @Test

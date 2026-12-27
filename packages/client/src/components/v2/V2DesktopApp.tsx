@@ -74,6 +74,7 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
     status,
     devices,
     connectedDevices,
+    removedDeviceIds = [],
     pendingRequests = [],
     pairQr = null,
     mintAndroidPairQr,
@@ -106,12 +107,20 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
     deleteFiles,
   } = controller;
 
+  const removedDeviceSet = useMemo(() => new Set(removedDeviceIds), [removedDeviceIds]);
+
   useEffect(() => {
-    if (devices.length === 0) return;
     setSeenDevices((prev) => {
-      const next = [...prev];
-      const map = new Map(next.map((d, idx) => [d.id, idx]));
       let changed = false;
+      const next = prev.filter((d) => {
+        if (removedDeviceSet.has(d.id)) {
+          changed = true;
+          return false;
+        }
+        return true;
+      });
+      if (devices.length === 0) return changed ? next : prev;
+      const map = new Map(next.map((d, idx) => [d.id, idx]));
       for (const dev of devices) {
         const idx = map.get(dev.id);
         if (idx === undefined) {
@@ -131,7 +140,13 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
       }
       return changed ? next : prev;
     });
-  }, [devices]);
+  }, [devices, removedDeviceSet]);
+
+  useEffect(() => {
+    if (deviceFilter !== 'all' && removedDeviceSet.has(deviceFilter)) {
+      setDeviceFilter('all');
+    }
+  }, [deviceFilter, removedDeviceSet]);
 
   const filters = useMemo(
     () => ({ kindFilter, deviceFilter, searchQuery }),
@@ -145,6 +160,7 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
     uploads: activeUploads,
     devices,
     seenDevices,
+    removedDeviceIds: removedDeviceSet,
     filters,
   });
 

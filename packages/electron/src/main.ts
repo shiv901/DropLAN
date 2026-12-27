@@ -22,6 +22,7 @@ import {
   powerSaveBlocker,
 } from 'electron';
 import { basename, extname, join } from 'path';
+import { execFile } from 'child_process';
 import { get as httpGet } from 'http';
 import { randomBytes } from 'crypto';
 import { networkInterfaces, hostname, homedir } from 'os';
@@ -61,6 +62,7 @@ import {
   resolveAppProtocolAsset,
 } from './hardening';
 import {
+  copyValidatedFileById,
   openValidatedFileById,
   previewValidatedFileById,
   resolveAndValidateDownloadFile,
@@ -826,6 +828,27 @@ function setupIpcHandlers(): void {
       if (e2eNativeBridge) e2eNativeBridge.showItemInFolder(realPath);
       else shell.showItemInFolder(realPath);
     },
+    copyFile: async (realPath) => {
+      if (process.platform === 'darwin') {
+        await new Promise<void>((resolve, reject) => {
+          execFile(
+            'osascript',
+            [
+              '-e',
+              'on run argv',
+              '-e',
+              'set the clipboard to (POSIX file (item 1 of argv))',
+              '-e',
+              'end run',
+              realPath,
+            ],
+            (err) => (err ? reject(err) : resolve())
+          );
+        });
+        return;
+      }
+      await clipboard.writeText(realPath);
+    },
     trashItem: (realPath) => shell.trashItem(realPath),
     confirmDangerousOpen: async (fileName) => {
       if (!mainWindow) return false;
@@ -858,6 +881,11 @@ function setupIpcHandlers(): void {
   // Highlight a specific file inside macOS Finder (resolved by ID)
   ipcMain.handle('app:showItemInFolder', (_event, fileId: string) =>
     showValidatedFileInFolderById(fileId, fileIpcDeps)
+  );
+
+  // Copy a validated received file inside the download folder to macOS clipboard (resolved by ID)
+  ipcMain.handle('app:copyFile', (_event, fileId: string) =>
+    copyValidatedFileById(fileId, fileIpcDeps)
   );
 
   ipcMain.handle(
@@ -907,6 +935,13 @@ function setupIpcHandlers(): void {
                   label: 'Reveal in Finder',
                   click: () => {
                     fileIpcDeps.showItemInFolder(resolved.realPath);
+                    settle(null);
+                  },
+                },
+                {
+                  label: 'Copy',
+                  click: () => {
+                    void copyValidatedFileById(resolved.id, fileIpcDeps);
                     settle(null);
                   },
                 },

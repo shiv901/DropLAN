@@ -4,6 +4,7 @@ import type {
   AndroidPairQrInfo,
   AppSettings,
   ConnectedDevice,
+  DeviceRemovedEvent,
   PendingApprovalRequest,
   PinChangedEvent,
   PushOfferSummary,
@@ -17,6 +18,10 @@ import type {
 } from '@droplan/types';
 import { MAX_MESSAGE_BYTES } from '../components/MessagesPanel';
 import { useUIStore } from '../stores/uiStore';
+import {
+  createDeviceConnectionNotifier,
+  type DeviceConnectionNotifier,
+} from '../utils/connectionNotifier';
 import { deleteFilesBatch, trashAndRemoveOne, type FileDeleteTarget } from '../utils/fileActions';
 import { localFetch, refreshLocalSecret } from '../utils/localAuth';
 
@@ -123,6 +128,7 @@ export interface DropLanController {
   socket: Socket | null;
   devices: ConnectedDevice[];
   connectedDevices: number;
+  removedDeviceIds?: string[];
   pendingRequests: PendingApprovalRequest[];
   trustedDevices?: TrustedDeviceSummary[];
   tlsKeyLostWarning?: boolean;
@@ -304,6 +310,7 @@ export function useDropLanController(): DropLanController {
   const [filesLoading, setFilesLoading] = useState(true);
   const [socket, setSocket] = useState<Socket | null>(null);
   const [devices, setDevices] = useState<ConnectedDevice[]>([]);
+  const [removedDeviceIds, setRemovedDeviceIds] = useState<string[]>([]);
   const [pendingRequests, setPendingRequests] = useState<PendingApprovalRequest[]>([]);
   const [trustedDevices, setTrustedDevices] = useState<TrustedDeviceSummary[]>([]);
   const [tlsKeyLostWarning, setTlsKeyLostWarning] = useState(false);
@@ -334,7 +341,7 @@ export function useDropLanController(): DropLanController {
   uiVersionRef.current = uiVersion;
   const speedTrackersRef = useRef<Map<string, SpeedTracker>>(new Map());
   const pushSpeedTrackersRef = useRef<Map<string, SpeedTracker>>(new Map());
-  const prevDevicesRef = useRef<ConnectedDevice[] | null>(null);
+  const connectionNotifierRef = useRef<DeviceConnectionNotifier | null>(null);
   const pushMetaRef = useRef<
     Map<
       string,
@@ -490,17 +497,30 @@ export function useDropLanController(): DropLanController {
   useEffect(() => {
     if (!serverInfo?.port) return;
 
+    let cancelled = false;
+    const connectionNotifier = createDeviceConnectionNotifier({
+      onNotice: (notice) => {
+        if (!cancelled && isWindowFocused()) {
+          useUIStore.getState().addToast(notice);
+        }
+      },
+    });
+    connectionNotifierRef.current = connectionNotifier;
+
     const sock = connectSocket(`http://127.0.0.1:${serverInfo.port}`, {
+      forceNew: true,
       reconnectionAttempts: Infinity,
       reconnectionDelayMax: 5000,
       transports: ['websocket', 'polling'],
       query: { type: 'renderer' },
       auth: (cb) => {
-        void refreshLocalSecret().then((token) => cb({ token }));
+        void refreshLocalSecret().then((token) => {
+          if (!cancelled) cb({ token });
+        });
       },
     });
     const handleReconnect = () => {
-      void refreshLocalSecret();
+      if (!cancelled) void refreshLocalSecret();
     };
     sock.io.on('reconnect', handleReconnect);
 
@@ -616,25 +636,15 @@ export function useDropLanController(): DropLanController {
     sock.on(
       'server:connections',
       ({ devices: nextDevices }: { count: number; devices?: ConnectedDevice[] }) => {
-        if (!Array.isArray(nextDevices)) return;
-        const prev = prevDevicesRef.current;
-        if (prev && isWindowFocused()) {
-          const prevIds = new Set(prev.map((d) => d.id));
-          const nextIds = new Set(nextDevices.map((d) => d.id));
-          const toastApi = useUIStore.getState();
-          for (const d of nextDevices) {
-            if (!prevIds.has(d.id)) {
-              toastApi.addToast({ variant: 'success', message: `${d.name} connected` });
-            }
-          }
-          for (const d of prev) {
-            if (!nextIds.has(d.id)) {
-              toastApi.addToast({ variant: 'info', message: `${d.name} disconnected` });
-            }
-          }
-        }
-        prevDevicesRef.current = nextDevices;
+        if (cancelled || !Array.isArray(nextDevices)) return;
+        connectionNotifier.update(nextDevices);
         setDevices(nextDevices);
+        if (nextDevices.length > 0) {
+          const onlineIds = new Set(nextDevices.map((d) => d.id));
+          setRemovedDeviceIds((prev) =>
+            prev.some((id) => onlineIds.has(id)) ? prev.filter((id) => !onlineIds.has(id)) : prev
+          );
+        }
       }
     );
 
@@ -744,8 +754,8 @@ export function useDropLanController(): DropLanController {
     void localFetch(`http://127.0.0.1:${serverInfo.port}/api/devices`)
       .then((r) => (r.ok ? r.json() : null))
       .then((d: { devices?: ConnectedDevice[] } | null) => {
-        if (d?.devices && prevDevicesRef.current === null) {
-          prevDevicesRef.current = d.devices;
+        if (!cancelled && d?.devices) {
+          connectionNotifier.seed(d.devices);
           setDevices(d.devices);
         }
       })
@@ -754,7 +764,7 @@ export function useDropLanController(): DropLanController {
     void localFetch(`http://127.0.0.1:${serverInfo.port}/api/devices/pending`)
       .then((r) => (r.ok ? r.json() : null))
       .then((d: { pending?: PendingApprovalRequest[] } | null) => {
-        if (Array.isArray(d?.pending)) {
+        if (!cancelled && Array.isArray(d?.pending)) {
           setPendingRequests(d.pending);
         }
       })
@@ -763,16 +773,22 @@ export function useDropLanController(): DropLanController {
     void localFetch(`http://127.0.0.1:${serverInfo.port}/api/devices/trusted`)
       .then((r) => (r.ok ? r.json() : null))
       .then((d: { devices?: TrustedDeviceSummary[] } | null) => {
-        if (Array.isArray(d?.devices)) {
+        if (!cancelled && Array.isArray(d?.devices)) {
           setTrustedDevices(d.devices);
         }
       })
       .catch(() => {});
 
     sock.on('devices:trusted', ({ devices: nextTrusted }: { devices?: TrustedDeviceSummary[] }) => {
-      if (Array.isArray(nextTrusted)) {
+      if (!cancelled && Array.isArray(nextTrusted)) {
         setTrustedDevices(nextTrusted);
       }
+    });
+
+    sock.on('device:removed', ({ deviceId }: DeviceRemovedEvent) => {
+      if (cancelled || !deviceId) return;
+      connectionNotifier.markIntentionalDisconnect(deviceId, true);
+      setRemovedDeviceIds((prev) => (prev.includes(deviceId) ? prev : [...prev, deviceId]));
     });
 
     sock.on('device:pending', (req: PendingApprovalRequest) => {
@@ -890,8 +906,13 @@ export function useDropLanController(): DropLanController {
 
     setSocket(sock);
     return () => {
+      cancelled = true;
       sock.io.off('reconnect', handleReconnect);
       receiveNotifier.clear();
+      connectionNotifier.clear();
+      if (connectionNotifierRef.current === connectionNotifier) {
+        connectionNotifierRef.current = null;
+      }
       sock.disconnect();
       setSocket(null);
     };
@@ -953,13 +974,11 @@ export function useDropLanController(): DropLanController {
   const disconnectDevice = useCallback(
     async (deviceId: string) => {
       if (!serverInfo?.port) return;
-      const res = await localFetch(
+      connectionNotifierRef.current?.markIntentionalDisconnect(deviceId, false);
+      await localFetch(
         `http://127.0.0.1:${serverInfo.port}/api/devices/${encodeURIComponent(deviceId)}/disconnect`,
         { method: 'POST' }
       ).catch(() => null);
-      if (res?.ok) {
-        useUIStore.getState().addToast({ variant: 'info', message: 'Device disconnected' });
-      }
     },
     [serverInfo?.port]
   );
@@ -1309,6 +1328,8 @@ export function useDropLanController(): DropLanController {
           { method: 'DELETE' }
         );
         if (res.ok) {
+          connectionNotifierRef.current?.markIntentionalDisconnect(id, true);
+          setRemovedDeviceIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
           setTrustedDevices((prev) => prev.filter((d) => d.id !== id));
           useUIStore.getState().addToast({
             variant: 'info',
@@ -1391,6 +1412,7 @@ export function useDropLanController(): DropLanController {
     socket,
     devices,
     connectedDevices,
+    removedDeviceIds,
     pendingRequests,
     trustedDevices,
     tlsKeyLostWarning,

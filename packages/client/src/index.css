@@ -2124,6 +2124,25 @@ button, input, select, textarea {
   flex-direction: column;
   gap: var(--space-4);
   overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+}
+
+.v2-sidebar::-webkit-scrollbar {
+  width: 6px;
+}
+
+.v2-sidebar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.v2-sidebar::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+}
+
+.v2-sidebar::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.24);
 }
 
 .v2-connect-card {
@@ -4303,11 +4322,16 @@ button, input, select, textarea {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 10px 12px;
+  padding: 11px 14px;
   border-radius: var(--radius-sm);
-  background: var(--surface2);
-  border: 1px solid var(--border);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
+  background: rgba(28, 28, 42, 0.96);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-left-width: 3px;
+  box-shadow:
+    0 14px 36px rgba(0, 0, 0, 0.58),
+    0 0 0 1px rgba(255, 255, 255, 0.04);
   color: var(--text);
   font-size: 12.5px;
   font-weight: 500;
@@ -4326,7 +4350,9 @@ button, input, select, textarea {
 }
 
 .v2-toast--success {
-  border-color: rgba(52, 211, 153, 0.35);
+  border-color: rgba(52, 211, 153, 0.42);
+  border-left-color: var(--success);
+  background: linear-gradient(90deg, rgba(52, 211, 153, 0.16), rgba(28, 28, 42, 0.96) 55%);
 }
 
 .v2-toast--success .v2-toast-icon {
@@ -4334,7 +4360,9 @@ button, input, select, textarea {
 }
 
 .v2-toast--warning {
-  border-color: rgba(251, 191, 36, 0.35);
+  border-color: rgba(251, 191, 36, 0.45);
+  border-left-color: var(--warning);
+  background: linear-gradient(90deg, rgba(251, 191, 36, 0.16), rgba(28, 28, 42, 0.96) 55%);
 }
 
 .v2-toast--warning .v2-toast-icon {
@@ -4342,11 +4370,19 @@ button, input, select, textarea {
 }
 
 .v2-toast--error {
-  border-color: rgba(248, 113, 113, 0.45);
+  border-color: rgba(248, 113, 113, 0.5);
+  border-left-color: var(--error);
+  background: linear-gradient(90deg, rgba(248, 113, 113, 0.18), rgba(28, 28, 42, 0.96) 55%);
 }
 
 .v2-toast--error .v2-toast-icon {
   color: var(--error);
+}
+
+.v2-toast--info {
+  border-color: rgba(139, 92, 246, 0.45);
+  border-left-color: var(--v2-primary);
+  background: linear-gradient(90deg, rgba(139, 92, 246, 0.18), rgba(28, 28, 42, 0.96) 55%);
 }
 
 .v2-toast--info .v2-toast-icon {

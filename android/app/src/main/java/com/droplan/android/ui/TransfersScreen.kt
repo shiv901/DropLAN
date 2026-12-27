@@ -3,11 +3,16 @@ package com.droplan.android.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -15,16 +20,22 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -36,6 +47,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.droplan.android.data.ConnectionState
@@ -43,9 +56,37 @@ import com.droplan.android.data.DropLanUiState
 import com.droplan.android.data.TimelineEntry
 import com.droplan.android.ui.theme.DropLanColors
 
+private val MacSendIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "MacSend",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        addPath(
+            pathData = PathParser().parsePathString(
+                "M10.03 15.76a3 3 0 0 0-1.8-1.8l-5.71-2.08a1 1 0 0 1 .1-1.8l17-7a1 1 0 0 1 1.3 1.3l-7 17a1 1 0 0 1-1.86-.04z"
+            ).toNodes(),
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 2f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        )
+        addPath(
+            pathData = PathParser().parsePathString("M20.7 3.3 9.34 14.66").toNodes(),
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 2f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        )
+    }.build()
+}
+
 @Composable
 fun TransfersScreen(
     uiState: DropLanUiState,
+    hasNotificationPermission: Boolean,
     onPickPhotos: () -> Unit,
     onPickFiles: () -> Unit,
     onPasteFromClipboard: () -> String?,
@@ -57,12 +98,24 @@ fun TransfersScreen(
     onSavePush: (String) -> Unit,
     onSaveAllPushes: (List<String>) -> Unit,
     onOpenSavedPush: (String) -> Unit,
-    onRetryNow: () -> Unit
+    onRetryNow: () -> Unit,
+    onReconnect: () -> Unit,
+    onSwitchMac: () -> Unit,
+    onRequestNotifications: () -> Unit,
+    onRequestBatteryOptimization: () -> Unit,
+    onDismissBatteryPrompt: () -> Unit
 ) {
     var draftText by rememberSaveable { mutableStateOf("") }
     val entries = uiState.timeline
+    val isManuallyDisconnected =
+        uiState.connectionState == ConnectionState.DISCONNECTED_BY_MAC ||
+            uiState.connectionState == ConnectionState.DISCONNECTED_BY_USER
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .imePadding()
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -75,130 +128,121 @@ fun TransfersScreen(
                     body = uiState.pinMismatchWarning,
                     isError = true
                 )
-            } else if (uiState.connectionState == ConnectionState.RECONNECTING ||
-                uiState.connectionState == ConnectionState.UNREACHABLE
-            ) {
+            } else if (uiState.connectionState == ConnectionState.DISCONNECTED_BY_MAC) {
+                BannerAlertCard(
+                    title = "Disconnected by ${uiState.macName}",
+                    body = "Tap Reconnect when you are ready to resume sharing files.",
+                    isError = false,
+                    actionLabel = "Reconnect",
+                    onAction = onReconnect,
+                    secondaryLabel = "Switch Mac",
+                    onSecondary = onSwitchMac
+                )
+            } else if (uiState.connectionState == ConnectionState.DISCONNECTED_BY_USER) {
+                BannerAlertCard(
+                    title = "Disconnected",
+                    body = "Tap Reconnect to resume your connection to ${uiState.macName}.",
+                    isError = false,
+                    actionLabel = "Reconnect",
+                    onAction = onReconnect,
+                    secondaryLabel = "Switch Mac",
+                    onSecondary = onSwitchMac
+                )
+            } else if (uiState.connectionState == ConnectionState.UNREACHABLE) {
                 BannerAlertCard(
                     title = "Can't reach ${uiState.macName}",
-                    body = "Uploads pause until the Mac is back on the same Wi-Fi.",
+                    body = "Waiting for connection · uploads will resume automatically on the same Wi-Fi.",
                     isError = false,
                     actionLabel = "Retry now",
-                    onAction = onRetryNow
+                    onAction = onRetryNow,
+                    secondaryLabel = "Switch Mac",
+                    onSecondary = onSwitchMac
                 )
             }
 
-            Surface(
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-                color = DropLanColors.Surface,
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, DropLanColors.Border)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                Button(
+                    onClick = onPickPhotos,
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(containerColor = DropLanColors.Purple)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Button(
-                            onClick = onPickPhotos,
-                            modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.buttonColors(containerColor = DropLanColors.Purple)
-                        ) {
-                            Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Photos")
-                        }
-                        OutlinedButton(
-                            onClick = onPickFiles,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Default.AttachFile, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Files")
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        OutlinedTextField(
-                            value = draftText,
-                            onValueChange = { draftText = it },
-                            placeholder = { Text("Paste a link or text for Mac") },
-                            maxLines = 3,
-                            modifier = Modifier.weight(1f),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = DropLanColors.Purple,
-                                unfocusedBorderColor = DropLanColors.Border,
-                                focusedTextColor = DropLanColors.TextPrimary,
-                                unfocusedTextColor = DropLanColors.TextPrimary
-                            )
-                        )
-                        OutlinedButton(
-                            onClick = {
-                                val pasted = onPasteFromClipboard()?.trim()
-                                if (!pasted.isNullOrEmpty()) {
-                                    draftText = if (draftText.isEmpty()) pasted else "$draftText $pasted"
-                                }
-                            },
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
-                        ) {
-                            Icon(Icons.Default.ContentPaste, contentDescription = "Paste", modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Paste")
-                        }
-                        IconButton(
-                            onClick = {
-                                val toSend = draftText.trim()
-                                if (toSend.isNotEmpty()) {
-                                    draftText = ""
-                                    onSendText(toSend)
-                                }
-                            },
-                            enabled = draftText.isNotBlank()
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Send,
-                                contentDescription = "Send",
-                                tint = if (draftText.isNotBlank()) DropLanColors.Purple else DropLanColors.TextMuted
-                            )
-                        }
-                    }
+                    Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Photos")
+                }
+                OutlinedButton(
+                    onClick = onPickFiles,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Default.AttachFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Files")
                 }
             }
         }
 
-        if (entries.isEmpty()) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(32.dp),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    text = "No transfers yet",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = DropLanColors.TextPrimary
-                )
-                Text(
-                    text = "Pick Photos or Files above, paste a link, or send from ${uiState.macName}.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = DropLanColors.TextSecondary,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(top = 6.dp)
-                )
+        LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (!hasNotificationPermission && !isManuallyDisconnected) {
+                item(key = "advisory-notifications") {
+                    BannerAlertCard(
+                        title = "Allow notifications",
+                        body = "DropLAN shows a quiet status notification so Android keeps your connection and transfers active in the background.",
+                        isError = false,
+                        actionLabel = "Allow",
+                        onAction = onRequestNotifications
+                    )
+                }
             }
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+
+            if (!uiState.isBatteryOptimizationIgnored &&
+                !uiState.batteryPromptDismissed &&
+                !isManuallyDisconnected
             ) {
+                item(key = "advisory-battery") {
+                    BannerAlertCard(
+                        title = "Turn off battery optimization",
+                        body = "Your phone may pause Wi-Fi after a few seconds of sleep unless DropLAN is unrestricted.",
+                        isError = false,
+                        actionLabel = "Turn off",
+                        onAction = onRequestBatteryOptimization,
+                        secondaryLabel = "Later",
+                        onSecondary = onDismissBatteryPrompt
+                    )
+                }
+            }
+
+            if (entries.isEmpty()) {
+                item(key = "empty-state") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = "No transfers yet",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = DropLanColors.TextPrimary
+                        )
+                        Text(
+                            text = "Pick Photos or Files above, paste a link, or send from ${uiState.macName}.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = DropLanColors.TextSecondary,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(top = 6.dp)
+                        )
+                    }
+                }
+            } else {
                 items(entries, key = { it.key }) { entry ->
                     when (entry) {
                         is TimelineEntry.PushGroupEntry -> PushGroupCard(
@@ -233,6 +277,88 @@ fun TransfersScreen(
                             macName = uiState.macName,
                             onCopy = onCopyText,
                             onRetry = { onRetryText(entry.item.id) }
+                        )
+                    }
+                }
+            }
+        }
+
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = DropLanColors.Surface
+        ) {
+            Column {
+                HorizontalDivider(color = DropLanColors.Border)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                        .height(IntrinsicSize.Min),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = draftText,
+                        onValueChange = { draftText = it },
+                        placeholder = { Text("Paste a link or text for Mac") },
+                        maxLines = 3,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = DropLanColors.Purple,
+                            unfocusedBorderColor = DropLanColors.Border,
+                            focusedTextColor = DropLanColors.TextPrimary,
+                            unfocusedTextColor = DropLanColors.TextPrimary
+                        )
+                    )
+                    OutlinedIconButton(
+                        onClick = {
+                            val pasted = onPasteFromClipboard()?.trim()
+                            if (!pasted.isNullOrEmpty()) {
+                                draftText = if (draftText.isEmpty()) pasted else "$draftText $pasted"
+                            }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, DropLanColors.Border),
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ContentPaste,
+                            contentDescription = "Paste from clipboard",
+                            tint = DropLanColors.TextPrimary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Button(
+                        onClick = {
+                            val toSend = draftText.trim()
+                            if (toSend.isNotEmpty()) {
+                                draftText = ""
+                                onSendText(toSend)
+                            }
+                        },
+                        enabled = draftText.isNotBlank(),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = DropLanColors.Purple,
+                            contentColor = DropLanColors.TextPrimary,
+                            disabledContainerColor = DropLanColors.SurfaceElevated,
+                            disabledContentColor = DropLanColors.TextMuted
+                        ),
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .semantics { contentDescription = "Send" }
+                    ) {
+                        Icon(
+                            imageVector = MacSendIcon,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }

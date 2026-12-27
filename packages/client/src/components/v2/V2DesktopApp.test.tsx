@@ -377,7 +377,7 @@ describe('V1 and V2 Desktop Shells', () => {
     expect(css).not.toContain('.v2-feed-card--sent .v2-feed-meta--dir');
   });
 
-  it('enforces two row buttons (Preview + More actions), conditional Send-to order, no per-row folder button in groups, single Delivered status, and icon-only Copy on text cards', () => {
+  it('enforces three row buttons (Preview + Copy + More actions), conditional Send-to order, no per-row folder button in groups, single Delivered status, and icon-only Copy on text cards', () => {
     const now = new Date('2026-06-01T12:00:00.000Z').toISOString();
     const g = globalThis as { window?: unknown };
     const prevWin = g.window;
@@ -426,8 +426,9 @@ describe('V1 and V2 Desktop Shells', () => {
           onCancelPush={vi.fn()}
         />
       );
-      expect((receivedRowHtml.match(/<button\b/g) ?? []).length).toBe(2);
+      expect((receivedRowHtml.match(/<button\b/g) ?? []).length).toBe(3);
       expect(receivedRowHtml).toContain('aria-label="Preview"');
+      expect(receivedRowHtml).toContain('aria-label="Copy"');
       expect(receivedRowHtml).toContain('aria-label="More actions"');
       expect(receivedRowHtml).not.toContain('aria-label="Reveal');
       expect(receivedRowHtml).toContain(`title="${longName}"`);

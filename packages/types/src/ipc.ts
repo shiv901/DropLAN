@@ -73,6 +73,8 @@ export interface IpcInvokeChannels {
   'app:trashFile': string;
   /** Highlight a received file in macOS Finder by file ID */
   'app:showItemInFolder': string;
+  /** Copy a validated received file inside the download folder to the OS clipboard by file ID */
+  'app:copyFile': string;
   /** Safely open an http/https external URL after main-process scheme & prompt validation */
   'app:openExternal': string;
 }
