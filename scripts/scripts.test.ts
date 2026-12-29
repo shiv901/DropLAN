@@ -255,6 +255,7 @@ describe('scripts/android-gradle.mjs', () => {
       'assembleDebug',
       'assembleRelease',
       'installDebug',
+      'installRelease',
       'testDebugUnitTest',
     ]);
     expect(
@@ -275,7 +276,8 @@ describe('scripts/android-gradle.mjs', () => {
     expect(env['ANDROID_SDK_ROOT']).toBe(env['ANDROID_HOME']);
 
     expect(resolveExpectedApkPath('assembleDebug')).toMatch(/app-debug\.apk$/);
-    expect(resolveExpectedApkPath('assembleRelease')).toMatch(/app-release-unsigned\.apk$/);
+    expect(resolveExpectedApkPath('assembleRelease')).toMatch(/app-release\.apk$/);
     expect(resolveExpectedApkPath('installDebug')).toBeNull();
+    expect(resolveExpectedApkPath('installRelease')).toBeNull();
   });
 });

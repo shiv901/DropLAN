@@ -3,6 +3,8 @@ package com.droplan.android
 import android.Manifest
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -178,6 +180,15 @@ class DropLanE2ETest {
 
     @Test
     fun fullPairingTransfersWrongPinAndForgetFlow() {
+        try {
+            runFullE2eFlow()
+        } catch (t: Throwable) {
+            android.util.Log.e("DropLanE2E", "Test body failed", t)
+            throw t
+        }
+    }
+
+    private fun runFullE2eFlow() {
         // 1. Verify PairingScreen loads cleanly
         waitUntilNodeExists("Paste pairing link")
 
@@ -275,12 +286,71 @@ class DropLanE2ETest {
         composeRule.onNodeWithText("Mac files").performClick()
         waitUntilNodeExists(emojiName)
 
-        // 10b. Verify user Disconnect confirmation prompt opens & cancels cleanly
+        // 10a. Verify AndroidManifest resolves ACTION_SEND & ACTION_SEND_MULTIPLE to MainActivity
+        val pm = targetContext.packageManager
+        val sendResolve = pm.queryIntentActivities(
+            Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                `package` = targetContext.packageName
+            },
+            PackageManager.MATCH_DEFAULT_ONLY
+        )
+        assertTrue(sendResolve.any { it.activityInfo.name == MainActivity::class.java.name })
+        val multiResolve = pm.queryIntentActivities(
+            Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                type = "*/*"
+                `package` = targetContext.packageName
+            },
+            PackageManager.MATCH_DEFAULT_ONLY
+        )
+        assertTrue(multiResolve.any { it.activityInfo.name == MainActivity::class.java.name })
+
+        // 10b. Share Sheet ACTION_SEND text while on Mac files switches to Transfers and sends to Mac
+        val sharedSheetText = "https://droplan.local/shared-from-sheet"
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        composeRule.activityRule.scenario.onActivity { act ->
+            val sendTextIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, sharedSheetText)
+            }
+            instrumentation.callActivityOnNewIntent(act, sendTextIntent)
+            assertEquals(Intent.ACTION_MAIN, sendTextIntent.action)
+        }
+        waitUntilNodeExists(sharedSheetText)
+        composeRule.waitUntil(10_000L) {
+            callCtrlGet("/test/messages").contains(sharedSheetText)
+        }
+
+        // 10c. Share Sheet ACTION_SEND_MULTIPLE uploads content:// files & rejects file:// URIs
+        val (shareA, shareASha) = createDownloadsTestFile("sheet-a.txt", 512)
+        val (shareB, shareBSha) = createDownloadsTestFile("sheet-b.txt", 768)
+        val badFileUri = Uri.parse("file:///data/local/tmp/blocked.txt")
+        composeRule.activityRule.scenario.onActivity { act ->
+            val sendMultiIntent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                type = "*/*"
+                putParcelableArrayListExtra(
+                    Intent.EXTRA_STREAM,
+                    arrayListOf(badFileUri, shareA, shareB)
+                )
+            }
+            instrumentation.callActivityOnNewIntent(act, sendMultiIntent)
+            assertEquals(Intent.ACTION_MAIN, sendMultiIntent.action)
+        }
+        waitUntilNodeExists("sheet-a.txt")
+        waitUntilNodeExists("sheet-b.txt")
+        composeRule.waitUntil(15_000L) {
+            val snap = json.decodeFromString(UploadedFilesSnapshot.serializer(), callCtrlGet("/test/uploaded-files"))
+            snap.files.any { it.name == "sheet-a.txt" && it.sha256 == shareASha } &&
+                snap.files.any { it.name == "sheet-b.txt" && it.sha256 == shareBSha } &&
+                snap.files.none { it.name == "blocked.txt" }
+        }
+
+        // 10d. Verify user Disconnect confirmation prompt opens & cancels cleanly
         composeRule.onNodeWithContentDescription("Disconnect").performClick()
         waitUntilNodeExists("Disconnect from ")
         composeRule.onNodeWithText("Cancel").performClick()
 
-        // 11. Disconnect from Mac persists across recreate and restores cleanly with Reconnect (no QR)
+        // 11. Disconnect from Mac persists across recreate, queues Share Sheet text & sends on Reconnect
         composeRule.onNodeWithText("Transfers").performClick()
         callCtrlPost("/test/disconnect-all")
         waitUntilNodeExists("Disconnected by ")
@@ -289,8 +359,23 @@ class DropLanE2ETest {
 
         composeRule.activityRule.scenario.recreate()
         waitUntilNodeExists("Disconnected by ")
+
+        val queuedShareText = "Queued while disconnected"
+        composeRule.activityRule.scenario.onActivity { act ->
+            val queuedIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, queuedShareText)
+            }
+            instrumentation.callActivityOnNewIntent(act, queuedIntent)
+        }
+        waitUntilNodeExists("Ready to send to Mac")
+
         composeRule.onNodeWithText("Reconnect").performClick()
         waitUntilNodeExists("Connected")
+        waitUntilNodeExists(queuedShareText)
+        composeRule.waitUntil(10_000L) {
+            callCtrlGet("/test/messages").contains(queuedShareText)
+        }
 
         // 12. Forget from Mac revokes Bearer token & clears stored pairing
         callCtrlPost("/test/forget-all")

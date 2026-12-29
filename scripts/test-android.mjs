@@ -279,8 +279,12 @@ async function main() {
           if (req.method === 'POST' && req.url === '/test/push-file') {
             const p = join(pushSourceDir, body.name);
             writeFileSync(p, body.content, 'utf8');
-            const out = await callMacLocal('POST', '/api/push', {
+            const minted = await callMacLocal('POST', '/api/admin/push-grants', {
               filePaths: [p],
+            });
+            const grantIds = (minted.grants || []).map((g) => g.grantId);
+            const out = await callMacLocal('POST', '/api/push', {
+              grantIds,
               targetDeviceId: 'all',
             });
             res.writeHead(200, { 'content-type': 'application/json' });
@@ -369,9 +373,25 @@ async function main() {
   } catch (err) {
     const serial = getBootedSerial();
     if (serial) {
-      const logcat = spawnSync(adbBin, ['-s', serial, 'logcat', '-d', '-t', '120'], {
-        encoding: 'utf8',
-      });
+      const logcat = spawnSync(
+        adbBin,
+        [
+          '-s',
+          serial,
+          'logcat',
+          '-d',
+          '-s',
+          'DropLanE2E',
+          'DropLanRepo',
+          'DropLanSocket',
+          'TestRunner',
+          'AndroidRuntime',
+          'ActivityScenario',
+          'MonitoringInstrumentation',
+          'ActivityTaskManager',
+        ],
+        { encoding: 'utf8' }
+      );
       if (logcat.stdout) log(`[emulator logcat tail]\n${logcat.stdout}`);
     }
     throw err;

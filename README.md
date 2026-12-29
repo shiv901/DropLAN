@@ -78,27 +78,28 @@ The Electron window opens automatically. Scan the QR code (or copy the LAN URL +
 
 ### Development & Verification
 
-| Command                         | What it does                                                                              |
-| ------------------------------- | ----------------------------------------------------------------------------------------- |
-| `npm run dev`                   | Build `@droplan/types` + start Express, Vite, and Electron (`predev` port check)          |
-| `npm run build`                 | Production build of all 4 workspaces (`types`, `server`, `client`, `electron`)            |
-| `npm run clean`                 | Remove `dist/`, `build/`, and workspace build artifacts                                   |
-| `npm run package:mac`           | Clean, build, and package unsigned macOS arm64 `.app` + `.dmg`                            |
-| `npm run package:mac:intel`     | Clean, build, and package unsigned macOS x64 `.dmg`                                       |
-| `npm test`                      | Run Vitest unit & integration suite once (`npm run test:watch` for watch mode)            |
-| `npm run test:e2e`              | Build + run Playwright E2E suite (mobile Chromium, WebKit, Electron, Security)            |
-| `npm run e2e:install`           | Install Chromium and WebKit binaries for Playwright                                       |
-| `npm run type-check`            | Strict TypeScript check across all workspaces, tests, and `e2e/`                          |
-| `npm run lint`                  | ESLint across all packages (`npm run lint:fix` auto-fixes)                                |
-| `npm run format:check`          | Prettier formatting check (`npm run format` formats)                                      |
-| `npm run version:set`           | Align version across root and all workspaces                                              |
-| `npm run verify`                | Full offline gate: `type-check` → `lint` → `format:check` → `test` → `build` → `test:e2e` |
-| `npm run android:build`         | Build debug Android APK (`android/`) and print APK path                                   |
-| `npm run android:build:release` | Build R8-minified release Android APK (unsigned)                                          |
-| `npm run android:install`       | Build and install debug APK onto a USB-connected Android device (ADB)                     |
-| `npm run test:android`          | Run Android JVM unit tests (`android/`) + emulator instrumented E2E tests                 |
-| `npm run audit:deps`            | Run `npm audit --omit=dev --audit-level=high`                                             |
-| `npm run ci`                    | `npm run verify` + `npm run audit:deps`                                                   |
+| Command                           | What it does                                                                              |
+| --------------------------------- | ----------------------------------------------------------------------------------------- |
+| `npm run dev`                     | Build `@droplan/types` + start Express, Vite, and Electron (`predev` port check)          |
+| `npm run build`                   | Production build of all 4 workspaces (`types`, `server`, `client`, `electron`)            |
+| `npm run clean`                   | Remove `dist/`, `build/`, and workspace build artifacts                                   |
+| `npm run package:mac`             | Clean, build, and package unsigned macOS arm64 `.app` + `.dmg`                            |
+| `npm run package:mac:intel`       | Clean, build, and package unsigned macOS x64 `.dmg`                                       |
+| `npm test`                        | Run Vitest unit & integration suite once (`npm run test:watch` for watch mode)            |
+| `npm run test:e2e`                | Build + run Playwright E2E suite (mobile Chromium, WebKit, Electron, Security)            |
+| `npm run e2e:install`             | Install Chromium and WebKit binaries for Playwright                                       |
+| `npm run type-check`              | Strict TypeScript check across all workspaces, tests, and `e2e/`                          |
+| `npm run lint`                    | ESLint across all packages (`npm run lint:fix` auto-fixes)                                |
+| `npm run format:check`            | Prettier formatting check (`npm run format` formats)                                      |
+| `npm run version:set`             | Align version across root and all workspaces                                              |
+| `npm run verify`                  | Full offline gate: `type-check` → `lint` → `format:check` → `test` → `build` → `test:e2e` |
+| `npm run android:build`           | Build debug Android APK (`android/`) and print APK path                                   |
+| `npm run android:build:release`   | Build R8-minified signed release Android APK (`app-release.apk`)                          |
+| `npm run android:install`         | Build and install debug APK onto a USB-connected Android device (ADB)                     |
+| `npm run android:install:release` | Build and install signed release APK onto a USB-connected Android device (ADB)            |
+| `npm run test:android`            | Run Android JVM unit tests (`android/`) + emulator instrumented E2E tests                 |
+| `npm run audit:deps`              | Run `npm audit --omit=dev --audit-level=high`                                             |
+| `npm run ci`                      | `npm run verify` + `npm run audit:deps`                                                   |
 
 > See [docs/SETUP.md](docs/SETUP.md) for local unsigned `.app` / Gatekeeper quarantine notes and [docs/README.md](docs/README.md) for the full documentation index.
 
@@ -214,7 +215,7 @@ DropLAN is designed for **trusted local networks** (home / small office). Key pr
 - [x] **Android server + Mac groundwork (Step 1)** — pinned HTTPS `:3443` listener, `droplan://pair` QR & mandatory approval, persisted SHA-256 Bearer tokens, credential separation & Settings `Forget` (native iOS is out of scope)
 - [x] **Native Kotlin Android App Core (Step 2)** — Jetpack Compose client in [`android/`](android/) (`minSdk 29`, `targetSdk 37`): CameraX `droplan://pair` QR scanner, SPKI TLS pinning (`no cleartext`), Keystore AES-GCM Bearer storage, Android 17 `ACCESS_LOCAL_NETWORK` handling, mDNS reconnect (`_droplan._tcp`), chunked upload resume/cancel, Downloads saving, and `Forget` cleanup
 - [x] **Android Connection & Transfer Reliability (Batch A)** — `connectedDevice` foreground service w/ calm status & **Disconnect** action (wake/Wi-Fi locks strictly during transfers), `ConnectivityManager` network-change reconnect, quiet `<10s` reconnect & `4s` EMA speed, offline `"Waiting for connection"` resume (`10m` cap), idempotent `upload/complete`, sticky Disconnect/Reconnect, Mac sidebar cleanup on Forget, and `4s` connect/disconnect toast grace
-- [ ] **Native Android Step 3 (Share sheet & incoming transfer notifications)** — `ACTION_SEND` / `ACTION_SEND_MULTIPLE` share target and notifications for incoming Mac files/texts
+- [x] **Native Android Step 3 (Share Sheet, foreground service & notifications)** — `ACTION_SEND` / `ACTION_SEND_MULTIPLE` share target (`content://` URIs & text, with queue-until-reconnect when disconnected), `connectedDevice` FGS, and high-priority incoming transfer alerts
 - [ ] **Request-to-connect approval & device nicknames**
 - [ ] **Auto folder `.zip` compression** before Send to Phone
 - [x] **Dependency advisory upgrades & ASAR/CI cleanup (`F-10`)** — Express 5, React 19, Vite 8, Vitest 5, ESLint 10, `audit:deps` = 0

@@ -71,6 +71,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.droplan.android.data.ConnectionState
+import com.droplan.android.data.DropLanRepository
+import com.droplan.android.data.ShareIntentParser
 import com.droplan.android.data.UploadStatus
 import com.droplan.android.ui.ConnectionStatusPill
 import com.droplan.android.ui.MacFilesScreen
@@ -83,10 +85,15 @@ import com.droplan.android.ui.theme.DropLanTheme
 private const val PERMISSION_ACCESS_LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
 
 class MainActivity : ComponentActivity() {
+    private lateinit var repository: DropLanRepository
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val repository = (application as DropLanApp).repository
+        repository = (application as DropLanApp).repository
+        if (savedInstanceState == null) {
+            handleShareIntent(intent)
+        }
 
         setContent {
             DropLanTheme {
@@ -200,12 +207,14 @@ class MainActivity : ComponentActivity() {
                     PairingScreen(
                         pairingUiState = uiState.pairingUiState,
                         forgottenNotice = uiState.forgottenNotice,
+                        pendingShare = uiState.pendingShare,
                         canGoBack = uiState.savedPairings.isNotEmpty(),
                         onBack = repository::closeQrScanner,
                         onScanUri = repository::startPairing,
                         onCancelWaiting = repository::cancelPairing,
                         onRetryScan = repository::resetPairingPrompt,
-                        onDismissForgottenNotice = repository::dismissForgottenNotice
+                        onDismissForgottenNotice = repository::dismissForgottenNotice,
+                        onDismissPendingShare = repository::dismissPendingShare
                     )
                 } else if (showDisconnectedHome) {
                     SavedMacsScreen(
@@ -213,7 +222,8 @@ class MainActivity : ComponentActivity() {
                         onReconnectMac = repository::reconnectToSavedMac,
                         onRemoveSavedMac = repository::removeSavedMac,
                         onScanNewMac = repository::openQrScanner,
-                        onDismissForgottenNotice = repository::dismissForgottenNotice
+                        onDismissForgottenNotice = repository::dismissForgottenNotice,
+                        onDismissPendingShare = repository::dismissPendingShare
                     )
                 } else {
                     ConnectedMainScaffold(
@@ -266,6 +276,19 @@ class MainActivity : ComponentActivity() {
                     )
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleShareIntent(intent)
+    }
+
+    private fun handleShareIntent(intent: Intent?) {
+        val parsed = ShareIntentParser.parse(intent)
+        if (!parsed.isEmpty) {
+            repository.enqueueShare(parsed)
+            ShareIntentParser.consumeShareExtras(intent)
         }
     }
 }
@@ -363,6 +386,12 @@ private fun ConnectedMainScaffold(
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var showDisconnectConfirm by remember { mutableStateOf(false) }
+
+    LaunchedEffect(uiState.shareNavigationTick) {
+        if (uiState.shareNavigationTick > 0) {
+            selectedTab = 0
+        }
+    }
     val isManuallyDisconnected =
         uiState.connectionState == ConnectionState.DISCONNECTED_BY_MAC ||
             uiState.connectionState == ConnectionState.DISCONNECTED_BY_USER

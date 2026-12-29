@@ -120,7 +120,7 @@ droplan/
 ├── android/                       ← native Kotlin + Jetpack Compose Android app (outside workspaces)
 │   ├── gradle/libs.versions.toml  ← pinned AGP 9.5.3, Kotlin 2.5.0, Compose BOM 2026.12.00, OkHttp 5.5.1
 │   ├── app/src/main/java/com/droplan/android/
-│   │   ├── data/                  ← Models, DropLanRepository, DownloadsSaver
+│   │   ├── data/                  ← Models, ShareIntentParser, DropLanRepository, DownloadsSaver
 │   │   ├── network/               ← DropLanHttpClient, DropLanSocketClient, PairUriParser, MdnsDiscovery, NetworkMonitor, ReconnectController, UploadSpeedTracker, UploadRetryPolicy, DeviceNameProvider
 │   │   ├── security/              ← SpkiPinningTls, KeystoreTokenStore, FilenameSanitizer
 │   │   ├── service/               ← DropLanConnectionService (FGS + transfer locks), TransferNotificationManager (background/sleep transfer alerts)

@@ -55,7 +55,8 @@ fun SavedMacsScreen(
     onReconnectMac: (String) -> Unit,
     onRemoveSavedMac: (String) -> Unit,
     onScanNewMac: () -> Unit,
-    onDismissForgottenNotice: () -> Unit
+    onDismissForgottenNotice: () -> Unit,
+    onDismissPendingShare: () -> Unit = {}
 ) {
     val activeServerId = uiState.pairing?.serverId
     val disconnectHeadline = when (uiState.connectionState) {
@@ -138,6 +139,19 @@ fun SavedMacsScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            val pending = uiState.pendingShare
+            if (pending != null && !pending.isEmpty) {
+                item(key = "pending-share-notice") {
+                    BannerAlertCard(
+                        title = "Ready to send to Mac",
+                        body = "${pending.describe()} queued — tap Reconnect on a Mac below to send.",
+                        isError = false,
+                        actionLabel = "Cancel",
+                        onAction = onDismissPendingShare
+                    )
+                }
+            }
+
             if (!uiState.forgottenNotice.isNullOrBlank()) {
                 item(key = "forgotten-notice") {
                     BannerAlertCard(

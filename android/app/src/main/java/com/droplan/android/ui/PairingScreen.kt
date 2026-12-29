@@ -59,6 +59,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.droplan.android.BuildConfig
 import com.droplan.android.data.PairingUiState
+import com.droplan.android.data.ParsedSharePayload
 import com.droplan.android.ui.theme.DropLanColors
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
@@ -73,12 +74,14 @@ import kotlinx.coroutines.delay
 fun PairingScreen(
     pairingUiState: PairingUiState,
     forgottenNotice: String?,
+    pendingShare: ParsedSharePayload? = null,
     canGoBack: Boolean = false,
     onBack: () -> Unit = {},
     onScanUri: (String) -> Unit,
     onCancelWaiting: () -> Unit,
     onRetryScan: () -> Unit,
-    onDismissForgottenNotice: () -> Unit
+    onDismissForgottenNotice: () -> Unit,
+    onDismissPendingShare: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var hasCameraPermission by remember {
@@ -135,6 +138,16 @@ fun PairingScreen(
                     style = MaterialTheme.typography.bodyMedium,
                     color = DropLanColors.TextSecondary,
                     textAlign = TextAlign.Center
+                )
+            }
+
+            if (pendingShare != null && !pendingShare.isEmpty) {
+                BannerAlertCard(
+                    title = "Ready to send to Mac",
+                    body = "${pendingShare.describe()} queued — pair a Mac to send.",
+                    isError = false,
+                    actionLabel = "Cancel",
+                    onAction = onDismissPendingShare
                 )
             }
 

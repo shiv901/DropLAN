@@ -72,6 +72,8 @@ data class DropLanUiState(
     val macFilesError: String? = null,
     val savingMacFileIds: Set<String> = emptySet(),
     val savedDownloadUris: Map<String, Uri> = emptyMap(),
+    val pendingShare: ParsedSharePayload? = null,
+    val shareNavigationTick: Int = 0,
     val snackMessage: String? = null
 ) {
     val timeline: List<TimelineEntry>
@@ -310,6 +312,62 @@ class DropLanRepository(
 
     fun dismissForgottenNotice() {
         _uiState.update { it.copy(forgottenNotice = null) }
+    }
+
+    fun dismissPendingShare() {
+        _uiState.update { it.copy(pendingShare = null) }
+    }
+
+    fun enqueueShare(payload: ParsedSharePayload) {
+        if (payload.isEmpty) return
+        val state = _uiState.value
+        val canSendNow = state.pairing != null &&
+            state.connectionState != ConnectionState.DISCONNECTED_BY_MAC &&
+            state.connectionState != ConnectionState.DISCONNECTED_BY_USER
+        if (canSendNow) {
+            _uiState.update {
+                it.copy(
+                    pendingShare = null,
+                    showQrScanner = false,
+                    shareNavigationTick = it.shareNavigationTick + 1
+                )
+            }
+            dispatchSharePayload(payload)
+        } else {
+            _uiState.update {
+                it.copy(
+                    pendingShare = payload,
+                    shareNavigationTick = it.shareNavigationTick + 1
+                )
+            }
+        }
+    }
+
+    private fun flushPendingShareIfReady() {
+        val state = _uiState.value
+        val pending = state.pendingShare ?: return
+        if (state.pairing == null) return
+        if (state.connectionState == ConnectionState.DISCONNECTED_BY_MAC ||
+            state.connectionState == ConnectionState.DISCONNECTED_BY_USER
+        ) {
+            return
+        }
+        _uiState.update {
+            it.copy(
+                pendingShare = null,
+                shareNavigationTick = it.shareNavigationTick + 1
+            )
+        }
+        dispatchSharePayload(pending)
+    }
+
+    private fun dispatchSharePayload(payload: ParsedSharePayload) {
+        if (payload.uris.isNotEmpty()) {
+            sendFiles(payload.uris)
+        }
+        if (!payload.text.isNullOrBlank()) {
+            sendText(payload.text)
+        }
     }
 
     fun startPairing(rawUri: String) {
@@ -840,6 +898,7 @@ class DropLanRepository(
                         if (pairing != null && client != null) {
                             syncAll(pairing, client)
                         }
+                        flushPendingShareIfReady()
                     }
                     is SocketEvent.Disconnected -> {
                         val cur = _uiState.value
@@ -1045,7 +1104,10 @@ class DropLanRepository(
 
         val batchId = if (uris.size > 3) UUID.randomUUID().toString().replace("-", "").take(16) else null
         val specs = uris.mapNotNull { uri -> resolveUriSpec(uri, batchId) }
-        if (specs.isEmpty()) return
+        if (specs.isEmpty()) {
+            _uiState.update { it.copy(snackMessage = "Couldn't read shared file") }
+            return
+        }
 
         val now = System.currentTimeMillis()
         val items = specs.map { spec ->

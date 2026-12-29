@@ -13,6 +13,7 @@ export const ALLOWED_ANDROID_TASKS = new Set([
   'assembleDebug',
   'assembleRelease',
   'installDebug',
+  'installRelease',
   'testDebugUnitTest',
 ]);
 
@@ -46,7 +47,7 @@ export function parseAdbDevices(stdout) {
 export function resolveExpectedApkPath(task) {
   const base = join(tmpdir(), 'droplan-android-build', 'app', 'outputs', 'apk');
   if (task === 'assembleDebug') return join(base, 'debug', 'app-debug.apk');
-  if (task === 'assembleRelease') return join(base, 'release', 'app-release-unsigned.apk');
+  if (task === 'assembleRelease') return join(base, 'release', 'app-release.apk');
   return null;
 }
 
@@ -61,7 +62,7 @@ function main() {
 
   const env = createAndroidGradleEnv();
 
-  if (task === 'installDebug') {
+  if (task === 'installDebug' || task === 'installRelease') {
     const adbBin = join(env.ANDROID_HOME, 'platform-tools', 'adb');
     const adbRes = spawnSync(adbBin, ['devices'], { encoding: 'utf8', env });
     if (adbRes.status === 0) {

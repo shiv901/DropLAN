@@ -58,6 +58,8 @@ Fix before the next stable release. (Detailed evidence and behaviour notes are i
 - [ ] **[P2] Multi-scan QR window option vs single-use token (`F-04` trade-off)** — evaluate allowing repeated scans within the short QR TTL (`90s`, still requiring Mac approval per scan and invalidated immediately on **New code**) vs strict single-use tokens (`consumeQrToken`/`consumePairingToken`) to balance UX retry convenience against LAN replay exposure.
 - [ ] **[P2/P3] Pre-authorized Browser `"Copy invite link"` (auto-PIN & optional auto-approve)** — keep **Copy address** clean (`http://<lanIp>:<port>`) while adding an explicit opt-in invite action minting a signed single-use `?q=` URL that skips the PIN prompt (and optionally skips per-device Mac confirmation since the Mac user intentionally copied/shared it), without putting static PINs in URLs.
 - [ ] **[P2/P3] Delete individual text messages across all clients (Mac, Phone Web, Android)** — add `DELETE /api/messages/:id`, `message:deleted` Socket.IO event, per-device deletion authorization, and row delete actions on Mac V1/V2, phone web (`v2.html`/`index.html`), and Android _(requires revisiting the `"Editing or deleting individual texts"` exclusion in [PRODUCT_PRINCIPLES.md](./PRODUCT_PRINCIPLES.md))_.
+- [ ] **[P2] Serve installable signed Android APK in Browser UI for Android clients** — when a phone browser connects from Android (User-Agent / feature check), expose a safe download endpoint / `"Install Android app"` CTA on the phone browser UI (and optional Connect popup link) serving the signed `app-release.apk` directly over LAN without requiring ADB.
+- [ ] **[P2] GitHub Actions CI release build artifacts (Mac `.dmg` & signed Android `.apk`)** — extend `.github/workflows/` to build and publish ready-to-install macOS `.dmg` and signed Android `.apk` release artifacts on tagged releases / workflow runs for direct user installation.
 
 ### Other P2 Improvements & Edge-Case Fixes
 
@@ -95,10 +97,10 @@ Fix before the next stable release. (Detailed evidence and behaviour notes are i
   - Custom SPKI SHA-256 TLS pinning (`SpkiPinningTrustManager` + `PinnedHostnameVerifier`, `cleartextTrafficPermitted="false"` even in debug), AndroidKeyStore AES-256-GCM Bearer persistence in `noBackupFilesDir` (`allowBackup="false"`), and Android 17+ `ACCESS_LOCAL_NETWORK` permission gate & recovery UI.
   - `NsdManager` `_droplan._tcp` `serverId` IP-relocation + exponential backoff reconnect; clears pairing strictly on `session:expired` (`reason: "forgotten"`) or pinned HTTPS `401` (never on network errors or pin mismatch).
   - Resumable `8 MiB` chunked uploads (`x-file-name` RFC 3986 UTF-8 encoding preserving non-ASCII & emoji names), progress/cancel/retry, `Send` text + clipboard Paste/Copy, `Downloads/DropLAN` streaming save via `MediaStore.Downloads`, JVM unit tests, and instrumented emulator E2E (`npm run test:android`).
-- [ ] **[P2/Major · Step 3] Native Android Enhancements (Share Sheet & Notifications)**
+- [x] **[P2/Major · Step 3] Native Android Enhancements (Share Sheet & Notifications)**
   - [x] Foreground Service (`connectedDevice` type w/ calm ongoing notification, `Disconnect` action, transfer-only wake/Wi-Fi locks, network-change reconnect, offline `"Waiting for connection"` resume w/ `10m` cap, sticky Disconnect/Reconnect, and battery-optimization guidance — completed in Batch A).
   - [x] High-priority OS notifications (`droplan_transfers` channel) for incoming Mac files and texts when the screen is off/locked or the app is in the background (`TransferNotificationManager`).
-  - [ ] Android Share Sheet integration (`ACTION_SEND`, `ACTION_SEND_MULTIPLE`).
+  - [x] Android Share Sheet integration (`ACTION_SEND`, `ACTION_SEND_MULTIPLE` via `ShareIntentParser` enforcing `content://` stream URIs, auto-switching to **Transfers**, and queuing shares while disconnected/unpaired until Reconnect or Pair).
 
 ---
 
@@ -194,6 +196,6 @@ Fix before the next stable release. (Detailed evidence and behaviour notes are i
 
 ## 8. Recommended Implementation Order
 
-1. **Completed**: P1 security/reliability hardening (`0.9.0`), **Bidirectional Text & Clipboard Sharing (`0.10.0`)**, **DropLAN V2 UI (`0.11.0`, default on `main`)**, **P2 Polish (`0.12.0`)**, **V2 Mac Interaction Polish (`0.13.0`)**, **Unified V2 Activity Feed (`0.14.0`)**, **Phone Web Client V2 Redesign (`0.15.0`)**, **Phone V2 Collapsible Push/Upload Groups & Playwright E2E (`0.15.1`)**, **Mac Transfers Feed V2 & Cleanup (`0.16.0` / `0.16.1`)**, and **Native Kotlin Android App Core (`Step 2`, `android/`)**.
-2. **Next Major Feature**: **Native Android Step 3** (Share Sheet `ACTION_SEND`, `dataSync` foreground service & OS notifications).
-3. **Optional Future (`P3`)**: Selective folder sharing, request-to-connect mode, remember browser devices & nicknames, in-app Start Sharing after Stop, configurable PIN length (3–8), Windows/Linux, auto-update, mobile-browser TLS evaluation.
+1. **Completed**: P1 security/reliability hardening (`0.9.0`), **Bidirectional Text & Clipboard Sharing (`0.10.0`)**, **DropLAN V2 UI (`0.11.0`, default on `main`)**, **P2 Polish (`0.12.0`)**, **V2 Mac Interaction Polish (`0.13.0`)**, **Unified V2 Activity Feed (`0.14.0`)**, **Phone Web Client V2 Redesign (`0.15.0`)**, **Phone V2 Collapsible Push/Upload Groups & Playwright E2E (`0.15.1`)**, **Mac Transfers Feed V2 & Cleanup (`0.16.0` / `0.16.1`)**, and **Native Kotlin Android App (`Step 1`–`Step 3`, `android/`)**.
+2. **Next P2 UX, Distribution & Security Items**: Multi-scan QR window trade-off (`90s`), pre-authorized Browser invite link, serving signed Android APK in browser for Android phones, GitHub Actions CI release artifacts (`.dmg` + signed `.apk`), remembering approved browser devices across restarts, and optional individual text deletion.
+3. **Optional Future (`P3`)**: Selective folder sharing, request-to-connect mode, device nicknames, in-app Start Sharing after Stop, configurable PIN length (3–8), Windows/Linux, auto-update, mobile-browser TLS evaluation.

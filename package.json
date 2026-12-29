@@ -36,6 +36,7 @@
     "android:build": "node scripts/android-gradle.mjs assembleDebug",
     "android:build:release": "node scripts/android-gradle.mjs assembleRelease",
     "android:install": "node scripts/android-gradle.mjs installDebug",
+    "android:install:release": "node scripts/android-gradle.mjs installRelease",
     "type-check": "npm run build --workspace=packages/types && npm run type-check --workspaces && tsc --noEmit -p e2e/tsconfig.json",
     "audit:deps": "npm audit --omit=dev --audit-level=high",
     "version:set": "node scripts/version-set.mjs",

@@ -49,6 +49,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -127,6 +128,7 @@ fun BannerAlertCard(
     isError: Boolean,
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
+    actionIcon: ImageVector? = Icons.Default.Close,
     secondaryLabel: String? = null,
     onSecondary: (() -> Unit)? = null
 ) {
@@ -175,6 +177,14 @@ fun BannerAlertCard(
             }
             if (actionLabel != null && onAction != null) {
                 OutlinedButton(onClick = onAction) {
+                    if (actionIcon != null) {
+                        Icon(
+                            imageVector = actionIcon,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                    }
                     Text(actionLabel)
                 }
             }
