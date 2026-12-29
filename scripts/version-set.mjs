@@ -70,13 +70,19 @@ export function isMajorOrMinorVersion(version) {
   return Boolean(parts && !parts.hasSuffix && parts.patch === 0);
 }
 
-export function shouldAutoRelease(previousVersion, currentVersion) {
+export function shouldAutoRelease(previousVersion, currentVersion, options = {}) {
   const cur = String(currentVersion ?? '').trim();
+  if (!isMajorOrMinorVersion(cur)) {
+    return false;
+  }
+  if (options.releaseExists === false) {
+    return true;
+  }
   const prev = previousVersion == null ? '' : String(previousVersion).trim();
   if (!prev || prev === cur) {
     return false;
   }
-  return isMajorOrMinorVersion(cur);
+  return true;
 }
 
 export function setWorkspaceVersions(nextVersion, repoRoot = DEFAULT_REPO_ROOT) {

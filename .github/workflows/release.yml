@@ -22,6 +22,8 @@ jobs:
   check-release:
     name: Evaluate Release Trigger
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     outputs:
       should_build: ${{ steps.eval.outputs.should_build }}
       should_publish: ${{ steps.eval.outputs.should_publish }}
@@ -46,11 +48,13 @@ jobs:
           GITHUB_REF_NAME: ${{ github.ref_name }}
           EVENT_BEFORE: ${{ github.event.before }}
           DISPATCH_PUBLISH: ${{ inputs.publish_release }}
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
           node --input-type=module << 'EOF'
           import { appendFileSync, readFileSync } from 'node:fs';
           import { execFileSync } from 'node:child_process';
-          import { shouldAutoRelease } from './scripts/version-set.mjs';
+          import { isMajorOrMinorVersion, shouldAutoRelease } from './scripts/version-set.mjs';
 
           const curPkg = JSON.parse(readFileSync('./package.json', 'utf8'));
           const version = String(curPkg.version || '').trim();
@@ -83,13 +87,28 @@ jobs:
             } catch {
               prevVersion = '';
             }
-            if (shouldAutoRelease(prevVersion, version)) {
+            let releaseExists = true;
+            if (isMajorOrMinorVersion(version)) {
+              try {
+                execFileSync(
+                  'gh',
+                  ['release', 'view', tag, '--repo', process.env.GITHUB_REPOSITORY || ''],
+                  { stdio: 'ignore' }
+                );
+                releaseExists = true;
+              } catch {
+                releaseExists = false;
+              }
+            }
+            if (shouldAutoRelease(prevVersion, version, { releaseExists })) {
               shouldBuild = 'true';
               shouldPublish = 'true';
-              console.log(`Major/minor version bump detected on main: ${prevVersion} -> ${version}`);
+              console.log(
+                `Triggering release for ${version} (previous=${prevVersion || 'none'}, releaseExists=${releaseExists})`
+              );
             } else {
               console.log(
-                `Skipping auto-release on main (previous=${prevVersion || 'none'}, current=${version})`
+                `Skipping auto-release on main (previous=${prevVersion || 'none'}, current=${version}, releaseExists=${releaseExists})`
               );
             }
           }
@@ -116,7 +135,7 @@ jobs:
           node-version-file: '.nvmrc'
 
       - name: Setup Java 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
           java-version: '17'

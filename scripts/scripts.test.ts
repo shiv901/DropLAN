@@ -278,6 +278,9 @@ describe('scripts/version-set.mjs & getAppVersion', () => {
     expect(shouldAutoRelease('0.16.1', '0.16.2')).toBe(false);
     expect(shouldAutoRelease('0.17.0', '0.17.0')).toBe(false);
     expect(shouldAutoRelease('', '0.17.0')).toBe(false);
+    expect(shouldAutoRelease('0.17.0', '0.17.0', { releaseExists: false })).toBe(true);
+    expect(shouldAutoRelease('0.17.0', '0.17.0', { releaseExists: true })).toBe(false);
+    expect(shouldAutoRelease('0.17.0', '0.17.1', { releaseExists: false })).toBe(false);
   });
 
   it('resolves getAppVersion from DROPLAN_APP_VERSION or package.json matching root version', () => {

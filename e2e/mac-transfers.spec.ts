@@ -186,6 +186,7 @@ async function launchDesktopApp(
   });
   const codeData = (await codeRes.json()) as { code: string };
   await expect(win.locator('.v2-pin-digits')).toBeVisible();
+  await expect(win.getByText(`Running on :${port}`)).toBeVisible();
 
   return { app, win, pin: codeData.code, baseUrl, localSecret };
 }
@@ -752,6 +753,17 @@ test.describe('Mac Desktop V2 Transfers Feed (Electron + Real Server)', () => {
       const boot = await launchDesktopApp(userDataDir, port);
       electronApp = boot.app;
       const { win, pin, baseUrl, localSecret } = boot;
+
+      // Ensure Electron window holds macOS focus on CI runners so in-app connection toasts fire instead of native notifications
+      await electronApp.evaluate(({ BrowserWindow, app }) => {
+        app.focus({ steal: true });
+        const bw = BrowserWindow.getAllWindows()[0];
+        bw?.show();
+        bw?.focus();
+      });
+      await win.bringToFront();
+      await win.locator('body').click();
+      await expect.poll(() => win.evaluate(() => document.hasFocus())).toBe(true);
 
       const phone = await authenticatePhone(baseUrl, pin, 'Mozilla/5.0 (iPhone)', localSecret);
       phones.push(phone);
