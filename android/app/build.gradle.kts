@@ -16,8 +16,8 @@ android {
         applicationId = "com.droplan.android"
         minSdk = 29
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.16.1"
+        versionCode = 1700
+        versionName = "0.17.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

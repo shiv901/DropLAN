@@ -1,6 +1,6 @@
 {
   "name": "@droplan/electron",
-  "version": "0.16.1",
+  "version": "0.17.0",
   "description": "Electron desktop application",
   "author": "DropLAN",
   "main": "../../dist/electron/main.js",

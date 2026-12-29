@@ -17,7 +17,15 @@ import {
   runFreePorts,
 } from './free-ports.mjs';
 import { getCleanTargets, isSafeCleanTarget, runClean } from './clean.mjs';
-import { VERSION_PACKAGE_PATHS, isValidSemver, setWorkspaceVersions } from './version-set.mjs';
+import {
+  VERSION_PACKAGE_PATHS,
+  computeAndroidVersionCode,
+  computeNextSemver,
+  isMajorOrMinorVersion,
+  isValidSemver,
+  setWorkspaceVersions,
+  shouldAutoRelease,
+} from './version-set.mjs';
 import { createDevLaunchEnv } from './dev.mjs';
 import {
   ALLOWED_ANDROID_TASKS,
@@ -221,10 +229,55 @@ describe('scripts/version-set.mjs & getAppVersion', () => {
         const json = JSON.parse(readFileSync(join(dir, rel), 'utf8')) as { version: string };
         expect(json.version).toBe('0.17.0');
       }
+
+      // Syncs Android build.gradle.kts versionCode/versionName and README badge when present
+      mkdirSync(join(dir, 'android/app'), { recursive: true });
+      writeFileSync(
+        join(dir, 'android/app/build.gradle.kts'),
+        '    defaultConfig {\n        versionCode = 1\n        versionName = "0.16.1"\n    }\n'
+      );
+      writeFileSync(
+        join(dir, 'README.md'),
+        '![Version](https://img.shields.io/badge/Version-0.16.1-blue)\n'
+      );
+      const synced = setWorkspaceVersions('0.17.0', dir);
+      expect(synced).toContain('android/app/build.gradle.kts');
+      expect(synced).toContain('README.md');
+      expect(readFileSync(join(dir, 'android/app/build.gradle.kts'), 'utf8')).toContain(
+        'versionCode = 1700'
+      );
+      expect(readFileSync(join(dir, 'android/app/build.gradle.kts'), 'utf8')).toContain(
+        'versionName = "0.17.0"'
+      );
+      expect(readFileSync(join(dir, 'README.md'), 'utf8')).toContain('Version-0.17.0-blue');
+
       expect(() => setWorkspaceVersions('not-semver', dir)).toThrow();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it('computes semver bumps, Android versionCodes, and major/minor auto-release triggers', () => {
+    expect(computeNextSemver('0.16.1', 'patch')).toBe('0.16.2');
+    expect(computeNextSemver('0.16.1', 'minor')).toBe('0.17.0');
+    expect(computeNextSemver('0.16.1', 'major')).toBe('1.0.0');
+    expect(computeNextSemver('0.16.1', '2.1.3')).toBe('2.1.3');
+    expect(() => computeNextSemver('0.16.1', 'invalid')).toThrow();
+
+    expect(computeAndroidVersionCode('0.16.1')).toBe(1601);
+    expect(computeAndroidVersionCode('0.17.0')).toBe(1700);
+    expect(computeAndroidVersionCode('1.0.0')).toBe(10000);
+
+    expect(isMajorOrMinorVersion('0.17.0')).toBe(true);
+    expect(isMajorOrMinorVersion('1.0.0')).toBe(true);
+    expect(isMajorOrMinorVersion('0.16.2')).toBe(false);
+    expect(isMajorOrMinorVersion('0.17.0-beta.1')).toBe(false);
+
+    expect(shouldAutoRelease('0.16.1', '0.17.0')).toBe(true);
+    expect(shouldAutoRelease('0.17.0', '1.0.0')).toBe(true);
+    expect(shouldAutoRelease('0.16.1', '0.16.2')).toBe(false);
+    expect(shouldAutoRelease('0.17.0', '0.17.0')).toBe(false);
+    expect(shouldAutoRelease('', '0.17.0')).toBe(false);
   });
 
   it('resolves getAppVersion from DROPLAN_APP_VERSION or package.json matching root version', () => {

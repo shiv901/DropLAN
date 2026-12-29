@@ -38,39 +38,39 @@ npm run dev
 
 ## Root Scripts Reference
 
-| Script                            | What it does                                                                                           |
-| --------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `npm run dev`                     | `predev` port check, build `types` → `electron` → `server`, launch `server`/`client`/`electron` (`-k`) |
-| `npm run build`                   | Build all workspaces (`types`, `server`, `client`, `electron`)                                         |
-| `npm run clean`                   | Remove `dist/`, root `build/`, `coverage/`, `packages/*/dist/`, and `*.tsbuildinfo` cleanly            |
-| `npm run package:mac`             | Runs `prepackage:mac` (`clean && build`), then builds unsigned macOS arm64 `.app` and `.dmg`           |
-| `npm run package:mac:intel`       | Runs `prepackage:mac:intel` (`clean && build`), then builds unsigned macOS x64 `.app` and `.dmg`       |
-| `npm run package:mac:legacy`      | Alias for `npm run package:mac:intel`                                                                  |
-| `npm run type-check`              | Build `@droplan/types`, then type-check all workspaces (including tests) + `e2e/tsconfig.json`         |
-| `npm run lint` / `lint:fix`       | Run ESLint (`eslint.config.mjs`) across `.ts`, `.tsx`, and `.mjs` files                                |
-| `npm run format` / `:check`       | Check or write Prettier formatting across `.ts`, `.tsx`, `.json`, `.md`                                |
-| `npm test`                        | Run Vitest once (`vitest run`) across all unit/integration suites and exit                             |
-| `npm run test:watch`              | Run Vitest in interactive watch mode                                                                   |
-| `npm run test:ui`                 | Launch Vitest browser UI                                                                               |
-| `npm run e2e:install`             | Install Playwright Chromium and WebKit binaries (`playwright install chromium webkit`)                 |
-| `npm run test:e2e`                | Build all packages and run Playwright E2E suites in `e2e/` (`@playwright/test` stays dev-only)         |
-| `npm run audit:deps`              | Run `npm audit --omit=dev --audit-level=high` on production dependencies                               |
-| `npm run version:set -- x.y.z`    | Update `version` consistently across root and all workspace `package.json` files                       |
-| `npm run verify`                  | Full offline quality gate: `type-check` → `lint` → `format:check` → `test` → `build` → `test:e2e`      |
-| `npm run verify:packaged`         | Verify packaged `.app` binary fuses (`@electron/fuses`), `RUN_AS_NODE` block & isolated launch         |
-| `npm run android:build`           | Build debug Android APK (`android/`) and print output path                                             |
-| `npm run android:build:release`   | Build R8-minified signed release Android APK (`app-release.apk`)                                       |
-| `npm run android:install`         | Install debug Android APK onto a connected device over ADB (`USB Debugging` required)                  |
-| `npm run android:install:release` | Install signed release Android APK onto a connected device over ADB (`USB Debugging` required)         |
-| `npm run test:android`            | Run Android JVM unit tests (`android/`) + headless emulator E2E against a real local DropLAN server    |
-| `npm run ci`                      | `npm run verify && npm run audit:deps`                                                                 |
+| Script                            | What it does                                                                                                                         |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `npm run dev`                     | `predev` port check, build `types` → `electron` → `server`, launch `server`/`client`/`electron` (`-k`)                               |
+| `npm run build`                   | Build all workspaces (`types`, `server`, `client`, `electron`)                                                                       |
+| `npm run clean`                   | Remove `dist/`, root `build/`, `coverage/`, `packages/*/dist/`, and `*.tsbuildinfo` cleanly                                          |
+| `npm run package:mac`             | Runs `prepackage:mac` (`clean && build`), then builds unsigned macOS arm64 `.app` and `.dmg`                                         |
+| `npm run package:mac:intel`       | Runs `prepackage:mac:intel` (`clean && build`), then builds unsigned macOS x64 `.app` and `.dmg`                                     |
+| `npm run package:mac:legacy`      | Alias for `npm run package:mac:intel`                                                                                                |
+| `npm run type-check`              | Build `@droplan/types`, then type-check all workspaces (including tests) + `e2e/tsconfig.json`                                       |
+| `npm run lint` / `lint:fix`       | Run ESLint (`eslint.config.mjs`) across `.ts`, `.tsx`, and `.mjs` files                                                              |
+| `npm run format` / `:check`       | Check or write Prettier formatting across `.ts`, `.tsx`, `.json`, `.md`                                                              |
+| `npm test`                        | Run Vitest once (`vitest run`) across all unit/integration suites and exit                                                           |
+| `npm run test:watch`              | Run Vitest in interactive watch mode                                                                                                 |
+| `npm run test:ui`                 | Launch Vitest browser UI                                                                                                             |
+| `npm run e2e:install`             | Install Playwright Chromium and WebKit binaries (`playwright install chromium webkit`)                                               |
+| `npm run test:e2e`                | Build all packages and run Playwright E2E suites in `e2e/` (`@playwright/test` stays dev-only)                                       |
+| `npm run audit:deps`              | Run `npm audit --omit=dev --audit-level=high` on production dependencies                                                             |
+| `npm run version:set -- x.y.z`    | Update `version` consistently across workspaces, Android (`versionCode`/`versionName`) & `README.md` (accepts `major\|minor\|patch`) |
+| `npm run verify`                  | Full offline quality gate: `type-check` → `lint` → `format:check` → `test` → `build` → `test:e2e`                                    |
+| `npm run verify:packaged`         | Verify packaged `.app` binary fuses (`@electron/fuses`), `RUN_AS_NODE` block & isolated launch                                       |
+| `npm run android:build`           | Build debug Android APK (`android/`) and print output path                                                                           |
+| `npm run android:build:release`   | Build R8-minified signed release Android APK (`app-release.apk`)                                                                     |
+| `npm run android:install`         | Install debug Android APK onto a connected device over ADB (`USB Debugging` required)                                                |
+| `npm run android:install:release` | Install signed release Android APK onto a connected device over ADB (`USB Debugging` required)                                       |
+| `npm run test:android`            | Run Android JVM unit tests (`android/`) + headless emulator E2E against a real local DropLAN server                                  |
+| `npm run ci`                      | `npm run verify && npm run audit:deps`                                                                                               |
 
 ## Versioning (Single Source of Truth)
 
-Root `package.json` is the canonical version source, kept in sync across all workspaces via:
+Root `package.json` is the canonical version source, synced across all workspaces, `android/app/build.gradle.kts` (`versionCode = major*10000 + minor*100 + patch`, `versionName`), and the `README.md` version badge via:
 
 ```bash
-npm run version:set -- 0.16.1
+npm run version:set -- minor   # or major | patch | 0.17.0
 ```
 
 At runtime:
@@ -136,5 +136,5 @@ Files received from phones land in `~/Downloads/DropLAN/` (created on first run;
 ## Continuous Integration & Releases (`.github/`)
 
 - `.github/workflows/ci.yml`: Runs `npm ci`, `type-check`, `lint`, `format:check`, `npm test`, `build`, and `npm run audit:deps` on `ubuntu-latest` for every push and PR, plus an optional `macos-latest` E2E job (`e2e:install` + `npm run test:e2e`) on `push` to `main` and manual `workflow_dispatch`.
-- `.github/workflows/release.yml`: Triggered on version tags (`v*`) or manual `workflow_dispatch`. Builds & unit-tests the signed release Android APK (`app-release.apk`), passes it into the macOS arm64 packaging job via `DROPLAN_ANDROID_APK_PATH` (`scripts/stage-android-apk.mjs` bundles it into `Resources/server/assets/droplan-android.apk`), verifies fuses & app launch via `npm run verify:packaged`, uploads artifacts (`DropLAN-<version>-arm64.dmg` and `DropLAN-<version>-android.apk`), and publishes a GitHub Release on `v*` tags with `SHA256SUMS.txt`. Optionally configure `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` repository secrets for persistent CI release signing (falls back to Gradle's default keystore if unset).
+- `.github/workflows/release.yml`: Runs on `push` to `main`, version tags (`v*`), and manual `workflow_dispatch`. Pushes to `main` automatically trigger a release build & publish a GitHub Release whenever `package.json` bumps to a **major (`X.0.0`) or minor (`X.Y.0`)** version (patch/bugfix bumps `X.Y.Z` run `CI` without auto-releasing unless tagged `v*` or dispatched with `publish_release: true`). Builds & unit-tests the signed release Android APK (`app-release.apk`), passes it into the macOS arm64 packaging job via `DROPLAN_ANDROID_APK_PATH` (`scripts/stage-android-apk.mjs` bundles it into `Resources/server/assets/droplan-android.apk`), verifies fuses & app launch via `npm run verify:packaged`, uploads artifacts (`DropLAN-<version>-arm64.dmg` and `DropLAN-<version>-android.apk`), and publishes the GitHub Release (`v<version>`) with `SHA256SUMS.txt`. Optionally configure `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` repository secrets for persistent CI release signing (falls back to Gradle's default keystore if unset).
 - `.github/dependabot.yml`: Weekly `npm` updates (grouped `minor` + `patch`) and `github-actions` updates.

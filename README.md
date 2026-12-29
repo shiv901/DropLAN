@@ -7,7 +7,7 @@ DropLAN is a macOS desktop app that turns your Mac into a private local transfer
 **No internet required. Everything stays on your LAN.**
 
 ![Status](https://img.shields.io/badge/Status-Active%20Development-brightgreen)
-![Version](https://img.shields.io/badge/Version-0.16.1-blue)
+![Version](https://img.shields.io/badge/Version-0.17.0-blue)
 ![TypeScript](https://img.shields.io/badge/TypeScript-Strict-blue)
 ![License](https://img.shields.io/badge/License-MIT-green)
 ![Platform](https://img.shields.io/badge/Platform-macOS-lightgrey)

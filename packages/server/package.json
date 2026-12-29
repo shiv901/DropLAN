@@ -1,6 +1,6 @@
 {
   "name": "@droplan/server",
-  "version": "0.16.1",
+  "version": "0.17.0",
   "description": "Express server and transfer engine",
   "main": "../../dist/server/main.js",
   "type": "module",

@@ -8,6 +8,7 @@ DropLAN is a file-transfer tool that shows a timeline of transfers, not a messen
 
 ## Always, for every task
 
+- Versioning & releases: bump the version (`npm run version:set -- <major|minor|patch>`) for every code change according to semver — `major` (`X.0.0`) for breaking protocol/architecture changes, `minor` (`X.Y.0`) for new features or capabilities, `patch` (`X.Y.Z`) for bug fixes, security patches, docs, or polish. Record entries under the bumped `## [X.Y.Z]` heading in `docs/CHANGELOG.md` (pushing `X.Y.0` to `main` automatically publishes a GitHub Release via `.github/workflows/release.yml`).
 - Update docs with every change: README (root and docs index), CHANGELOG, TODO, plus every doc the change touches (API, ARCHITECTURE, DECISIONS, STATE_MANAGEMENT, FOLDER_STRUCTURE, SECURITY, KNOWN_ISSUES, SETUP). Remove stale text.
 - Write unit tests (Vitest) and e2e tests (Playwright) for new behavior; a regression test for every bug fixed. Deterministic only: no fixed sleeps, isolated ports and temp folders, clean up processes.
 - Run `npm run verify` and make it pass before saying "done". No `.skip`/`.only` or weakened assertions. If something cannot run here, say exactly what and why and report "not fully verified".

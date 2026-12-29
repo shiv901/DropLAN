@@ -41,7 +41,7 @@ export function resolveAndroidApkInfo(options?: {
   const serverDir = options?.serverDir;
   const tempDir = options?.tempDir ?? tmpdir();
   const version = options?.version ?? getAppVersion();
-  const safeVer = version.replace(/[^a-zA-Z0-9._-]/g, '') || '0.16.1';
+  const safeVer = version.replace(/[^a-zA-Z0-9._-]/g, '') || '0.17.0';
 
   const explicit =
     options?.explicitPath !== undefined ? options.explicitPath : env['DROPLAN_ANDROID_APK_PATH'];

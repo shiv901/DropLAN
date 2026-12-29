@@ -47,8 +47,8 @@ _Requires an **approved** `droplan_sess` cookie (`pending` sessions receive `403
 
 Moved behind authentication (`requireAuth`) so unauthenticated LAN/browser probes cannot enumerate Mac hostname or app version before login.
 
-- `GET /api/status`: `{ "status": "running", "port": 3000, "version": "0.16.1" }`
-- `GET /api/info`: `{ "hostname": "Shivs-MacBook", "appVersion": "0.16.1" }`
+- `GET /api/status`: `{ "status": "running", "port": 3000, "version": "0.17.0" }`
+- `GET /api/info`: `{ "hostname": "Shivs-MacBook", "appVersion": "0.17.0" }`
 
 ### `GET /api/files`
 
@@ -94,7 +94,7 @@ Remove file from registry and disk (**localhost + `X-DropLAN-Token` only** — `
 
 HTTP-only (`:3000`) authenticated endpoints (`requireAuth`, `403 { pending: true }` for pending sessions, `401` on HTTPS `:3443`) for delivering a bundled signed Android APK to Android phone browsers:
 
-- `GET /api/android/apk/info`: resolves `DROPLAN_ANDROID_APK_PATH` → `dist/server/assets/droplan-android.apk` (or packaged `server/assets/droplan-android.apk`) → `build/android/droplan-android.apk` → Android build output, verifying a regular non-symlink `.apk` (`lstat`/`realpath`). Returns `{ "available": false }` (`Cache-Control: no-store`) when absent, or `{ "available": true, "version": "0.16.1", "size": 1234567, "filename": "DropLAN-0.16.1.apk" }`.
+- `GET /api/android/apk/info`: resolves `DROPLAN_ANDROID_APK_PATH` → `dist/server/assets/droplan-android.apk` (or packaged `server/assets/droplan-android.apk`) → `build/android/droplan-android.apk` → Android build output, verifying a regular non-symlink `.apk` (`lstat`/`realpath`). Returns `{ "available": false }` (`Cache-Control: no-store`) when absent, or `{ "available": true, "version": "0.17.0", "size": 1234567, "filename": "DropLAN-0.17.0.apk" }`.
 - `GET /api/android/apk`: streams the validated regular `.apk` with `Content-Type: application/vnd.android.package-archive`, `Content-Disposition: attachment; filename="DropLAN-<version>.apk"`, `X-Content-Type-Options: nosniff`, and `Cache-Control: no-store` (`404` when absent or symlinked).
 
 ### `POST /api/upload` & `POST /api/upload/chunk`

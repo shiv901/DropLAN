@@ -4,7 +4,11 @@ All notable changes in chronological order. Most recent first.
 
 ---
 
-## [Unreleased] — Security Fix Batch 1 (`F-01`–`F-03`), Batch 2 (`F-06`, `F-08`), Batch 3 (`F-04`, `F-05`, `F-09`, `F-11`), Dependency/CI Cleanup (`F-10`), Batch 5 (`F-07`) & Android Step 1–3
+## [0.17.0] — 2026-12-29 — Android App, Browser APK Delivery & Auto Major/Minor Releases (`main`)
+
+- **Semver Versioning & Automatic Major/Minor Releases ([.github/workflows/release.yml](../.github/workflows/release.yml), [scripts/version-set.mjs](../scripts/version-set.mjs), [GEMINI.md](../GEMINI.md))**:
+  - Updated `release.yml` (`check-release` gate job) so pushes to `main` automatically build & publish a tagged GitHub Release (`v<version>`) with `.dmg`, `-android.apk`, and `SHA256SUMS.txt` whenever `package.json` bumps to a **major (`X.0.0`) or minor (`X.Y.0`)** version, while `v*` tags and `workflow_dispatch` (with optional `publish_release`) stay supported and patch (`X.Y.Z`) bugfix commits skip auto-releasing.
+  - Extended `scripts/version-set.mjs` (`npm run version:set -- <major|minor|patch|x.y.z>`) to compute semver bumps, compute monotonic Android `versionCode`, sync `android/app/build.gradle.kts` (`versionCode`/`versionName`) + `README.md` version badge alongside workspace `package.json` files, documented the semver release policy in `GEMINI.md` & `SETUP.md`, and bumped DropLAN from `0.16.1` to `0.17.0`.
 
 - **Browser-Served Android APK & CI Release Pipeline ([androidApk.ts](../packages/server/src/utils/androidApk.ts), [server.ts](../packages/server/src/server.ts), [v2.html](../packages/server/src/browser-ui/v2.html), [stage-android-apk.mjs](../scripts/stage-android-apk.mjs), [electron-builder.yml](../packages/electron/electron-builder.yml), [.github/workflows/release.yml](../.github/workflows/release.yml))**:
   - **Authenticated LAN APK Delivery**: Added `resolveAndroidApkInfo` (`lstat`/`realpath` regular non-symlink `.apk` check resolving `DROPLAN_ANDROID_APK_PATH` → bundled `server/assets/droplan-android.apk` → `build/android/droplan-android.apk` → Android Gradle build output) and HTTP-only `requireAuth` routes `GET /api/android/apk/info` and `GET /api/android/apk` (`application/vnd.android.package-archive`, `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`, rejected `401` on HTTPS `:3443`).

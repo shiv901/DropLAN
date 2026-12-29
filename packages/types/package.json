@@ -1,6 +1,6 @@
 {
   "name": "@droplan/types",
-  "version": "0.16.1",
+  "version": "0.17.0",
   "description": "Shared TypeScript type definitions",
   "main": "dist/index.js",
   "module": "dist/index.mjs",
