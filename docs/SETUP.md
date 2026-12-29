@@ -114,25 +114,27 @@ The native Kotlin + Jetpack Compose Android client (`minSdk 29`, `compileSdk`/`t
 
 ## Environment Variables
 
-| Variable               | Default          | Used by                                                                                      |
-| ---------------------- | ---------------- | -------------------------------------------------------------------------------------------- |
-| `SERVER_PORT`          | `3000`           | `packages/electron/src/main.ts`                                                              |
-| `PORT`                 | `3000`           | `packages/server/src/config.ts`                                                              |
-| `HTTPS_PORT`           | `3443`           | `packages/server/src/config.ts` & `packages/electron/src/main.ts` (Android pinned TLS)       |
-| `DROPLAN_DATA_DIR`     | `~/.droplan`     | `packages/server/src/config.ts` (`app.getPath('userData')` in Electron; `tls/` & trusted DB) |
-| `PIN_LENGTH`           | `6`              | Initial PIN digit count (`4 \| 6`; synced live via Settings)                                 |
-| `REQUIRE_APPROVAL`     | `true`           | Initial Mac device-approval gate (`true \| false`; synced live via Settings)                 |
-| `DROPLAN_LOCAL_SECRET` | (32-byte random) | Per-launch secret generated in `main.ts` / `scripts/dev.mjs` (`X-DropLAN-Token`)             |
-| `DROPLAN_APP_VERSION`  | (from Electron)  | `packages/server/src/version.ts` (packaged `utilityProcess` env)                             |
-| `DROPLAN_USER_DATA`    | (Electron app)   | `packages/electron/src/main.ts` (E2E isolated `userData` profile)                            |
-| `DROPLAN_KEYSTORE_*`   | (unset)          | Optional Android release keystore (`FILE`, `PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`)          |
-| `VITE_DEV_SERVER_URL`  | (unset in prod)  | Electron + server (`dev.mjs` sets `http://127.0.0.1:5173` for dev CORS/frame allowlisting)   |
+| Variable                   | Default          | Used by                                                                                        |
+| -------------------------- | ---------------- | ---------------------------------------------------------------------------------------------- |
+| `SERVER_PORT`              | `3000`           | `packages/electron/src/main.ts`                                                                |
+| `PORT`                     | `3000`           | `packages/server/src/config.ts`                                                                |
+| `HTTPS_PORT`               | `3443`           | `packages/server/src/config.ts` & `packages/electron/src/main.ts` (Android pinned TLS)         |
+| `DROPLAN_DATA_DIR`         | `~/.droplan`     | `packages/server/src/config.ts` (`app.getPath('userData')` in Electron; `tls/` & trusted DB)   |
+| `PIN_LENGTH`               | `6`              | Initial PIN digit count (`4 \| 6`; synced live via Settings)                                   |
+| `REQUIRE_APPROVAL`         | `true`           | Initial Mac device-approval gate (`true \| false`; synced live via Settings)                   |
+| `DROPLAN_LOCAL_SECRET`     | (32-byte random) | Per-launch secret generated in `main.ts` / `scripts/dev.mjs` (`X-DropLAN-Token`)               |
+| `DROPLAN_APP_VERSION`      | (from Electron)  | `packages/server/src/version.ts` (packaged `utilityProcess` env)                               |
+| `DROPLAN_USER_DATA`        | (Electron app)   | `packages/electron/src/main.ts` (E2E isolated `userData` profile)                              |
+| `DROPLAN_KEYSTORE_*`       | (unset)          | Optional Android release keystore (`FILE`, `PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`)            |
+| `DROPLAN_ANDROID_APK_PATH` | (unset)          | Optional signed `.apk` path staged by `stage-android-apk.mjs` and served at `/api/android/apk` |
+| `VITE_DEV_SERVER_URL`      | (unset in prod)  | Electron + server (`dev.mjs` sets `http://127.0.0.1:5173` for dev CORS/frame allowlisting)     |
 
 ## Download Folder
 
 Files received from phones land in `~/Downloads/DropLAN/` (created on first run; external drops detected via `fs.watch`). On macOS, `fs.watch` emits `'rename'` for both creations and deletions, so the watcher calls `seedFromDisk()` to reconcile.
 
-## Continuous Integration (`.github/`)
+## Continuous Integration & Releases (`.github/`)
 
 - `.github/workflows/ci.yml`: Runs `npm ci`, `type-check`, `lint`, `format:check`, `npm test`, `build`, and `npm run audit:deps` on `ubuntu-latest` for every push and PR, plus an optional `macos-latest` E2E job (`e2e:install` + `npm run test:e2e`) on `push` to `main` and manual `workflow_dispatch`.
+- `.github/workflows/release.yml`: Triggered on version tags (`v*`) or manual `workflow_dispatch`. Builds & unit-tests the signed release Android APK (`app-release.apk`), passes it into the macOS arm64 packaging job via `DROPLAN_ANDROID_APK_PATH` (`scripts/stage-android-apk.mjs` bundles it into `Resources/server/assets/droplan-android.apk`), verifies fuses & app launch via `npm run verify:packaged`, uploads artifacts (`DropLAN-<version>-arm64.dmg` and `DropLAN-<version>-android.apk`), and publishes a GitHub Release on `v*` tags with `SHA256SUMS.txt`. Optionally configure `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` repository secrets for persistent CI release signing (falls back to Gradle's default keystore if unset).
 - `.github/dependabot.yml`: Weekly `npm` updates (grouped `minor` + `patch`) and `github-actions` updates.

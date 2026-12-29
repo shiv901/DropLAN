@@ -3,7 +3,7 @@ import { randomBytes } from 'crypto';
 import { IncomingMessage, ServerResponse, type Server as HttpServer } from 'http';
 import { PassThrough } from 'stream';
 import type { Socket } from 'net';
-import { mkdtempSync, rmSync, readFileSync } from 'fs';
+import { mkdtempSync, rmSync, readFileSync, writeFileSync, symlinkSync } from 'fs';
 import { join, dirname } from 'path';
 import { tmpdir } from 'os';
 import { fileURLToPath } from 'url';
@@ -2064,5 +2064,181 @@ describe('Android HTTPS listener & strict credential separation', () => {
       }),
     });
     expect(immediateRescan.status).toBe(202);
+  });
+});
+
+describe('Android APK Browser Download Routes (HTTP Only)', () => {
+  it('gates /api/android/apk/info and /api/android/apk behind approved sessions, rejects HTTPS, refuses symlinks, and streams valid APKs', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'droplan-apk-routes-'));
+    const dataDir = mkdtempSync(join(tmpdir(), 'droplan-apk-data-'));
+    const localSecret = randomBytes(32).toString('hex');
+    process.env['DROPLAN_LOCAL_SECRET'] = localSecret;
+    process.env['DROPLAN_DATA_DIR'] = dataDir;
+
+    try {
+      const { createApp, createAndroidApp } = await import('./server.js');
+      const { createSession } = await import('./session.js');
+      const { loadOrCreateTlsIdentity } = await import('./security/tlsCert.js');
+      const { registerPeerSocketServer } = await import('./utils/socketRooms.js');
+
+      const tlsIdentity = await loadOrCreateTlsIdentity({
+        tlsDir: dataDir,
+        hadTrustedDevices: false,
+      });
+      const noopIo = {
+        use: () => {},
+        on: () => {},
+        to: () => ({ emit: () => {} }),
+        emit: () => {},
+        sockets: { sockets: new Map() },
+      } as unknown as SocketIOServer;
+      registerPeerSocketServer(noopIo, noopIo);
+
+      const mockHttpsServer = {
+        address: () => ({ port: 3443, family: 'IPv4', address: '0.0.0.0' }),
+      } as unknown as HttpsServer;
+
+      const apkPath = join(dir, 'DropLAN-test.apk');
+      const apkBytes = 'PK\x03\x04-droplan-apk-binary-payload';
+      writeFileSync(apkPath, apkBytes, 'utf8');
+
+      const appWithApk = createApp(noopIo, {} as HttpServer, {
+        tlsIdentity,
+        httpsPort: 3443,
+        androidApkPath: apkPath,
+      });
+      const appMissingApk = createApp(noopIo, {} as HttpServer, {
+        tlsIdentity,
+        httpsPort: 3443,
+        androidApkPath: join(dir, 'missing.apk'),
+      });
+      const symlinkPath = join(dir, 'link.apk');
+      symlinkSync(apkPath, symlinkPath);
+      const appSymlinkApk = createApp(noopIo, {} as HttpServer, {
+        tlsIdentity,
+        httpsPort: 3443,
+        androidApkPath: symlinkPath,
+      });
+      const androidHttpsApp = createAndroidApp(noopIo, mockHttpsServer, {
+        tlsIdentity,
+        httpsPort: 3443,
+      });
+
+      // Unauthenticated browser -> 401
+      expect(
+        (
+          await callApp(appWithApk, {
+            method: 'GET',
+            url: '/api/android/apk/info',
+            remoteIp: '192.168.1.50',
+            headers: { host: '192.168.1.10:3000' },
+          })
+        ).status
+      ).toBe(401);
+      expect(
+        (
+          await callApp(appWithApk, {
+            method: 'GET',
+            url: '/api/android/apk',
+            remoteIp: '192.168.1.50',
+            headers: { host: '192.168.1.10:3000' },
+          })
+        ).status
+      ).toBe(401);
+
+      // Pending phone session -> 403 { pending: true }
+      const pendingSess = createSession('apk-pending-dev', 'pending');
+      const pendingRes = await callApp(appWithApk, {
+        method: 'GET',
+        url: '/api/android/apk/info',
+        remoteIp: '192.168.1.50',
+        headers: { host: '192.168.1.10:3000', cookie: `droplan_sess=${pendingSess}` },
+      });
+      expect(pendingRes.status).toBe(403);
+      expect(JSON.parse(pendingRes.body)).toEqual({
+        error: 'Device approval required',
+        pending: true,
+      });
+
+      const approvedSess = createSession('apk-approved-dev', 'approved');
+
+      // Missing / symlink APK -> available: false and 404
+      const missingInfo = await callApp(appMissingApk, {
+        method: 'GET',
+        url: '/api/android/apk/info',
+        remoteIp: '192.168.1.50',
+        headers: { host: '192.168.1.10:3000', cookie: `droplan_sess=${approvedSess}` },
+      });
+      expect(missingInfo.status).toBe(200);
+      expect(JSON.parse(missingInfo.body)).toEqual({ available: false });
+      expect(
+        (
+          await callApp(appMissingApk, {
+            method: 'GET',
+            url: '/api/android/apk',
+            remoteIp: '192.168.1.50',
+            headers: { host: '192.168.1.10:3000', cookie: `droplan_sess=${approvedSess}` },
+          })
+        ).status
+      ).toBe(404);
+
+      const symlinkInfo = await callApp(appSymlinkApk, {
+        method: 'GET',
+        url: '/api/android/apk/info',
+        remoteIp: '192.168.1.50',
+        headers: { host: '192.168.1.10:3000', cookie: `droplan_sess=${approvedSess}` },
+      });
+      expect(symlinkInfo.status).toBe(200);
+      expect(JSON.parse(symlinkInfo.body)).toEqual({ available: false });
+
+      // Approved phone session w/ valid regular APK -> info + download with safe headers
+      const infoRes = await callApp(appWithApk, {
+        method: 'GET',
+        url: '/api/android/apk/info',
+        remoteIp: '192.168.1.50',
+        headers: { host: '192.168.1.10:3000', cookie: `droplan_sess=${approvedSess}` },
+      });
+      expect(infoRes.status).toBe(200);
+      const parsedInfo = JSON.parse(infoRes.body) as {
+        available: boolean;
+        size: number;
+        version: string;
+        filename: string;
+      };
+      expect(parsedInfo.available).toBe(true);
+      expect(parsedInfo.size).toBe(Buffer.byteLength(apkBytes));
+      expect(parsedInfo.filename).toMatch(/^DropLAN-.*\.apk$/);
+
+      const dlRes = await callApp(appWithApk, {
+        method: 'GET',
+        url: '/api/android/apk',
+        remoteIp: '192.168.1.50',
+        headers: { host: '192.168.1.10:3000', cookie: `droplan_sess=${approvedSess}` },
+      });
+      expect(dlRes.status).toBe(200);
+      expect(dlRes.headers['content-type']).toBe('application/vnd.android.package-archive');
+      expect(String(dlRes.headers['content-disposition'])).toMatch(
+        /^attachment; filename="DropLAN-.*\.apk"$/
+      );
+      expect(dlRes.headers['x-content-type-options']).toBe('nosniff');
+      expect(dlRes.headers['cache-control']).toBe('no-store');
+      expect(dlRes.body).toBe(apkBytes);
+
+      // HTTPS :3443 listener does not expose HTTP-only APK routes without auth
+      const httpsRes = await callApp(androidHttpsApp, {
+        method: 'GET',
+        url: '/api/android/apk',
+        remoteIp: '192.168.1.50',
+        headers: { host: '192.168.1.10:3443' },
+      });
+      expect(httpsRes.status).toBe(401);
+    } finally {
+      const { resetApprovalAndSessionState } = await import('./session.js');
+      resetApprovalAndSessionState();
+      delete process.env['DROPLAN_LOCAL_SECRET'];
+      delete process.env['DROPLAN_DATA_DIR'];
+      rmSync(dir, { recursive: true, force: true });
+      rmSync(dataDir, { recursive: true, force: true });
+    }
   });
 });

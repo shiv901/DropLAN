@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { describe, expect, it } from 'vitest';
@@ -17,6 +25,7 @@ import {
   parseAdbDevices,
   resolveExpectedApkPath,
 } from './android-gradle.mjs';
+import { resolveStagedSourceApk, stageAndroidApkForServer } from './stage-android-apk.mjs';
 import { getAppVersion } from '../packages/server/src/version.js';
 
 describe('scripts/free-ports.mjs', () => {
@@ -279,5 +288,51 @@ describe('scripts/android-gradle.mjs', () => {
     expect(resolveExpectedApkPath('assembleRelease')).toMatch(/app-release\.apk$/);
     expect(resolveExpectedApkPath('installDebug')).toBeNull();
     expect(resolveExpectedApkPath('installRelease')).toBeNull();
+  });
+});
+
+describe('scripts/stage-android-apk.mjs', () => {
+  it('stages a regular APK into dist/server/assets and ignores symlinks or clears stale bundles', () => {
+    const fakeRepo = mkdtempSync(join(tmpdir(), 'droplan-stage-apk-'));
+    try {
+      const explicitApk = join(fakeRepo, 'signed.apk');
+      const notApk = join(fakeRepo, 'notes.txt');
+      const linkApk = join(fakeRepo, 'link.apk');
+      writeFileSync(explicitApk, 'apk-bytes', 'utf8');
+      writeFileSync(notApk, 'text', 'utf8');
+      symlinkSync(explicitApk, linkApk);
+
+      // Ignores symlinks and non-.apk paths
+      expect(
+        resolveStagedSourceApk({
+          repoRoot: fakeRepo,
+          env: { DROPLAN_ANDROID_APK_PATH: notApk },
+        })
+      ).toBeNull();
+      expect(
+        resolveStagedSourceApk({
+          repoRoot: fakeRepo,
+          env: { DROPLAN_ANDROID_APK_PATH: linkApk },
+        })
+      ).toBeNull();
+
+      // Stages valid explicit APK cleanly
+      const stagedPath = stageAndroidApkForServer({
+        repoRoot: fakeRepo,
+        env: { DROPLAN_ANDROID_APK_PATH: explicitApk },
+      });
+      expect(stagedPath).toBe(join(fakeRepo, 'dist', 'server', 'assets', 'droplan-android.apk'));
+      if (!stagedPath) {
+        throw new Error('Expected stagedPath to be returned');
+      }
+      expect(readFileSync(stagedPath, 'utf8')).toBe('apk-bytes');
+
+      // Clears stale staged APK when no source is available
+      const cleared = stageAndroidApkForServer({ repoRoot: fakeRepo, env: {} });
+      expect(cleared).toBeNull();
+      expect(existsSync(stagedPath)).toBe(false);
+    } finally {
+      rmSync(fakeRepo, { recursive: true, force: true });
+    }
   });
 });

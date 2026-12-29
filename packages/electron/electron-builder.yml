@@ -57,6 +57,10 @@ extraResources:
     filter:
       - '**/*'
       - '!**/*.map'
+  - from: ../../dist/server/assets
+    to: server/assets
+    filter:
+      - '**/*'
   - from: ../../packages/client/dist
     to: client
     filter:

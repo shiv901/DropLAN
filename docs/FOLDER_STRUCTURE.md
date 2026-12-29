@@ -3,7 +3,9 @@
 ```
 droplan/
 ├── .github/
-│   ├── workflows/ci.yml           ← Ubuntu verification + audit & macOS Playwright E2E workflow
+│   ├── workflows/
+│   │   ├── ci.yml                 ← Ubuntu verification + audit & macOS Playwright E2E workflow
+│   │   └── release.yml            ← tag/manual release build: signed Android APK, arm64 Mac DMG & checksums
 │   ├── dependabot.yml             ← weekly npm (minor/patch grouped) & GitHub Actions updates
 │   └── copilot-instructions.md    ← short pointer to GEMINI.md & docs/
 ├── docs/                          ← project documentation (this folder)
@@ -37,6 +39,7 @@ droplan/
 │   │   │   │   ├── messageStore.ts       ← bounded in-memory message history (Mac ↔ phone)
 │   │   │   │   └── pushStore.ts          ← in-memory Mac → phone push offer tokens (TTL)
 │   │   │   ├── utils/
+│   │   │   │   ├── androidApk.ts    ← regular non-symlink signed Android APK resolver
 │   │   │   │   ├── pathContainment.ts ← lstat + canonical realpath download-folder containment guard
 │   │   │   │   ├── quarantine.ts  ← macOS com.apple.quarantine xattr helper
 │   │   │   │   ├── rateLimit.ts   ← sliding-window device rate limiters (messages / uploads)
@@ -151,6 +154,7 @@ droplan/
 │   ├── clean.mjs                  ← workspace build artifact cleaner
 │   ├── dev.mjs                    ← local secret generator + concurrently launcher
 │   ├── free-ports.mjs             ← DropLAN-owned port guard
+│   ├── stage-android-apk.mjs      ← stages optional signed Android APK into dist/server/assets/
 │   ├── test-android.mjs           ← Android JVM unit + headless emulator E2E orchestrator
 │   ├── verify-packaged.mjs        ← post-package binary fuse, RUN_AS_NODE & DropLAN.app smoke check
 │   └── version-set.mjs            ← aligns version across all workspaces

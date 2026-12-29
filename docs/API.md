@@ -90,6 +90,13 @@ Remove file from registry and disk (**localhost + `X-DropLAN-Token` only** — `
 { "success": true }
 ```
 
+### `GET /api/android/apk/info` & `GET /api/android/apk`
+
+HTTP-only (`:3000`) authenticated endpoints (`requireAuth`, `403 { pending: true }` for pending sessions, `401` on HTTPS `:3443`) for delivering a bundled signed Android APK to Android phone browsers:
+
+- `GET /api/android/apk/info`: resolves `DROPLAN_ANDROID_APK_PATH` → `dist/server/assets/droplan-android.apk` (or packaged `server/assets/droplan-android.apk`) → `build/android/droplan-android.apk` → Android build output, verifying a regular non-symlink `.apk` (`lstat`/`realpath`). Returns `{ "available": false }` (`Cache-Control: no-store`) when absent, or `{ "available": true, "version": "0.16.1", "size": 1234567, "filename": "DropLAN-0.16.1.apk" }`.
+- `GET /api/android/apk`: streams the validated regular `.apk` with `Content-Type: application/vnd.android.package-archive`, `Content-Disposition: attachment; filename="DropLAN-<version>.apk"`, `X-Content-Type-Options: nosniff`, and `Cache-Control: no-store` (`404` when absent or symlinked).
+
 ### `POST /api/upload` & `POST /api/upload/chunk`
 
 Upload one or more files (multipart field `files`, max 50 files, 500 GB per file) or resumable binary chunks (`<= 16 MiB` per chunk, `0 <= offset < totalSize` or `offset === 0` for empty files):

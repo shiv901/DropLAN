@@ -31,6 +31,7 @@ droplan/                          ← npm workspace root
 │   │       │   ├── tlsCert.ts     ← persisted ECDSA P-256 key/cert & SPKI fingerprint (`0o600`)
 │   │       │   └── x509Lib.ts     ← bundled `@peculiar/x509` + `reflect-metadata` entry
 │   │       ├── utils/
+│   │       │   ├── androidApk.ts  ← signed Android APK path & regular-file resolver for browser download
 │   │       │   └── rateLimit.ts   ← sliding-window device rate limiters
 │   │       └── browser-ui/
 │   │           ├── v2.html        ← default phone UI (Transfers + Mac files)

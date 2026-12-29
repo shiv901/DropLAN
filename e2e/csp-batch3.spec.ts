@@ -1,7 +1,8 @@
 import { test, expect } from '@playwright/test';
 import { randomBytes } from 'crypto';
 import { spawn, type ChildProcess } from 'child_process';
-import { rmSync } from 'fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { tmpdir } from 'os';
 import { join } from 'path';
 import { approveAllPending, mintQrToken } from './helpers/auth';
 
@@ -14,14 +15,14 @@ interface ServerHarness {
   close: () => Promise<void>;
 }
 
-async function startHarness(): Promise<ServerHarness> {
+async function startHarness(extraEnv: Record<string, string> = {}): Promise<ServerHarness> {
   const localSecret = randomBytes(32).toString('hex');
   const child: ChildProcess = spawn(
     process.execPath,
     [join(process.cwd(), 'e2e', 'test-server.mjs')],
     {
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, DROPLAN_LOCAL_SECRET: localSecret },
+      env: { ...process.env, DROPLAN_LOCAL_SECRET: localSecret, ...extraEnv },
     }
   );
 
@@ -136,6 +137,93 @@ test.describe('Phone Browser Strict CSP Verification (Chromium & WebKit)', () =>
       expect(cspConsoleErrors).toEqual([]);
     } finally {
       await h.close();
+    }
+  });
+
+  test('shows Android APK download banner strictly on Android UA with CSP clean and hides after dismiss or on non-Android UA', async ({
+    browser,
+  }) => {
+    const tmpApkDir = mkdtempSync(join(tmpdir(), 'droplan-e2e-apk-'));
+    const fakeApkPath = join(tmpApkDir, 'DropLAN-test.apk');
+    const fakeApkBytes = 'PK\x03\x04e2e-android-apk-content';
+    writeFileSync(fakeApkPath, fakeApkBytes, 'utf8');
+
+    const h = await startHarness({ DROPLAN_ANDROID_APK_PATH: fakeApkPath });
+    try {
+      // Unauthenticated request to APK endpoints fails closed (401)
+      const unauthContext = await browser.newContext();
+      try {
+        const unauthInfo = await unauthContext.request.get(`${h.baseUrl}/api/android/apk/info`);
+        expect(unauthInfo.status()).toBe(401);
+        const unauthApk = await unauthContext.request.get(`${h.baseUrl}/api/android/apk`);
+        expect(unauthApk.status()).toBe(401);
+      } finally {
+        await unauthContext.close();
+      }
+
+      // 1. Android User-Agent sees the banner, can download the APK, and Dismiss persists per session
+      const androidCtx = await browser.newContext({
+        userAgent:
+          'Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
+        acceptDownloads: true,
+      });
+      const androidPage = await androidCtx.newPage();
+      const cspViolations: string[] = [];
+      androidPage.on('console', (msg) => {
+        if (msg.type() === 'error' && /content security policy/i.test(msg.text())) {
+          cspViolations.push(msg.text());
+        }
+      });
+
+      const androidToken = await mintQrToken(h.baseUrl, h.localSecret);
+      await androidPage.goto(`${h.baseUrl}/?q=${encodeURIComponent(androidToken)}`);
+      await expect(androidPage.getByText('Waiting for approval on your Mac')).toBeVisible({
+        timeout: 10_000,
+      });
+      await approveAllPending(h.baseUrl, h.localSecret);
+      await expect(androidPage.locator('#conn-text')).toHaveText('Online', { timeout: 10_000 });
+
+      const banner = androidPage.locator('#android-apk-banner');
+      await expect(banner).toBeVisible({ timeout: 10_000 });
+      await expect(banner).toContainText('DropLAN for Android');
+
+      const [download] = await Promise.all([
+        androidPage.waitForEvent('download'),
+        androidPage.locator('#android-apk-download').click(),
+      ]);
+      expect(download.suggestedFilename()).toMatch(/^DropLAN-.*\.apk$/);
+
+      const authenticatedApkResp = await androidPage.request.get(`${h.baseUrl}/api/android/apk`);
+      expect(authenticatedApkResp.status()).toBe(200);
+      expect(authenticatedApkResp.headers()['content-type']).toBe(
+        'application/vnd.android.package-archive'
+      );
+      expect(await authenticatedApkResp.text()).toBe(fakeApkBytes);
+
+      // Dismiss hides banner across reload in the same session
+      await androidPage.getByRole('button', { name: 'Dismiss Android app banner' }).click();
+      await expect(banner).toBeHidden();
+      await androidPage.reload();
+      await expect(androidPage.locator('#conn-text')).toHaveText('Online', { timeout: 10_000 });
+      await expect(banner).toBeHidden();
+      expect(cspViolations).toEqual([]);
+      await androidCtx.close();
+
+      // 2. Non-Android User-Agent (iPhone Safari) never sees the Android APK banner
+      const iosCtx = await browser.newContext({
+        userAgent:
+          'Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Mobile/15E148 Safari/604.1',
+      });
+      const iosPage = await iosCtx.newPage();
+      const iosToken = await mintQrToken(h.baseUrl, h.localSecret);
+      await iosPage.goto(`${h.baseUrl}/?q=${encodeURIComponent(iosToken)}`);
+      await approveAllPending(h.baseUrl, h.localSecret);
+      await expect(iosPage.locator('#conn-text')).toHaveText('Online', { timeout: 10_000 });
+      await expect(iosPage.locator('#android-apk-banner')).toBeHidden();
+      await iosCtx.close();
+    } finally {
+      await h.close();
+      rmSync(tmpApkDir, { recursive: true, force: true });
     }
   });
 });

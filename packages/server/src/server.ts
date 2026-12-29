@@ -4,7 +4,7 @@ import { createServer as createHttpsServer, type Server as HttpsServer } from 'h
 import { hostname as osHostname } from 'os';
 import { Server as SocketIOServer } from 'socket.io';
 import { join, dirname } from 'path';
-import { existsSync } from 'fs';
+import { createReadStream, existsSync, lstatSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { randomUUID } from 'crypto';
 import { Bonjour } from 'bonjour-service';
@@ -25,6 +25,7 @@ import { createInfoRouter } from './routes/info.js';
 import { createPushRouter } from './routes/push.js';
 import { createMessagesRouter } from './routes/messages.js';
 import { getAppVersion } from './version.js';
+import { resolveAndroidApkInfo } from './utils/androidApk.js';
 import {
   SESSION_COOKIE_MAX_AGE_SEC,
   getPinLength,
@@ -131,6 +132,7 @@ export interface ServerOptions {
   httpsPort?: number;
   httpsServer?: HttpsServer;
   tlsIdentity?: TlsIdentity;
+  androidApkPath?: string;
 }
 
 const serverDir =
@@ -882,6 +884,71 @@ export function createApp(
     }
     res.setHeader('Cache-Control', 'public, max-age=86400');
     res.sendFile(faviconPath);
+  });
+
+  app.get('/api/android/apk/info', requireAuth, (_req: Request, res: Response) => {
+    const apk = resolveAndroidApkInfo({
+      serverDir,
+      explicitPath: options?.androidApkPath,
+      version: getAppVersion(),
+    });
+    if (!apk) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ available: false });
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      available: true,
+      version: apk.version,
+      size: apk.size,
+      filename: apk.filename,
+    });
+  });
+
+  app.get('/api/android/apk', requireAuth, (_req: Request, res: Response) => {
+    const apk = resolveAndroidApkInfo({
+      serverDir,
+      explicitPath: options?.androidApkPath,
+      version: getAppVersion(),
+    });
+    if (!apk) {
+      res.status(404).json({ error: 'Android APK not available on this Mac' });
+      return;
+    }
+    let st;
+    try {
+      st = lstatSync(apk.path);
+    } catch {
+      res.status(404).json({ error: 'Android APK not available on this Mac' });
+      return;
+    }
+    if (!st.isFile() || st.isSymbolicLink()) {
+      res.status(404).json({ error: 'Android APK not available on this Mac' });
+      return;
+    }
+
+    res.status(200);
+    res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+    res.setHeader('Content-Disposition', `attachment; filename="${apk.filename}"`);
+    res.setHeader('Content-Length', String(st.size));
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'no-store');
+
+    const stream = createReadStream(apk.path);
+    res.on('close', () => {
+      if (!res.writableEnded) {
+        stream.destroy();
+      }
+    });
+    stream.on('error', () => {
+      if (!res.headersSent) {
+        res.status(500).json({ error: 'Failed to read Android APK' });
+      } else {
+        res.destroy();
+      }
+    });
+    stream.pipe(res);
   });
 
   const socketClientBundled = join(serverDir, 'browser-ui', 'socket.io.min.js');

@@ -8,7 +8,7 @@ This folder contains living documentation for the DropLAN project. These files a
 | [PROJECT_OVERVIEW.md](./PROJECT_OVERVIEW.md)     | What DropLAN is, tech stack, non-goals                                               |
 | [ARCHITECTURE.md](./ARCHITECTURE.md)             | Package layout, runtime modes, communication layers                                  |
 | [DECISIONS.md](./DECISIONS.md)                   | Why key decisions were made (and what was rejected)                                  |
-| [SETUP.md](./SETUP.md)                           | Prerequisites (`Node >=22`), `.nvmrc`, root scripts, CI & macOS packaging            |
+| [SETUP.md](./SETUP.md)                           | Prerequisites (`Node >=22`), `.nvmrc`, root scripts, CI/release & macOS packaging    |
 | [API.md](./API.md)                               | All HTTP endpoints + Socket.IO events                                                |
 | [FOLDER_STRUCTURE.md](./FOLDER_STRUCTURE.md)     | Full annotated directory tree                                                        |
 | [STATE_MANAGEMENT.md](./STATE_MANAGEMENT.md)     | React state, Zustand stores, server stores, IPC contract                             |
