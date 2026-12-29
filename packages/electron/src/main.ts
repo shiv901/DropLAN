@@ -21,30 +21,27 @@ import {
   dialog,
   powerSaveBlocker,
 } from 'electron';
-import { basename, extname, join } from 'path';
+import { extname, join } from 'path';
 import { execFile } from 'child_process';
 import { get as httpGet } from 'http';
 import { randomBytes } from 'crypto';
 import { networkInterfaces, hostname, homedir } from 'os';
-import {
-  readFileSync,
-  writeFileSync,
-  mkdirSync,
-  chmodSync,
-  realpathSync,
-  statSync,
-  existsSync,
-} from 'fs';
+import { readFileSync, writeFileSync, mkdirSync, chmodSync, realpathSync, existsSync } from 'fs';
 import QRCode from 'qrcode';
 import type {
   AndroidPairQrInfo,
   AppSettings,
+  PickedFileGrant,
+  RendererApiRequest,
+  RendererPushRequest,
   ServerInfo,
   ServerStatusMessage,
 } from '@droplan/types';
 import { openSafeExternalUrl } from './externalUrl';
 import { isAuthorizedLocalSecretCaller } from './security';
 import { syncSettingsToServer } from './settingsSync';
+import { issueMainPathGrants } from './pathGrants';
+import { createMainTransport } from './mainTransport';
 import {
   evaluateRuntimeSecurity,
   readFuseWireStateSync,
@@ -74,6 +71,7 @@ import {
 let mainWindow: BrowserWindow | null = null;
 let powerSaveId: number | null = null;
 let powerSaveMode: 'off' | 'sharing' | 'transfer' = 'off';
+let shutdownMainTransport: (() => void) | null = null;
 
 interface E2ENativeBridge {
   openPath: (targetPath: string) => Promise<string>;
@@ -536,6 +534,7 @@ async function createWindow(): Promise<void> {
   }
 
   mainWindow.on('closed', () => {
+    shutdownMainTransport?.();
     mainWindow = null;
   });
 }
@@ -747,7 +746,7 @@ function setupIpcHandlers(): void {
     return app.getVersion();
   });
 
-  ipcMain.handle('app:getLocalSecret', (event): string => {
+  function assertAuthorizedMainFrame(event: Electron.IpcMainInvokeEvent): void {
     const win = mainWindow;
     const devUrl = process.env['VITE_DEV_SERVER_URL'];
     const authorized = isAuthorizedLocalSecretCaller({
@@ -764,8 +763,7 @@ function setupIpcHandlers(): void {
     if (!authorized) {
       throw new Error('Unauthorized IPC caller');
     }
-    return LOCAL_SECRET;
-  });
+  }
 
   ipcMain.handle('app:openDevTools', () => {
     if (!canOpenDevTools(app.isPackaged)) {
@@ -1017,29 +1015,44 @@ function setupIpcHandlers(): void {
     }
   });
 
-  // Exempt from download-folder containment: validates explicit user-dropped Send to Phone sources are real regular files.
+  const mainTransport = createMainTransport({
+    getServerPort: () => SERVER_PORT,
+    getLocalSecret: () => LOCAL_SECRET,
+    fetchFileLocation: fileIpcDeps.fetchFileLocation,
+    getDownloadFolder: fileIpcDeps.getDownloadFolder,
+    emitToRenderer: (evt) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('server:event', evt);
+      }
+    },
+  });
+  shutdownMainTransport = () => mainTransport.disconnectSocket();
+
+  ipcMain.handle('app:apiRequest', async (event, req: RendererApiRequest) => {
+    assertAuthorizedMainFrame(event);
+    return mainTransport.handleApiRequest(req);
+  });
+
+  ipcMain.handle('app:pushFiles', async (event, req: RendererPushRequest) => {
+    assertAuthorizedMainFrame(event);
+    return mainTransport.handlePushFiles(req);
+  });
+
+  ipcMain.handle('app:socketConnect', (event) => {
+    assertAuthorizedMainFrame(event);
+    return mainTransport.ensureSocketConnected();
+  });
+
+  ipcMain.handle('app:socketDisconnect', (event) => {
+    assertAuthorizedMainFrame(event);
+    mainTransport.disconnectSocket();
+  });
+
+  // Exempt from download-folder containment: validates explicit user-dropped Send to Phone sources and issues single-use opaque grants.
   ipcMain.handle(
     'app:validateDropPaths',
-    (_event, rawPaths: string[]): { validPaths: string[]; rejectedNames: string[] } => {
-      const validPaths: string[] = [];
-      const rejectedNames: string[] = [];
-      if (!Array.isArray(rawPaths)) return { validPaths, rejectedNames };
-
-      for (const rawPath of rawPaths) {
-        if (typeof rawPath !== 'string' || !rawPath) continue;
-        try {
-          const resolved = realpathSync(rawPath);
-          const stat = statSync(resolved);
-          if (stat.isFile()) {
-            validPaths.push(resolved);
-          } else {
-            rejectedNames.push(basename(rawPath) || rawPath);
-          }
-        } catch {
-          rejectedNames.push(basename(rawPath) || rawPath);
-        }
-      }
-      return { validPaths, rejectedNames };
+    (_event, rawPaths: string[]): { validFiles: PickedFileGrant[]; rejectedNames: string[] } => {
+      return issueMainPathGrants(rawPaths);
     }
   );
 
@@ -1217,7 +1230,7 @@ function setupIpcHandlers(): void {
     return result.filePaths[0] ?? null;
   });
 
-  ipcMain.handle('app:selectFiles', async (): Promise<string[]> => {
+  ipcMain.handle('app:selectFiles', async (): Promise<PickedFileGrant[]> => {
     if (!mainWindow) return [];
     const dialogOpts: Electron.OpenDialogOptions = {
       title: 'Select Files to Send',
@@ -1227,7 +1240,7 @@ function setupIpcHandlers(): void {
       ? e2eNativeBridge.showOpenDialog(mainWindow, dialogOpts)
       : dialog.showOpenDialog(mainWindow, dialogOpts));
     if (result.canceled) return [];
-    return result.filePaths;
+    return issueMainPathGrants(result.filePaths).validFiles;
   });
 
   ipcMain.handle('app:readClipboard', async (): Promise<string> => {
@@ -1327,6 +1340,7 @@ function setupEventHandlers(): void {
   });
 
   app.on('before-quit', () => {
+    shutdownMainTransport?.();
     setPowerSaveMode('off');
   });
 

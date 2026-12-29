@@ -15,7 +15,10 @@ const EXPECTED_INVOKE_CHANNELS = [
   'app:refreshQr',
   'app:mintAndroidPairQr',
   'app:focusWindow',
-  'app:getLocalSecret',
+  'app:apiRequest',
+  'app:pushFiles',
+  'app:socketConnect',
+  'app:socketDisconnect',
   'app:openFile',
   'app:previewFile',
   'app:openDownloadFolder',
@@ -45,6 +48,7 @@ const EXPECTED_SEND_CHANNELS = [
   'error:fatal',
   'file:received',
   'notification:open-approval',
+  'server:event',
 ] as const;
 
 describe('Electron IPC Security', () => {

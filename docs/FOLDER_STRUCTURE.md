@@ -20,13 +20,14 @@ droplan/
 │   │   │   │   └── requireAndroidBearer.ts ← HTTPS Bearer token validation (`401` on HTTP creds)
 │   │   │   ├── security/
 │   │   │   │   ├── csp.ts         ← startup SHA-256 hash CSP builder
-│   │   │   │   ├── localAccess.ts ← timing-safe secret, Host allowlist, Origin/CORS & HTTPS guards
+│   │   │   │   ├── localAccess.ts ← timing-safe secret, Host allowlist, zero-CORS/Origin & HTTPS guards
+│   │   │   │   ├── pushGrants.ts  ← single-use opaque pg_... path grants for POST /api/push
 │   │   │   │   ├── tlsCert.ts     ← ECDSA P-256 cert/key persistence & SPKI pin computation (`0o600`)
 │   │   │   │   └── x509Lib.ts     ← bundled `@peculiar/x509` + `reflect-metadata` entry
 │   │   │   ├── routes/
 │   │   │   │   ├── upload.ts      ← POST /api/upload & /api/upload/chunk (bounds, statfs, quarantine)
 │   │   │   │   ├── files.ts       ← GET /api/files, /:id/location, /:id/download, DELETE
-│   │   │   │   ├── push.ts        ← POST /api/push, GET /api/push/:token, pending/cancel
+│   │   │   │   ├── push.ts        ← POST /api/admin/push-grants, POST /api/push (grantIds/fileIds only), GET /api/push/:token, pending/cancel
 │   │   │   │   ├── messages.ts    ← GET/POST/DELETE /api/messages (Mac ↔ phone text/clipboard)
 │   │   │   │   └── info.ts        ← GET /api/info
 │   │   │   ├── store/
@@ -58,7 +59,7 @@ droplan/
 │   │   │   ├── utils/
 │   │   │   │   ├── connectionNotifier.ts   ← 4s disconnect grace timer & connect/disconnect toast deduplication
 │   │   │   │   ├── fileActions.ts          ← shared Trash delete, reveal & Finder actions
-│   │   │   │   ├── localAuth.ts            ← IPC app:getLocalSecret fetcher + X-DropLAN-Token localFetch wrapper
+│   │   │   │   ├── ipcTransport.ts         ← renderer IPC HTTP proxy & Socket.IO event bridge (Zero-CORS)
 │   │   │   │   ├── targetResolver.ts       ← shared device target resolution (0/1/many)
 │   │   │   │   ├── time.ts                 ← relative timestamps, ETA & day separators
 │   │   │   │   └── url.ts                  ← safe http/https URL detection for text rows
@@ -99,11 +100,13 @@ droplan/
 │   │   ├── afterPack.mjs          ← electron-builder hook flipping 6 production Electron fuses (staged on macOS)
 │   │   └── src/
 │   │       ├── main.ts            ← lifecycle, IPC handlers, app://droplan protocol, fetchSessionCode, QR gen
-│   │       ├── hardening.ts       ← CSP builder, navigation/redirect allowlist & app:// asset resolver
+│   │       ├── mainTransport.ts   ← Zero-CORS main-process HTTP proxy (app:apiRequest, app:pushFiles) & Socket.IO relay
+│   │       ├── pathGrants.ts      ← single-use opaque mp_... path grants for picked/dropped Mac files
+│   │       ├── hardening.ts       ← CSP builder (connect-src 'self'), navigation/redirect allowlist & app:// asset resolver
 │   │       ├── fileIpc.ts         ← fileId lookup + main-process realpath/lstat & dangerous-open guard
 │   │       ├── preload.ts         ← contextBridge: exposes window.electron to renderer (esbuild-bundled)
 │   │       ├── settingsSync.ts    ← syncs persisted settings.json (PIN length, approval, folder) on dev/restart
-│   │       ├── security.ts        ← IPC channel allowlists & app:getLocalSecret frame guard
+│   │       ├── security.ts        ← IPC channel allowlists & main-frame caller authorization guard
 │   │       ├── externalUrl.ts     ← URL scheme validation & http confirmation dialog
 │   │       └── audit.ts           ← live runtime WebPreferences, guard & Electron fuse audit helpers
 │   │   └── package.json           ← build: tsc + esbuild bundle preload.js for sandbox: true

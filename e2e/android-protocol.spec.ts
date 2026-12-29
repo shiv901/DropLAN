@@ -396,10 +396,20 @@ test.describe('Android Pinned HTTPS & Pairing Protocol E2E', () => {
       });
       const pushFile = join(pushSrcDir, 'from-mac-note.txt');
       writeFileSync(pushFile, 'mac-to-android-tls-payload', 'utf8');
+      const grantRes = await fetch(`${baseUrl}/api/admin/push-grants`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
+        body: JSON.stringify({ filePaths: [pushFile] }),
+      });
+      expect(grantRes.status).toBe(200);
+      const { grants } = (await grantRes.json()) as { grants: Array<{ grantId: string }> };
       const pushRes = await fetch(`${baseUrl}/api/push`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
-        body: JSON.stringify({ filePaths: [pushFile], targetDeviceId: handover.deviceId }),
+        body: JSON.stringify({
+          grantIds: grants.map((g) => g.grantId),
+          targetDeviceId: handover.deviceId,
+        }),
       });
       expect(pushRes.status).toBe(200);
 

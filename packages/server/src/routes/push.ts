@@ -9,6 +9,7 @@ import {
 } from '../security/localAccess.js';
 import { getAuthenticatedRequestDeviceId } from '../middleware/requireAndroidBearer.js';
 import { getDevice, getDeviceSockets, listDevices } from '../store/deviceStore.js';
+import { getFile } from '../store/fileStore.js';
 import {
   createPushOffer,
   getPushOffer,
@@ -19,6 +20,9 @@ import {
   toPushSummary,
   type PushOffer,
 } from '../store/pushStore.js';
+import { UPLOAD_DIR } from './upload.js';
+import { resolveContainedRegularFile } from '../utils/pathContainment.js';
+import { consumeServerPushGrant, issueServerPushGrants } from '../security/pushGrants.js';
 import { streamFileWithRange } from '../utils/streamFile.js';
 import { RENDERER_ROOM, emitToRooms, emitToSocketId } from '../utils/socketRooms.js';
 import { logger } from '../logger.js';
@@ -46,35 +50,92 @@ export function createPushRouter(io: SocketIOServer, options?: { now?: () => num
   const router = Router();
   const nowFn = options?.now ?? (() => Date.now());
 
-  router.post('/push', (req: Request, res: Response) => {
+  router.post('/admin/push-grants', (req: Request, res: Response) => {
     if (!requireLocalAdmin(req, res)) {
       return;
     }
 
-    const { filePaths, targetDeviceId } = (req.body ?? {}) as {
-      filePaths?: unknown;
-      targetDeviceId?: string;
-    };
-
+    const { filePaths } = (req.body ?? {}) as { filePaths?: unknown };
     if (!Array.isArray(filePaths) || filePaths.length === 0) {
       res.status(400).json({ error: 'filePaths must be a non-empty array' });
       return;
     }
 
-    const target = targetDeviceId && targetDeviceId !== 'all' ? targetDeviceId : 'all';
+    try {
+      const grants = issueServerPushGrants(filePaths, nowFn());
+      res.json({ grants });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message || 'Invalid file path' });
+    }
+  });
+
+  router.post('/push', (req: Request, res: Response) => {
+    if (!requireLocalAdmin(req, res)) {
+      return;
+    }
+
+    const body = (req.body ?? {}) as {
+      filePaths?: unknown;
+      grantIds?: unknown;
+      fileIds?: unknown;
+      targetDeviceId?: string;
+    };
+
+    if ('filePaths' in body && body.filePaths !== undefined) {
+      res.status(400).json({ error: 'Raw filePaths are disabled; use grantIds or fileIds' });
+      return;
+    }
+
+    const grantIds = Array.isArray(body.grantIds) ? body.grantIds : [];
+    const fileIds = Array.isArray(body.fileIds) ? body.fileIds : [];
+    if (grantIds.length === 0 && fileIds.length === 0) {
+      res.status(400).json({ error: 'grantIds or fileIds must be a non-empty array' });
+      return;
+    }
+
+    const target =
+      body.targetDeviceId && body.targetDeviceId !== 'all' ? body.targetDeviceId : 'all';
     if (target !== 'all' && !getDevice(target)) {
       res.status(404).json({ error: 'Target device is not connected' });
       return;
     }
 
-    const created: PushOffer[] = [];
-    for (const rawPath of filePaths) {
-      if (typeof rawPath !== 'string' || !rawPath) {
-        res.status(400).json({ error: 'Each filePath must be a non-empty string' });
+    const resolvedPaths: string[] = [];
+    for (const rawGrant of grantIds) {
+      if (typeof rawGrant !== 'string' || !rawGrant) {
+        res.status(400).json({ error: 'Each grantId must be a non-empty string' });
         return;
       }
       try {
-        created.push(createPushOffer({ filePath: rawPath, targetDeviceId: target }));
+        resolvedPaths.push(consumeServerPushGrant(rawGrant, nowFn()));
+      } catch (err) {
+        res.status(400).json({ error: (err as Error).message || 'Invalid or expired push grant' });
+        return;
+      }
+    }
+
+    for (const rawFileId of fileIds) {
+      if (typeof rawFileId !== 'string' || !rawFileId) {
+        res.status(400).json({ error: 'Each fileId must be a non-empty string' });
+        return;
+      }
+      const file = getFile(rawFileId);
+      if (!file) {
+        res.status(404).json({ error: 'File not found' });
+        return;
+      }
+      const contained = resolveContainedRegularFile(UPLOAD_DIR, file.diskPath);
+      if (!contained.ok) {
+        res.status(400).json({ error: 'File is not available on disk' });
+        return;
+      }
+      resolvedPaths.push(contained.realPath);
+    }
+
+    const created: PushOffer[] = [];
+    for (const filePath of resolvedPaths) {
+      try {
+        created.push(createPushOffer({ filePath, targetDeviceId: target }));
       } catch (err) {
         for (const rollback of created) revokePushOffer(rollback.token);
         res.status(400).json({ error: (err as Error).message || 'Invalid file path' });

@@ -228,8 +228,9 @@ export function normalizeDevOrigin(rawUrl: string | undefined): string | undefin
 }
 
 /**
- * Evaluate request Origin against Host and known Electron renderer origins.
- * Never returns `*`; same-origin phones get `corsOrigin: null`; loopback `null`/`file://` get `'null'`.
+ * Evaluate request Origin strictly against Host (Zero-CORS policy).
+ * Cross-origin browser requests (including app://droplan, file://, null, and localhost Vite)
+ * are always rejected because Electron proxies renderer HTTP/Socket.IO over main-process IPC.
  */
 export function validateOrigin(input: OriginValidationInput): OriginValidationResult {
   const hostResult = validateHostHeader(input.hostHeader, {
@@ -263,8 +264,6 @@ export function validateOrigin(input: OriginValidationInput): OriginValidationRe
     };
   }
 
-  const loopback = isLocalhost(input.remoteIp);
-
   let parsedOrigin: URL;
   try {
     parsedOrigin = new URL(input.origin);
@@ -277,18 +276,11 @@ export function validateOrigin(input: OriginValidationInput): OriginValidationRe
     };
   }
 
-  const canonicalProtocol = parsedOrigin.protocol.toLowerCase();
-  const isHttp = canonicalProtocol === 'http:';
-  const isAppOrigin = canonicalProtocol === 'app:';
-  const validPath = isAppOrigin
-    ? parsedOrigin.pathname === '' || parsedOrigin.pathname === '/'
-    : parsedOrigin.pathname === '/';
-
   if (
-    (!isHttp && !isAppOrigin) ||
+    parsedOrigin.protocol.toLowerCase() !== 'http:' ||
     parsedOrigin.username !== '' ||
     parsedOrigin.password !== '' ||
-    !validPath ||
+    parsedOrigin.pathname !== '/' ||
     parsedOrigin.search !== '' ||
     parsedOrigin.hash !== ''
   ) {
@@ -300,42 +292,13 @@ export function validateOrigin(input: OriginValidationInput): OriginValidationRe
     };
   }
 
-  const canonicalOrigin = `${canonicalProtocol}//${parsedOrigin.host}`.toLowerCase();
+  const canonicalOrigin = `http://${parsedOrigin.host}`.toLowerCase();
   if (input.origin.toLowerCase() !== canonicalOrigin) {
     return {
       allowedForNonGet: false,
       corsOrigin: null,
       isSameOrigin: false,
       isRendererOrigin: false,
-    };
-  }
-
-  // Packaged / custom-protocol Electron renderer origin (`app://droplan`) — strictly loopback-only
-  if (isAppOrigin) {
-    if (loopback && canonicalOrigin === 'app://droplan') {
-      return {
-        allowedForNonGet: true,
-        corsOrigin: 'app://droplan',
-        isSameOrigin: false,
-        isRendererOrigin: true,
-      };
-    }
-    return {
-      allowedForNonGet: false,
-      corsOrigin: null,
-      isSameOrigin: false,
-      isRendererOrigin: false,
-    };
-  }
-
-  // Known Vite dev server origin on loopback
-  const allowedDevOrigin = normalizeDevOrigin(input.devOrigin);
-  if (loopback && allowedDevOrigin && canonicalOrigin === allowedDevOrigin) {
-    return {
-      allowedForNonGet: true,
-      corsOrigin: parsedOrigin.origin,
-      isSameOrigin: false,
-      isRendererOrigin: true,
     };
   }
 

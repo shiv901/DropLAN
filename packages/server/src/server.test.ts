@@ -1019,16 +1019,16 @@ describe('Server Auth, QR Auto-Login & Browser UI', () => {
     expect(foreignPostPush.status).toBe(403);
     expect(foreignPostPush.headers['access-control-allow-origin']).toBeUndefined();
 
-    // 3. Packaged renderer Origin: app://droplan over loopback gets ACAO: app://droplan; null, file://, and remote app:// rejected
+    // 3. Zero-CORS: app://droplan, null, file://, and remote origins are all rejected without CORS headers
     const loopbackAppOrigin = await callApp(app, {
       method: 'OPTIONS',
       url: '/api/files',
       remoteIp: '127.0.0.1',
       headers: { host: '127.0.0.1:3000', origin: 'app://droplan' },
     });
-    expect(loopbackAppOrigin.status).toBe(204);
-    expect(loopbackAppOrigin.headers['access-control-allow-origin']).toBe('app://droplan');
-    expect(loopbackAppOrigin.headers['vary']).toBe('Origin');
+    expect(loopbackAppOrigin.status).toBe(403);
+    expect(loopbackAppOrigin.headers['access-control-allow-origin']).toBeUndefined();
+    expect(loopbackAppOrigin.headers['vary']).toBeUndefined();
 
     const loopbackNullOrigin = await callApp(app, {
       method: 'OPTIONS',
@@ -1101,8 +1101,14 @@ describe('Server Auth, QR Auto-Login & Browser UI', () => {
       { method: 'DELETE', url: '/api/files/nonexistent', okStatuses: [404] },
       {
         method: 'POST',
-        url: '/api/push',
+        url: '/api/admin/push-grants',
         body: JSON.stringify({ filePaths: [] }),
+        okStatuses: [400],
+      },
+      {
+        method: 'POST',
+        url: '/api/push',
+        body: JSON.stringify({ grantIds: [] }),
         okStatuses: [400],
       },
       { method: 'GET', url: '/api/pushes', okStatuses: [200] },

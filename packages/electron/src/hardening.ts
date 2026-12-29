@@ -30,10 +30,10 @@ export interface RendererCspOptions {
 
 /**
  * Build the strict Content-Security-Policy header enforced on the Electron renderer.
+ * Zero-CORS: direct renderer HTTP/WebSocket connections to the Express server are forbidden.
  */
 export function buildRendererCsp(opts: RendererCspOptions): string {
-  const port = Number.isInteger(opts.serverPort) && opts.serverPort > 0 ? opts.serverPort : 3000;
-  const connectSources = ["'self'", `http://127.0.0.1:${port}`, `ws://127.0.0.1:${port}`];
+  const connectSources = ["'self'"];
 
   let validDevOrigin = false;
   if (opts.devOrigin) {

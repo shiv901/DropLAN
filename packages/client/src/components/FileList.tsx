@@ -7,8 +7,7 @@
  */
 
 import { useEffect, useState, useCallback, useMemo, useRef, type JSX } from 'react';
-import type { Socket } from 'socket.io-client';
-import type { ReceivedFile } from '@droplan/types';
+import type { PushSourceRef, ReceivedFile } from '@droplan/types';
 import {
   CheckSquare,
   Download,
@@ -21,7 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { FileTypeIcon } from './FileTypeIcon';
-import { localFetch } from '../utils/localAuth';
+import { ipcFetch, type RendererSocket } from '../utils/ipcTransport';
 
 const THUMB_EXTS = new Set([
   'png',
@@ -181,16 +180,16 @@ const isElectron = typeof window !== 'undefined' && !!window.electron;
 
 interface Props {
   serverPort: number;
-  socket: Socket | null;
+  socket: RendererSocket | null;
   disabled?: boolean;
   canSendToPhone?: boolean;
   enableMultiSelect?: boolean;
   /** Called when user clicks Open Folder — fires app:openDownloadFolder IPC */
   onOpenFolder?: () => void;
   /** Called when user clicks Send to Phone on a file row */
-  onSendToPhone?: (diskPath: string) => void;
+  onSendToPhone?: (item: PushSourceRef) => void;
   /** Called when sending multiple selected files to phone */
-  onSendManyToPhone?: (diskPaths: string[]) => void;
+  onSendManyToPhone?: (items: PushSourceRef[]) => void;
   /** Called with batch/single delete summary */
   onDeleteResult?: (summary: {
     total: number;
@@ -282,7 +281,7 @@ export function FileList({
 
   const fetchFiles = useCallback(async () => {
     try {
-      const res = await localFetch(`${baseUrl}/api/files`);
+      const res = await ipcFetch('/api/files');
       const data = (await res.json()) as { files: ReceivedFile[] };
       setFiles(data.files ?? []);
     } catch {
@@ -290,7 +289,7 @@ export function FileList({
     } finally {
       setLoading(false);
     }
-  }, [baseUrl]);
+  }, []);
 
   // Polling fallback
   useEffect(() => {
@@ -353,7 +352,7 @@ export function FileList({
       }
     }
     const qs = useTrashIpc ? '?registryOnly=1' : '';
-    const res = await localFetch(`${baseUrl}/api/files/${target.id}${qs}`, { method: 'DELETE' });
+    const res = await ipcFetch(`/api/files/${target.id}${qs}`, { method: 'DELETE' });
     if (!res.ok) {
       const body = (await res.json().catch(() => ({}))) as { error?: string };
       return { ok: false, error: body.error ?? `HTTP ${res.status}` };
@@ -364,9 +363,9 @@ export function FileList({
   const openContextMenu = async (file: ReceivedFile) => {
     if (!isElectron || disabled || !file.diskPath) return;
     const isBatchMenu = enableMultiSelect && selectedIds.has(file.id) && selectedIds.size > 1;
-    const selectedPaths = selectedFiles
-      .map((f) => f.diskPath)
-      .filter((p): p is string => Boolean(p));
+    const selectedItems: PushSourceRef[] = selectedFiles
+      .filter((f) => Boolean(f.diskPath))
+      .map((f) => ({ fileId: f.id, name: f.name, size: f.size }));
 
     const action = await window.electron?.invoke('app:showFileContextMenu', {
       fileId: file.id,
@@ -375,10 +374,10 @@ export function FileList({
       selectedCount: isBatchMenu ? selectedFiles.length : 1,
     });
     if (action === 'send') {
-      if (isBatchMenu && onSendManyToPhone && selectedPaths.length > 0) {
-        onSendManyToPhone(selectedPaths);
+      if (isBatchMenu && onSendManyToPhone && selectedItems.length > 0) {
+        onSendManyToPhone(selectedItems);
       } else if (onSendToPhone && file.diskPath) {
-        onSendToPhone(file.diskPath);
+        onSendToPhone({ fileId: file.id, name: file.name, size: file.size });
       }
     } else if (action === 'delete') {
       if (isBatchMenu) setConfirmBatchDelete(true);
@@ -676,7 +675,9 @@ export function FileList({
                         className="file-action-btn file-action-send"
                         disabled={!canSendToPhone}
                         onClick={() => {
-                          if (file.diskPath) onSendToPhone(file.diskPath);
+                          if (file.diskPath) {
+                            onSendToPhone({ fileId: file.id, name: file.name, size: file.size });
+                          }
                         }}
                         title={
                           canSendToPhone ? 'Send to connected phone' : 'Connect a phone to send'
@@ -768,10 +769,10 @@ export function FileList({
                       !canSendToPhone || selectedFiles.every((f) => !f.diskPath) || deletingBatch
                     }
                     onClick={() => {
-                      const paths = selectedFiles
-                        .map((f) => f.diskPath)
-                        .filter((p): p is string => Boolean(p));
-                      if (paths.length > 0) onSendManyToPhone(paths);
+                      const items: PushSourceRef[] = selectedFiles
+                        .filter((f) => Boolean(f.diskPath))
+                        .map((f) => ({ fileId: f.id, name: f.name, size: f.size }));
+                      if (items.length > 0) onSendManyToPhone(items);
                     }}
                     title={
                       canSendToPhone ? 'Send selected files to phone' : 'Connect a phone first'

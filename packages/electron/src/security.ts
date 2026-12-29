@@ -17,7 +17,10 @@ const ALLOWED_INVOKE_CHANNELS: Set<keyof IpcInvokeChannels> = new Set([
   'app:refreshQr',
   'app:mintAndroidPairQr',
   'app:focusWindow',
-  'app:getLocalSecret',
+  'app:apiRequest',
+  'app:pushFiles',
+  'app:socketConnect',
+  'app:socketDisconnect',
   'app:openFile',
   'app:previewFile',
   'app:openDownloadFolder',
@@ -50,6 +53,7 @@ const ALLOWED_SEND_CHANNELS: Set<keyof IpcSendChannels> = new Set([
   'error:fatal',
   'file:received',
   'notification:open-approval',
+  'server:event',
 ]);
 
 /**

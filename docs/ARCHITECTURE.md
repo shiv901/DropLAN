@@ -45,11 +45,13 @@ droplan/                          ← npm workspace root
 │   │       │   ├── FileList.tsx  ← received files list
 │   │       │   └── StatusBar.tsx ← connection status
 │   │       └── index.css         ← all styles (vanilla CSS)
-│   ├── electron/                 ← Electron 45 main process, hardening & bundled preload
+│   ├── electron/                 ← Electron 45 main process, Zero-CORS transport & bundled preload
 │   │   └── src/
 │   │       ├── main.ts           ← lifecycle, IPC handlers, app://droplan protocol, QR gen
-│   │       ├── hardening.ts      ← CSP builder, navigation allowlist & app://droplan asset resolver
-│   │       ├── security.ts       ← IPC channel allowlists & app:getLocalSecret frame guard
+│   │       ├── mainTransport.ts  ← Zero-CORS HTTP proxy & renderer Socket.IO relay in main
+│   │       ├── pathGrants.ts     ← opaque single-use main-process file grants (mp_...)
+│   │       ├── hardening.ts      ← CSP builder (connect-src 'self'), navigation allowlist & app://droplan resolver
+│   │       ├── security.ts       ← IPC channel allowlists & main-window main-frame caller guard
 │   │       ├── audit.ts          ← live WebPreferences, guard & Electron fuse evaluation
 │   │       └── preload.ts        ← contextBridge surface (bundled with security.ts for sandbox)
 │   └── types/                    ← shared TypeScript contracts

@@ -173,7 +173,7 @@ test.describe('Security Batch 4 E2E (F-07 Electron 45 & Runtime Hardening)', () 
       expect(permDenied.notifPerm).toBe('denied');
       expect(permDenied.mediaDenied).toBe(true);
 
-      // 8) Server Origin policy matches Option E (rejects null / file://, accepts app://droplan + local secret)
+      // 8) Server enforces Zero-CORS (rejects null, file://, AND app://droplan cross-origin preflights/requests)
       const baseUrl = `http://127.0.0.1:${port}`;
       const nullOriginRes = await fetch(`${baseUrl}/api/shutdown`, {
         method: 'POST',
@@ -194,8 +194,28 @@ test.describe('Security Batch 4 E2E (F-07 Electron 45 & Runtime Hardening)', () 
           'Access-Control-Request-Method': 'GET',
         },
       });
-      expect(appPreflightRes.status).toBe(204);
-      expect(appPreflightRes.headers.get('access-control-allow-origin')).toBe('app://droplan');
+      expect(appPreflightRes.status).toBe(403);
+      expect(appPreflightRes.headers.get('access-control-allow-origin')).toBeNull();
+
+      // 9) Raw filePaths on /api/push are rejected cleanly; app:apiRequest & app:getLocalSecret boundaries hold
+      const rawPushRes = await fetch(`${baseUrl}/api/push`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
+        body: JSON.stringify({ filePaths: ['/etc/hosts'], targetDeviceId: 'all' }),
+      });
+      expect(rawPushRes.status).toBe(400);
+
+      const blockedSecretCall = await win.evaluate(async () => {
+        try {
+          await (
+            window as unknown as { electron: { invoke: (ch: string) => Promise<unknown> } }
+          ).electron.invoke('app:getLocalSecret');
+          return 'leaked';
+        } catch (err) {
+          return err instanceof Error ? err.message : 'rejected';
+        }
+      });
+      expect(blockedSecretCall).toMatch(/not allowed/i);
     } finally {
       await closeElectronApp(electronApp);
       removeDirWithRetry(userDataDir);

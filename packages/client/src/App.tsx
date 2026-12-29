@@ -34,7 +34,7 @@ export default function App(): JSX.Element {
       {/* Shared modals — preserved live across V1/V2 switches */}
       <SendToPhoneModal
         open={controller.pickerPaths !== null}
-        filePaths={controller.pickerPaths ?? []}
+        items={controller.pickerPaths ?? []}
         devices={controller.devices}
         sending={controller.pushSending}
         onSelectTarget={(targetId) => {

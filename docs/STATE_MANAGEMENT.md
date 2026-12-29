@@ -124,8 +124,11 @@ All V2 phone state lives in memory for the lifetime of the browser tab (closing 
 'app:getServerInfo'       → ServerInfo
 'app:refreshQr'           → ServerInfo (mints fresh single-use ?q= token via POST /api/admin/qr)
 'app:mintAndroidPairQr'   → AndroidPairQrInfo (mints 90s single-use droplan://pair QR + SPKI pin)
-'app:focusWindow'        → void       (restores and focuses mainWindow)
-'app:getLocalSecret'     → string   (per-launch loopback auth token; strictly main window main frame only)
+'app:focusWindow'         → void       (restores and focuses mainWindow)
+'app:apiRequest'          → RendererApiResponse (main-process HTTP proxy w/ path allowlist; mainWindow mainFrame only)
+'app:pushFiles'           → RendererPushResponse (consumes mp_ grants & validates fileIds in main → /api/admin/push-grants + /api/push)
+'app:socketConnect'       → { connected: boolean } (starts/connects main-process renderer Socket.IO bridge)
+'app:socketDisconnect'    → void       (disconnects main-process renderer Socket.IO bridge)
 'app:openFile'           → { ok: boolean; cancelled?: boolean; error?: string } (by fileId; prompts on dangerous types)
 'app:previewFile'        → { ok: boolean; error?: string } (by fileId; macOS Quick Look without prompt)
 'app:showItemInFolder'   → { ok: boolean; error?: string } (by fileId; highlights validated realPath in Finder)
@@ -136,8 +139,8 @@ All V2 phone state lives in memory for the lifetime of the browser tab (closing 
 'app:quit'               → void
 'app:getVersion'         → string
 'app:openDevTools'       → void
-'app:selectFiles'        → string[] (native multi-file picker for Send to Phone)
-'app:validateDropPaths'  → { validPaths: string[]; rejectedNames: string[] } (exempt: explicit user drops validated regular)
+'app:selectFiles'         → PickedFileGrant[] (native multi-file picker issuing single-use mp_ path grants)
+'app:validateDropPaths'   → { validFiles: PickedFileGrant[]; rejectedNames: string[] } (validates regular OS drops & issues mp_ grants)
 'app:getFileThumbnail'   → string | null  (by fileId; 72x72 cached media thumbnail)
 'app:showFileContextMenu'→ 'send' | 'delete' | null (by fileId; single or batch native menu)
 'app:trashFile'          → { ok: boolean; error?: string } (by fileId; moves validated realPath to macOS Trash)
@@ -154,6 +157,7 @@ All V2 phone state lives in memory for the lifetime of the browser tab (closing 
 'transfer:progress'    → TransferProgressMessage
 'transfer:complete'    → TransferCompleteMessage
 'error:fatal'          → ErrorMessage
+'server:event'         → RendererSocketEvent (relays allowlisted Socket.IO events + socket:connect/disconnect from main)
 ```
 
 ### `ServerInfo` shape

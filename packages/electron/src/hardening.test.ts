@@ -21,7 +21,9 @@ describe('Electron runtime hardening helpers', () => {
       expect(csp).not.toContain("'unsafe-eval'");
       expect(csp).toContain("img-src 'self' data: blob:");
       expect(csp).toContain("font-src 'self' data:");
-      expect(csp).toContain("connect-src 'self' http://127.0.0.1:3456 ws://127.0.0.1:3456");
+      expect(csp).toContain("connect-src 'self';");
+      expect(csp).not.toContain('127.0.0.1');
+      expect(csp).not.toContain('ws://');
       expect(csp).toContain("object-src 'none'");
       expect(csp).toContain("base-uri 'none'");
       expect(csp).toContain("form-action 'none'");
@@ -35,9 +37,8 @@ describe('Electron runtime hardening helpers', () => {
       });
       expect(csp).toContain("script-src 'self' 'unsafe-inline'");
       expect(csp).toContain("style-src 'self' 'unsafe-inline'");
-      expect(csp).toContain(
-        "connect-src 'self' http://127.0.0.1:3000 ws://127.0.0.1:3000 http://127.0.0.1:5173 ws://127.0.0.1:5173"
-      );
+      expect(csp).toContain("connect-src 'self' http://127.0.0.1:5173 ws://127.0.0.1:5173;");
+      expect(csp).not.toContain('127.0.0.1:3000');
 
       const invalid = buildRendererCsp({
         serverPort: 3000,

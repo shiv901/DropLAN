@@ -1,20 +1,15 @@
 import { useEffect, type JSX } from 'react';
 import { ArrowRight, Laptop, Radio, Smartphone, Tablet, X } from 'lucide-react';
-import type { ConnectedDevice } from '@droplan/types';
+import type { ConnectedDevice, PushSourceRef } from '@droplan/types';
 import { formatDeviceLabel } from '../utils/targetResolver';
 
 interface Props {
   open: boolean;
-  filePaths: string[];
+  items: PushSourceRef[];
   devices: ConnectedDevice[];
   sending: boolean;
   onSelectTarget: (targetDeviceId: string) => void;
   onClose: () => void;
-}
-
-function fileBasename(p: string): string {
-  const parts = p.split(/[/\\]/);
-  return parts[parts.length - 1] ?? p;
 }
 
 function DeviceIcon({ name }: { name: string }): JSX.Element {
@@ -28,7 +23,7 @@ function DeviceIcon({ name }: { name: string }): JSX.Element {
  */
 export function SendToPhoneModal({
   open,
-  filePaths,
+  items,
   devices,
   sending,
   onSelectTarget,
@@ -45,10 +40,7 @@ export function SendToPhoneModal({
 
   if (!open) return null;
 
-  const summary =
-    filePaths.length === 1
-      ? fileBasename(filePaths[0] ?? '')
-      : `${filePaths.length} files selected`;
+  const summary = items.length === 1 ? (items[0]?.name ?? '') : `${items.length} files selected`;
 
   return (
     <div

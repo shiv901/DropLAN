@@ -5,6 +5,56 @@
 
 import type { AppSettings } from './settings';
 
+export interface PickedFileGrant {
+  grantId: string;
+  name: string;
+  size?: number;
+}
+
+export interface PushSourceRef {
+  grantId?: string;
+  fileId?: string;
+  name: string;
+  size?: number;
+}
+
+export interface RendererApiRequest {
+  method: 'GET' | 'POST' | 'DELETE';
+  path: string;
+  body?: unknown;
+}
+
+export interface RendererApiResponse {
+  ok: boolean;
+  status: number;
+  data: unknown;
+}
+
+export interface RendererPushRequest {
+  targetDeviceIds: string[] | 'all';
+  grantIds?: string[];
+  fileIds?: string[];
+}
+
+export interface RendererPushResponse {
+  ok: boolean;
+  pushes?: Array<{
+    token: string;
+    name: string;
+    size: number;
+    targetDeviceId: string;
+    createdAt: string;
+    expiresAt: string;
+    downloadUrl: string;
+  }>;
+  error?: string;
+}
+
+export interface RendererSocketEvent {
+  event: string;
+  payload?: unknown;
+}
+
 /**
  * Server status - sent from main process when server starts
  */
@@ -30,8 +80,14 @@ export interface IpcInvokeChannels {
   'app:mintAndroidPairQr': void;
   /** Restore and focus the main desktop window */
   'app:focusWindow': void;
-  /** Retrieve per-launch local API/socket secret (strictly restricted to main window main frame) */
-  'app:getLocalSecret': void;
+  /** Proxy an authenticated loopback HTTP API request through the Electron main process (Zero-CORS) */
+  'app:apiRequest': RendererApiRequest;
+  /** Push granted picked/dropped files or received file IDs through Electron main (no raw paths in renderer) */
+  'app:pushFiles': RendererPushRequest;
+  /** Start/ensure the main-process renderer Socket.IO connection */
+  'app:socketConnect': void;
+  /** Disconnect the main-process renderer Socket.IO connection */
+  'app:socketDisconnect': void;
   /** Open a received file from the download folder by file ID (prompts if dangerous executable/script type) */
   'app:openFile': string;
   /** Preview a received file from the download folder by file ID via macOS Quick Look (no execution prompt) */
@@ -89,6 +145,7 @@ export interface IpcSendChannels {
   'error:fatal': ErrorMessage;
   'file:received': ReceivedFile;
   'notification:open-approval': { requestId?: string };
+  'server:event': RendererSocketEvent;
 }
 
 /**

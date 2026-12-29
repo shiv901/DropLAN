@@ -321,7 +321,8 @@ export function V1DesktopApp({ controller }: Props): JSX.Element {
                   disabled={isStopped}
                   canSendToPhone={connectedDevices > 0}
                   onOpenFolder={() => void window.electron?.invoke('app:openDownloadFolder')}
-                  onSendToPhone={(diskPath) => startSendToPhone([diskPath])}
+                  onSendToPhone={(item) => startSendToPhone([item])}
+                  onSendManyToPhone={(items) => startSendToPhone(items)}
                 />
               </section>
             </>

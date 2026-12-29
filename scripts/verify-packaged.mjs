@@ -240,7 +240,7 @@ async function main() {
     const authJson = await authRes.json();
     assert(/^\d{6}$/.test(authJson?.code ?? ''), 'Expected 6-digit PIN from packaged server');
 
-    // Origin null / file:// must be rejected even with secret; app://droplan accepted
+    // Origin null / file:// / app://droplan must all be rejected (Zero-CORS)
     const nullOrigin = await fetch(`${baseUrl}/api/shutdown`, {
       method: 'POST',
       headers: { Origin: 'null', 'x-droplan-token': localSecret },
@@ -252,13 +252,12 @@ async function main() {
       headers: { Origin: 'app://droplan', 'Access-Control-Request-Method': 'GET' },
     });
     assert(
-      appPreflight.status === 204 &&
-        appPreflight.headers.get('access-control-allow-origin') === 'app://droplan',
-      'Expected app://droplan CORS preflight support'
+      appPreflight.status === 403 && appPreflight.headers.get('access-control-allow-origin') === null,
+      `Expected Zero-CORS 403 for app://droplan OPTIONS, got ${appPreflight.status}`
     );
 
     logLine(
-      `Verified packaged server (/api/health, 401/200 session-code, app://droplan renderer socket, Origin locks) on port ${port}`
+      `Verified packaged server (/api/health, 401/200 session-code, Zero-CORS main-process renderer socket, Origin locks) on port ${port}`
     );
   } finally {
     await terminateProcess(child);

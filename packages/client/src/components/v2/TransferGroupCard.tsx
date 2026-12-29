@@ -8,7 +8,7 @@ import {
   FolderOpen,
   X,
 } from 'lucide-react';
-import type { ConnectedDevice, ReceivedFile, TransferItem } from '@droplan/types';
+import type { ConnectedDevice, PushSourceRef, ReceivedFile, TransferItem } from '@droplan/types';
 import type { TransferGroupEntry } from '../../hooks/useActivityFeed';
 import { formatBytes, formatSpeed } from '../../hooks/useDropLanController';
 import { formatClockTime, formatEta } from '../../utils/time';
@@ -31,7 +31,7 @@ interface Props {
   onOpenContextMenu: (file: ReceivedFile) => void;
   onOpenFolder: () => void;
   onSendToTargets: (
-    filePaths: string[],
+    items: PushSourceRef[],
     targetDeviceIds: string[],
     sendAllIfUnattributed: boolean
   ) => void;

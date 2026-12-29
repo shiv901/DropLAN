@@ -135,9 +135,9 @@ DropLAN/
 │   ├── types/                  Shared contracts, IPC types & filename/extension safety helpers
 │   ├── server/                 Express 5 + Socket.IO 4 + Multer server & vanilla phone UIs
 │   │   └── src/
-│   │       ├── server.ts       HTTP server, Host/Origin/CORS guards & Socket.IO setup
+│   │       ├── server.ts       HTTP server, Host allowlist, Zero-CORS Origin & Socket.IO setup
 │   │       ├── session.ts      PIN, rate limiting, sessions & HMAC-signed device cookies
-│   │       ├── security/       Per-launch secret, Host allowlist & Origin validators
+│   │       ├── security/       Per-launch secret, Host allowlist, Zero-CORS Origin & push grants
 │   │       ├── middleware/     requireAuth session & local secret middleware
 │   │       ├── routes/         upload, files, push, messages, info
 │   │       ├── store/          fileStore (disk seed + fs.watch), deviceStore, pushStore, messageStore
@@ -149,14 +149,16 @@ DropLAN/
 │   │       ├── components/v1/  Frozen V1 classic layout fallback (Settings switcher)
 │   │       ├── hooks/          Shared controller & Transfers feed/grouping selectors
 │   │       ├── stores/         Zustand app, transfer & UI/toast stores
-│   │       └── utils/          fileActions, localAuth, targetResolver, time, url
-│   └── electron/               Electron 45 main process, hardening, bundled preload & packaging
+│   │       └── utils/          fileActions, ipcTransport, targetResolver, time, url
+│   └── electron/               Electron 45 main process, hardening, Zero-CORS proxy & packaging
 │       └── src/
 │           ├── main.ts         App lifecycle, server fork, IPC handlers, Settings & PowerSave
+│           ├── mainTransport.ts Zero-CORS HTTP proxy & Socket.IO bridge in main process
+│           ├── pathGrants.ts   Opaque single-use path grants for picked & dropped files
 │           ├── fileIpc.ts      fileId resolution, lstat/realpath checks & dangerous-type guard
 │           ├── externalUrl.ts  Main-process http/https URL validation & prompt
 │           ├── preload.ts      contextBridge API + getPathForFile
-│           └── security.ts     IPC allowlists & app:getLocalSecret main-frame guard
+│           └── security.ts     IPC allowlists & main-window main-frame caller guard
 ├── dist/                       Compiled build output (git-ignored)
 └── build/                      electron-builder output (.app / .dmg, git-ignored)
 ```
@@ -184,8 +186,8 @@ DropLAN/
 DropLAN is designed for **trusted local networks** (home / small office). Key protections documented in [docs/SECURITY.md](docs/SECURITY.md) & [docs/AUDIT.md](docs/AUDIT.md):
 
 - **Renderer isolation & runtime hardening (`F-07`)**: `sandbox: true` (`app.enableSandbox()` + esbuild-bundled preload), `contextIsolation: true`, `nodeIntegration: false`, custom `app://droplan` renderer origin (no `Origin: null` or `file://` exceptions), strict renderer CSP, navigation/window/permission locks, packaged DevTools lockout, 6 flipped security fuses (`afterPack.mjs`), and live runtime security evaluation in [audit.ts](packages/electron/src/audit.ts).
-- **No bare loopback trust (`F-01`)**: Local admin/renderer endpoints and `type=renderer` sockets require a per-launch 32-byte `DROPLAN_LOCAL_SECRET` verified with SHA-256 `crypto.timingSafeEqual` (fail-closed when unset), strict `Host` header allowlists (`421`), and scoped `Origin`/CORS (`403` on foreign origins, zero `*`).
-- **ID-based file IPCs & macOS quarantine (`F-06`)**: Download-folder IPCs pass `fileId` resolved via localhost `/api/files/:id/location` and re-validated (`lstatSync` + `realpathSync` containment) in main; received uploads get macOS `com.apple.quarantine` (`xattr`) and trigger a native `"This file can run code"` confirmation on **Open** (Quick Look **Preview** and **Reveal in Finder** stay prompt-free).
+- **No bare loopback trust (`F-01`) & Zero-CORS renderer transport (`Option 2`)**: Local admin/renderer endpoints require both loopback IP and a per-launch 32-byte `DROPLAN_LOCAL_SECRET` verified via SHA-256 `crypto.timingSafeEqual` (fail-closed when unset) plus strict `Host` header allowlists (`421`). Renderer HTTP calls (`app:apiRequest`) and Socket.IO (`app:socketConnect` / `server:event`) proxy strictly through Electron's main process (`mainTransport.ts`), so `DROPLAN_LOCAL_SECRET` never enters renderer JS, renderer CSP locks `connect-src 'self'`, and Express emits zero CORS headers (`403` on cross-origin requests).
+- **ID-based file IPCs, main-process path grants & macOS quarantine (`F-06`)**: Download-folder IPCs pass `fileId` resolved via localhost `/api/files/:id/location` and re-validated (`lstatSync` + `realpathSync` containment) in main; `app:selectFiles` / `app:validateDropPaths` issue opaque one-time main-process grants (`mp_...` → `app:pushFiles` → `/api/admin/push-grants` → `POST /api/push` `pg_...` / `fileIds`, rejecting raw `filePaths`). Received uploads get macOS `com.apple.quarantine` (`xattr`) and trigger a native `"This file can run code"` confirmation on **Open** (Quick Look **Preview** and **Reveal in Finder** stay prompt-free).
 - **Symlink & stream hardening (`F-06`, `F-08`)**: `seedFromDisk`/`fs.watch` ignore non-regular files/symlinks via `lstatSync`; downloads/pushes open with `O_RDONLY | O_NOFOLLOW` + `fstat`; chunk uploads validate offsets/bounds (`16 MiB` / `totalSize`), disk headroom, and quotas.
 - **Auth & device approval (`F-04`, `F-05`, `F-09`)**: New installs default to a **6-digit PIN** (live `4`/`6` rotation in Settings), single-use `90s` `?q=<token>` QR codes (`app:refreshQr`, static `?c=PIN` removed), IPv6 `/64` brute-force + global failure lockout/PIN rotation, and default-ON Mac new-device approval (`Allow`/`Deny`/`Block`, per-device `Disconnect`).
 - **Session, CSP & rate limits (`F-09`, `F-11`)**: `droplan_sess` enforces `24h` absolute / `12h` idle TTLs and a `10`-session cap (`HttpOnly; SameSite=Lax; Max-Age=86400`); all 4 phone pages enforce strict SHA-256 CSP & security headers (`nosniff`, `DENY`, `no-referrer`, `no-store`); Socket.IO caps unauthenticated sockets (`5`/src, `20` total, `10s` timeout, `100 KB`); `POST /api/messages` & uploads enforce per-device rate limits; `settings.json` writes with mode `0o600` inside `0o700` `userData`, and packaged logs suppress PINs/secrets/tokens. All untrusted strings render as text only.
@@ -208,7 +210,7 @@ DropLAN is designed for **trusted local networks** (home / small office). Key pr
 
 ### 🔜 Upcoming (see [docs/TODO.md](docs/TODO.md))
 
-- [ ] **Main-process path grants & Zero-CORS renderer transport** — close raw-path `POST /api/push` residual surface and proxy renderer traffic via IPC
+- [x] **Main-process path grants & Zero-CORS renderer transport** — closed raw-path `POST /api/push` surface (`pathGrants.ts` + `pushGrants.ts`) and proxied renderer HTTP/Socket.IO via Electron main IPC (`mainTransport.ts`) with zero `DROPLAN_LOCAL_SECRET` in renderer JS and zero CORS headers
 - [x] **Android server + Mac groundwork (Step 1)** — pinned HTTPS `:3443` listener, `droplan://pair` QR & mandatory approval, persisted SHA-256 Bearer tokens, credential separation & Settings `Forget` (native iOS is out of scope)
 - [x] **Native Kotlin Android App Core (Step 2)** — Jetpack Compose client in [`android/`](android/) (`minSdk 29`, `targetSdk 37`): CameraX `droplan://pair` QR scanner, SPKI TLS pinning (`no cleartext`), Keystore AES-GCM Bearer storage, Android 17 `ACCESS_LOCAL_NETWORK` handling, mDNS reconnect (`_droplan._tcp`), chunked upload resume/cancel, Downloads saving, and `Forget` cleanup
 - [x] **Android Connection & Transfer Reliability (Batch A)** — `connectedDevice` foreground service w/ calm status & **Disconnect** action (wake/Wi-Fi locks strictly during transfers), `ConnectivityManager` network-change reconnect, quiet `<10s` reconnect & `4s` EMA speed, offline `"Waiting for connection"` resume (`10m` cap), idempotent `upload/complete`, sticky Disconnect/Reconnect, Mac sidebar cleanup on Forget, and `4s` connect/disconnect toast grace

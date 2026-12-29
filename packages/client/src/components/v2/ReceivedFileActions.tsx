@@ -15,7 +15,7 @@ import {
   Send,
   Trash2,
 } from 'lucide-react';
-import type { ConnectedDevice, ReceivedFile } from '@droplan/types';
+import type { ConnectedDevice, PushSourceRef, ReceivedFile } from '@droplan/types';
 import { useUIStore } from '../../stores/uiStore';
 import { copyFileById } from '../../utils/fileActions';
 import { formatDeviceLabel, getSendCandidates } from '../../utils/targetResolver';
@@ -73,7 +73,7 @@ interface Props {
   onOpenFile: (fileId: string) => void;
   onShowInFinder: (fileId: string) => void;
   onSendToTargets: (
-    filePaths: string[],
+    items: PushSourceRef[],
     targetDeviceIds: string[],
     sendAllIfUnattributed: boolean
   ) => void;
@@ -306,7 +306,11 @@ export function ReceivedFileActions({
                 className="v2-row-menu-item"
                 onClick={() => {
                   setMenuOpen(false);
-                  onSendToTargets([diskPath], [singleTarget.id], false);
+                  onSendToTargets(
+                    [{ fileId: file.id, name: file.name, size: file.size }],
+                    [singleTarget.id],
+                    false
+                  );
                 }}
               >
                 <Send size={13} strokeWidth={2} aria-hidden="true" />
@@ -353,7 +357,11 @@ export function ReceivedFileActions({
                         className="v2-row-menu-item"
                         onClick={() => {
                           setMenuOpen(false);
-                          onSendToTargets([diskPath], [dev.id], false);
+                          onSendToTargets(
+                            [{ fileId: file.id, name: file.name, size: file.size }],
+                            [dev.id],
+                            false
+                          );
                         }}
                       >
                         <Send size={13} strokeWidth={2} aria-hidden="true" />
@@ -368,7 +376,7 @@ export function ReceivedFileActions({
                       onClick={() => {
                         setMenuOpen(false);
                         onSendToTargets(
-                          [diskPath],
+                          [{ fileId: file.id, name: file.name, size: file.size }],
                           candidates.map((c) => c.id),
                           isUnattributed
                         );

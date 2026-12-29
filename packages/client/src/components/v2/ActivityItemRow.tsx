@@ -1,5 +1,5 @@
 import { useRef, useState, type JSX, type MouseEvent as ReactMouseEvent } from 'react';
-import type { ActivityItem, ConnectedDevice, ReceivedFile } from '@droplan/types';
+import type { ActivityItem, ConnectedDevice, PushSourceRef, ReceivedFile } from '@droplan/types';
 import { ArrowDownLeft, ArrowUpRight, Check, Copy, ExternalLink, X } from 'lucide-react';
 import { FileTypeIcon } from '../FileTypeIcon';
 import { formatBytes, formatSpeed } from '../../hooks/useDropLanController';
@@ -20,7 +20,7 @@ interface Props {
   ) => void;
   onOpenContextMenu: (file: ReceivedFile) => void;
   onSendToTargets: (
-    filePaths: string[],
+    items: PushSourceRef[],
     targetDeviceIds: string[],
     sendAllIfUnattributed: boolean
   ) => void;

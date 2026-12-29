@@ -10,7 +10,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { ActivityItem, ConnectedDevice, ReceivedFile } from '@droplan/types';
+import type { ActivityItem, ConnectedDevice, PushSourceRef, ReceivedFile } from '@droplan/types';
 import {
   groupTransferEntries,
   resolveGroupExpanded,
@@ -42,11 +42,11 @@ interface Props {
     fileId: string,
     opts: { shiftKey?: boolean; metaKey?: boolean; fromCheckbox?: boolean }
   ) => void;
-  onOpenContextMenu: (file: ReceivedFile, selectedPaths: string[]) => void;
+  onOpenContextMenu: (file: ReceivedFile, selectedItems: PushSourceRef[]) => void;
   onOpenFolder?: () => void;
-  onSendFilePaths: (paths: string[]) => void;
+  onSendFilePaths: (items: PushSourceRef[]) => void;
   onSendToTargets?: (
-    filePaths: string[],
+    items: PushSourceRef[],
     targetDeviceIds: string[],
     sendAllIfUnattributed: boolean
   ) => void;
@@ -225,8 +225,10 @@ export function ActivityFeed({
   );
 
   const openContext = (file: ReceivedFile) => {
-    const paths = selectedFiles.map((f) => f.diskPath).filter((p): p is string => Boolean(p));
-    onOpenContextMenu(file, paths);
+    const selected: PushSourceRef[] = selectedFiles
+      .filter((f) => Boolean(f.diskPath))
+      .map((f) => ({ fileId: f.id, name: f.name, size: f.size }));
+    onOpenContextMenu(file, selected);
   };
 
   return (
@@ -299,11 +301,11 @@ export function ActivityFeed({
                     onSelectFile={onSelectFile}
                     onOpenContextMenu={openContext}
                     onOpenFolder={() => onOpenFolder?.()}
-                    onSendToTargets={(paths, targetIds, sendAll) => {
+                    onSendToTargets={(sendItems, targetIds, sendAll) => {
                       if (onSendToTargets) {
-                        onSendToTargets(paths, targetIds, sendAll);
+                        onSendToTargets(sendItems, targetIds, sendAll);
                       } else if (targetIds.length === 1 && targetIds[0]) {
-                        onSendFilePaths(paths);
+                        onSendFilePaths(sendItems);
                       }
                     }}
                     onRequestTrash={(file) => onRequestTrash?.(file)}
@@ -326,11 +328,11 @@ export function ActivityFeed({
                     }
                     onSelectFile={onSelectFile}
                     onOpenContextMenu={openContext}
-                    onSendToTargets={(paths, targetIds, sendAll) => {
+                    onSendToTargets={(sendItems, targetIds, sendAll) => {
                       if (onSendToTargets) {
-                        onSendToTargets(paths, targetIds, sendAll);
+                        onSendToTargets(sendItems, targetIds, sendAll);
                       } else {
-                        onSendFilePaths(paths);
+                        onSendFilePaths(sendItems);
                       }
                     }}
                     onRequestTrash={(file) => onRequestTrash?.(file)}
@@ -475,10 +477,10 @@ export function ActivityFeed({
                       deletingBatch
                     }
                     onClick={() => {
-                      const paths = selectedFiles
-                        .map((f) => f.diskPath)
-                        .filter((p): p is string => Boolean(p));
-                      if (paths.length > 0) onSendFilePaths(paths);
+                      const batchItems: PushSourceRef[] = selectedFiles
+                        .filter((f) => Boolean(f.diskPath))
+                        .map((f) => ({ fileId: f.id, name: f.name, size: f.size }));
+                      if (batchItems.length > 0) onSendFilePaths(batchItems);
                     }}
                     title={
                       canSendToPhone ? 'Send selected files to phone' : 'Connect a phone first'

@@ -26,7 +26,12 @@ import {
 import type { DropLanController } from '../../hooks/useDropLanController';
 import { formatMiddleTruncatedPath, openDownloadFolderSafe } from '../../utils/fileActions';
 import { formatDeviceLabel, getSendCandidates } from '../../utils/targetResolver';
-import type { ClientTransportType, ReceivedFile } from '@droplan/types';
+import type {
+  ClientTransportType,
+  PickedFileGrant,
+  PushSourceRef,
+  ReceivedFile,
+} from '@droplan/types';
 import { CollapsibleQrCard } from './CollapsibleQrCard';
 import { FeedFilters } from './FeedFilters';
 import { ActivityFeed } from './ActivityFeed';
@@ -213,21 +218,19 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
   };
 
   const handleSendToTargets = (
-    filePaths: string[],
+    sendItems: PushSourceRef[],
     targetDeviceIds: string[],
     sendAllIfUnattributed: boolean
   ) => {
-    if (filePaths.length === 0 || targetDeviceIds.length === 0) return;
+    if (sendItems.length === 0 || targetDeviceIds.length === 0) return;
     if (sendAllIfUnattributed && targetDeviceIds.length > 1) {
-      void pushFilesToTarget(filePaths, 'all');
+      void pushFilesToTarget(sendItems, 'all');
       return;
     }
-    for (const targetId of targetDeviceIds) {
-      void pushFilesToTarget(filePaths, targetId);
-    }
+    void pushFilesToTarget(sendItems, targetDeviceIds);
   };
 
-  const handleFileContextMenu = async (file: ReceivedFile, selectedPaths: string[]) => {
+  const handleFileContextMenu = async (file: ReceivedFile, selectedItems: PushSourceRef[]) => {
     if (!window.electron || !file.diskPath) return;
     const isBatch = selectionMode && selectedIds.has(file.id) && selectedIds.size > 1;
     const candidates = isBatch ? devices : getSendCandidates(devices, file.deviceId);
@@ -238,11 +241,12 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
       selectedCount: isBatch ? selectedIds.size : 1,
     });
     if (action === 'send') {
-      if (isBatch && selectedPaths.length > 0) startSendToPhone(selectedPaths);
+      const singleRef: PushSourceRef = { fileId: file.id, name: file.name, size: file.size };
+      if (isBatch && selectedItems.length > 0) startSendToPhone(selectedItems);
       else if (candidates.length === 1 && candidates[0]) {
-        void pushFilesToTarget([file.diskPath], candidates[0].id);
+        void pushFilesToTarget([singleRef], candidates[0].id);
       } else {
-        startSendToPhone([file.diskPath]);
+        startSendToPhone([singleRef]);
       }
     } else if (action === 'delete') {
       if (isBatch) {
@@ -320,13 +324,17 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
       return;
     }
 
-    let validPaths = resolvedPaths;
+    let validItems: PushSourceRef[] = [];
     let rejectedNames: string[] = [];
     if (window.electron) {
       try {
         const check = (await window.electron.invoke('app:validateDropPaths', resolvedPaths)) as
-          { validPaths?: string[]; rejectedNames?: string[] } | undefined;
-        validPaths = check?.validPaths ?? [];
+          { validFiles?: PickedFileGrant[]; rejectedNames?: string[] } | undefined;
+        validItems = (check?.validFiles ?? []).map((g) => ({
+          grantId: g.grantId,
+          name: g.name,
+          size: g.size,
+        }));
         rejectedNames = check?.rejectedNames ?? [];
       } catch (err) {
         useUIStore.getState().addToast({
@@ -347,12 +355,12 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
           : `Folders are not supported (${rejectedNames.length} skipped) — compress to .zip and share`;
       useUIStore.getState().addToast({ variant: 'warning', message: label, durationMs: 6000 });
     }
-    if (validPaths.length === 0) return;
+    if (validItems.length === 0) return;
 
     if (target.mode === 'send') {
-      void pushFilesToTarget(validPaths, target.targetDeviceId);
+      void pushFilesToTarget(validItems, target.targetDeviceId);
     } else {
-      startSendToPhone(validPaths);
+      startSendToPhone(validItems);
     }
   };
 
@@ -626,7 +634,7 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
               setSelectedIds(next.selectedIds);
               setAnchorId(next.anchorId);
             }}
-            onOpenContextMenu={(file, paths) => void handleFileContextMenu(file, paths)}
+            onOpenContextMenu={(file, selected) => void handleFileContextMenu(file, selected)}
             onOpenFolder={() => {
               void (async () => {
                 const res = await openDownloadFolderSafe();
@@ -638,7 +646,7 @@ export function V2DesktopApp({ controller }: Props): JSX.Element {
                 }
               })();
             }}
-            onSendFilePaths={(paths) => startSendToPhone(paths)}
+            onSendFilePaths={(sendItems) => startSendToPhone(sendItems)}
             onSendToTargets={handleSendToTargets}
             onRequestTrash={(file) => setSingleTrashTarget(file)}
             onDeleteSelected={async () => {

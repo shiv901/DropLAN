@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { io as connectSocket, type Socket } from 'socket.io-client';
 import type {
   AndroidPairQrInfo,
   AppSettings,
   ConnectedDevice,
   DeviceRemovedEvent,
   PendingApprovalRequest,
+  PickedFileGrant,
   PinChangedEvent,
   PushOfferSummary,
   PushProgressEvent,
+  PushSourceRef,
   PushStatusEvent,
   ReceivedFile,
   ServerInfo,
@@ -23,7 +24,12 @@ import {
   type DeviceConnectionNotifier,
 } from '../utils/connectionNotifier';
 import { deleteFilesBatch, trashAndRemoveOne, type FileDeleteTarget } from '../utils/fileActions';
-import { localFetch, refreshLocalSecret } from '../utils/localAuth';
+import {
+  createIpcSocket,
+  ipcFetch,
+  ipcPushFiles,
+  type RendererSocket,
+} from '../utils/ipcTransport';
 
 function isWindowFocused(): boolean {
   return (
@@ -125,7 +131,7 @@ export function formatBytes(bytes: number): string {
 export interface DropLanController {
   serverInfo: ServerInfo | null;
   status: 'disconnected' | 'connecting' | 'connected' | 'stopped';
-  socket: Socket | null;
+  socket: RendererSocket | null;
   devices: ConnectedDevice[];
   connectedDevices: number;
   removedDeviceIds?: string[];
@@ -141,8 +147,8 @@ export interface DropLanController {
   activeUploads: UploadProgress[];
   activePushes: OutgoingPush[];
   pushHistory: OutgoingPush[];
-  pickerPaths: string[] | null;
-  setPickerPaths: (paths: string[] | null) => void;
+  pickerPaths: PushSourceRef[] | null;
+  setPickerPaths: (items: PushSourceRef[] | null) => void;
   pushSending: boolean;
   activeTab: 'files' | 'messages';
   selectTab: (tab: 'files' | 'messages') => void;
@@ -167,8 +173,8 @@ export interface DropLanController {
   denyPendingRequest: (id: string) => Promise<void>;
   blockPendingRequest: (id: string) => Promise<void>;
   disconnectDevice: (deviceId: string) => Promise<void>;
-  pushFilesToTarget: (filePaths: string[], targetDeviceId: string) => Promise<void>;
-  startSendToPhone: (filePaths: string[]) => void;
+  pushFilesToTarget: (items: PushSourceRef[], targetDeviceId: string | string[]) => Promise<void>;
+  startSendToPhone: (items: PushSourceRef[]) => void;
   handlePickAndSend: (targetDeviceId?: string) => Promise<void>;
   cancelOrDismissPush: (push: OutgoingPush) => Promise<void>;
   cancelPushBatch: (tokens: string[]) => Promise<void>;
@@ -308,7 +314,7 @@ export function useDropLanController(): DropLanController {
   const [activeUploads, setActiveUploads] = useState<UploadProgress[]>([]);
   const [files, setFiles] = useState<ReceivedFile[]>([]);
   const [filesLoading, setFilesLoading] = useState(true);
-  const [socket, setSocket] = useState<Socket | null>(null);
+  const [socket, setSocket] = useState<RendererSocket | null>(null);
   const [devices, setDevices] = useState<ConnectedDevice[]>([]);
   const [removedDeviceIds, setRemovedDeviceIds] = useState<string[]>([]);
   const [pendingRequests, setPendingRequests] = useState<PendingApprovalRequest[]>([]);
@@ -325,7 +331,7 @@ export function useDropLanController(): DropLanController {
     },
     []
   );
-  const [pickerPaths, setPickerPaths] = useState<string[] | null>(null);
+  const [pickerPaths, setPickerPaths] = useState<PushSourceRef[] | null>(null);
   const [pushSending, setPushSending] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
   const [activeTab, setActiveTab] = useState<'files' | 'messages'>('files');
@@ -377,7 +383,6 @@ export function useDropLanController(): DropLanController {
     const maxAttempts = 30;
 
     void (async () => {
-      void refreshLocalSecret();
       try {
         const s = (await window.electron?.invoke('app:getSettings')) as AppSettings | undefined;
         if (!cancelled && (s?.uiVersion === 'v1' || s?.uiVersion === 'v2')) {
@@ -494,14 +499,13 @@ export function useDropLanController(): DropLanController {
   // Keep server's mobile UI version synced when dev server or settings updates
   useEffect(() => {
     if (!serverInfo?.port) return;
-    void localFetch(`http://127.0.0.1:${serverInfo.port}/api/admin/set-ui-version`, {
+    void ipcFetch('/api/admin/set-ui-version', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ uiVersion }),
+      body: { uiVersion },
     }).catch(() => {});
   }, [serverInfo?.port, uiVersion]);
 
-  // Socket.IO connection
+  // Main-process Socket.IO event bridge (Zero-CORS)
   useEffect(() => {
     if (!serverInfo?.port) return;
 
@@ -515,22 +519,7 @@ export function useDropLanController(): DropLanController {
     });
     connectionNotifierRef.current = connectionNotifier;
 
-    const sock = connectSocket(`http://127.0.0.1:${serverInfo.port}`, {
-      forceNew: true,
-      reconnectionAttempts: Infinity,
-      reconnectionDelayMax: 5000,
-      transports: ['websocket', 'polling'],
-      query: { type: 'renderer' },
-      auth: (cb) => {
-        void refreshLocalSecret().then((token) => {
-          if (!cancelled) cb({ token });
-        });
-      },
-    });
-    const handleReconnect = () => {
-      if (!cancelled) void refreshLocalSecret();
-    };
-    sock.io.on('reconnect', handleReconnect);
+    const sock = createIpcSocket();
 
     sock.on('upload:progress', (data: UploadProgress) => {
       const now = Date.now();
@@ -639,10 +628,11 @@ export function useDropLanController(): DropLanController {
       setFiles(nextFiles ?? []);
     });
 
-    void localFetch(`http://127.0.0.1:${serverInfo.port}/api/files`)
+    void ipcFetch('/api/files')
       .then((r) => (r.ok ? r.json() : null))
-      .then((d: { files?: ReceivedFile[] } | null) => {
-        if (d?.files) setFiles(d.files);
+      .then((d: unknown) => {
+        const typed = d as { files?: ReceivedFile[] } | null;
+        if (typed?.files) setFiles(typed.files);
       })
       .catch(() => {})
       .finally(() => setFilesLoading(false));
@@ -765,30 +755,33 @@ export function useDropLanController(): DropLanController {
       }
     );
 
-    void localFetch(`http://127.0.0.1:${serverInfo.port}/api/devices`)
+    void ipcFetch('/api/devices')
       .then((r) => (r.ok ? r.json() : null))
-      .then((d: { devices?: ConnectedDevice[] } | null) => {
-        if (!cancelled && d?.devices) {
-          connectionNotifier.seed(d.devices);
-          setDevices(d.devices);
+      .then((d: unknown) => {
+        const typed = d as { devices?: ConnectedDevice[] } | null;
+        if (!cancelled && typed?.devices) {
+          connectionNotifier.seed(typed.devices);
+          setDevices(typed.devices);
         }
       })
       .catch(() => {});
 
-    void localFetch(`http://127.0.0.1:${serverInfo.port}/api/devices/pending`)
+    void ipcFetch('/api/devices/pending')
       .then((r) => (r.ok ? r.json() : null))
-      .then((d: { pending?: PendingApprovalRequest[] } | null) => {
-        if (!cancelled && Array.isArray(d?.pending)) {
-          setPendingRequests(d.pending);
+      .then((d: unknown) => {
+        const typed = d as { pending?: PendingApprovalRequest[] } | null;
+        if (!cancelled && Array.isArray(typed?.pending)) {
+          setPendingRequests(typed.pending);
         }
       })
       .catch(() => {});
 
-    void localFetch(`http://127.0.0.1:${serverInfo.port}/api/devices/trusted`)
+    void ipcFetch('/api/devices/trusted')
       .then((r) => (r.ok ? r.json() : null))
-      .then((d: { devices?: TrustedDeviceSummary[] } | null) => {
-        if (!cancelled && Array.isArray(d?.devices)) {
-          setTrustedDevices(d.devices);
+      .then((d: unknown) => {
+        const typed = d as { devices?: TrustedDeviceSummary[] } | null;
+        if (!cancelled && Array.isArray(typed?.devices)) {
+          setTrustedDevices(typed.devices);
         }
       })
       .catch(() => {});
@@ -848,22 +841,24 @@ export function useDropLanController(): DropLanController {
       }
     });
 
-    void localFetch(`http://127.0.0.1:${serverInfo.port}/api/pushes`)
+    void ipcFetch('/api/pushes')
       .then((r) => (r.ok ? r.json() : null))
-      .then((d: { pushes?: PushOfferSummary[] } | null) => {
-        if (d?.pushes) {
-          for (const p of d.pushes) {
+      .then((d: unknown) => {
+        const typed = d as { pushes?: PushOfferSummary[] } | null;
+        if (typed?.pushes) {
+          for (const p of typed.pushes) {
             pushMetaRef.current.set(p.token, { name: p.name, status: 'waiting' });
           }
-          setPushHistory(d.pushes.map((p) => ({ ...p, status: 'waiting' })));
+          setPushHistory(typed.pushes.map((p) => ({ ...p, status: 'waiting' })));
         }
       })
       .catch(() => {});
 
-    void localFetch(`http://127.0.0.1:${serverInfo.port}/api/messages`)
+    void ipcFetch('/api/messages')
       .then((r) => (r.ok ? r.json() : null))
-      .then((d: { messages?: SharedMessage[] } | null) => {
-        if (d?.messages) setMessages(d.messages);
+      .then((d: unknown) => {
+        const typed = d as { messages?: SharedMessage[] } | null;
+        if (typed?.messages) setMessages(typed.messages);
       })
       .catch(() => {});
 
@@ -921,7 +916,6 @@ export function useDropLanController(): DropLanController {
     setSocket(sock);
     return () => {
       cancelled = true;
-      sock.io.off('reconnect', handleReconnect);
       receiveNotifier.clear();
       connectionNotifier.clear();
       if (connectionNotifierRef.current === connectionNotifier) {
@@ -935,7 +929,7 @@ export function useDropLanController(): DropLanController {
   const stopSharing = useCallback(async () => {
     if (!serverInfo?.port) return;
     try {
-      await localFetch(`http://127.0.0.1:${serverInfo.port}/api/shutdown`, { method: 'POST' });
+      await ipcFetch('/api/shutdown', { method: 'POST' });
     } catch {
       setStatus('stopped');
     }
@@ -944,10 +938,9 @@ export function useDropLanController(): DropLanController {
   const approvePendingRequest = useCallback(
     async (id: string) => {
       if (!serverInfo?.port) return;
-      const res = await localFetch(
-        `http://127.0.0.1:${serverInfo.port}/api/devices/${encodeURIComponent(id)}/approve`,
-        { method: 'POST' }
-      ).catch(() => null);
+      const res = await ipcFetch(`/api/devices/${encodeURIComponent(id)}/approve`, {
+        method: 'POST',
+      }).catch(() => null);
       setPendingRequests((prev) => prev.filter((p) => p.id !== id));
       if (res?.ok) {
         useUIStore.getState().addToast({ variant: 'success', message: 'Device approved' });
@@ -959,10 +952,9 @@ export function useDropLanController(): DropLanController {
   const denyPendingRequest = useCallback(
     async (id: string) => {
       if (!serverInfo?.port) return;
-      await localFetch(
-        `http://127.0.0.1:${serverInfo.port}/api/devices/${encodeURIComponent(id)}/deny`,
-        { method: 'POST' }
-      ).catch(() => null);
+      await ipcFetch(`/api/devices/${encodeURIComponent(id)}/deny`, {
+        method: 'POST',
+      }).catch(() => null);
       setPendingRequests((prev) => prev.filter((p) => p.id !== id));
     },
     [serverInfo?.port]
@@ -971,10 +963,9 @@ export function useDropLanController(): DropLanController {
   const blockPendingRequest = useCallback(
     async (id: string) => {
       if (!serverInfo?.port) return;
-      const res = await localFetch(
-        `http://127.0.0.1:${serverInfo.port}/api/devices/${encodeURIComponent(id)}/block`,
-        { method: 'POST' }
-      ).catch(() => null);
+      const res = await ipcFetch(`/api/devices/${encodeURIComponent(id)}/block`, {
+        method: 'POST',
+      }).catch(() => null);
       setPendingRequests((prev) => prev.filter((p) => p.id !== id));
       if (res?.ok) {
         useUIStore
@@ -989,10 +980,9 @@ export function useDropLanController(): DropLanController {
     async (deviceId: string) => {
       if (!serverInfo?.port) return;
       connectionNotifierRef.current?.markIntentionalDisconnect(deviceId, false);
-      await localFetch(
-        `http://127.0.0.1:${serverInfo.port}/api/devices/${encodeURIComponent(deviceId)}/disconnect`,
-        { method: 'POST' }
-      ).catch(() => null);
+      await ipcFetch(`/api/devices/${encodeURIComponent(deviceId)}/disconnect`, {
+        method: 'POST',
+      }).catch(() => null);
     },
     [serverInfo?.port]
   );
@@ -1000,29 +990,37 @@ export function useDropLanController(): DropLanController {
   const isStopped = status === 'stopped';
 
   const pushFilesToTarget = useCallback(
-    async (filePaths: string[], targetDeviceId: string) => {
-      if (!serverInfo?.port || filePaths.length === 0) return;
+    async (items: PushSourceRef[], targetDeviceId: string | string[]) => {
+      if (!serverInfo?.port || items.length === 0) return;
       setPushSending(true);
       const batchId = `batch-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const displayTargetId = Array.isArray(targetDeviceId)
+        ? (targetDeviceId[0] ?? 'all')
+        : targetDeviceId;
       try {
-        const res = await localFetch(`http://127.0.0.1:${serverInfo.port}/api/push`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ filePaths, targetDeviceId }),
+        const grantIds = items
+          .map((item) => item.grantId)
+          .filter((id): id is string => Boolean(id));
+        const fileIds = items.map((item) => item.fileId).filter((id): id is string => Boolean(id));
+        const data = await ipcPushFiles({
+          grantIds,
+          fileIds,
+          targetDeviceIds:
+            targetDeviceId === 'all'
+              ? 'all'
+              : Array.isArray(targetDeviceId)
+                ? targetDeviceId
+                : [targetDeviceId],
         });
-        const data = (await res.json().catch(() => ({}))) as {
-          pushes?: PushOfferSummary[];
-          error?: string;
-        };
-        if (!res.ok) {
+        if (!data.ok) {
           const msg = data.error ?? 'Failed to send file to phone';
           useUIStore.getState().addToast({ variant: 'error', message: msg });
           const nowIso = new Date().toISOString();
-          const failedEntries: OutgoingPush[] = filePaths.map((p, idx) => ({
+          const failedEntries: OutgoingPush[] = items.map((item, idx) => ({
             token: `failed-${Date.now()}-${idx}`,
-            name: p.split(/[/\\]/).pop() || p,
-            size: 0,
-            targetDeviceId,
+            name: item.name,
+            size: item.size ?? 0,
+            targetDeviceId: displayTargetId,
             createdAt: nowIso,
             expiresAt: nowIso,
             downloadUrl: '',
@@ -1058,11 +1056,11 @@ export function useDropLanController(): DropLanController {
           message: 'Failed to reach server while sending file',
         });
         const nowIso = new Date().toISOString();
-        const failedEntries: OutgoingPush[] = filePaths.map((p, idx) => ({
+        const failedEntries: OutgoingPush[] = items.map((item, idx) => ({
           token: `failed-${Date.now()}-${idx}`,
-          name: p.split(/[/\\]/).pop() || p,
-          size: 0,
-          targetDeviceId,
+          name: item.name,
+          size: item.size ?? 0,
+          targetDeviceId: displayTargetId,
           createdAt: nowIso,
           expiresAt: nowIso,
           downloadUrl: '',
@@ -1079,17 +1077,17 @@ export function useDropLanController(): DropLanController {
   );
 
   const startSendToPhone = useCallback(
-    (filePaths: string[]) => {
-      if (filePaths.length === 0) return;
+    (items: PushSourceRef[]) => {
+      if (items.length === 0) return;
       if (devices.length === 0) {
         showError('Connect a phone first to send files');
         return;
       }
       if (devices.length === 1 && devices[0]) {
-        void pushFilesToTarget(filePaths, devices[0].id);
+        void pushFilesToTarget(items, devices[0].id);
         return;
       }
-      setPickerPaths(filePaths);
+      setPickerPaths(items);
     },
     [devices, pushFilesToTarget, showError]
   );
@@ -1104,12 +1102,18 @@ export function useDropLanController(): DropLanController {
         }
         return;
       }
-      const paths = (await window.electron?.invoke('app:selectFiles')) as string[] | undefined;
-      if (paths && paths.length > 0) {
+      const grants = (await window.electron?.invoke('app:selectFiles')) as
+        PickedFileGrant[] | undefined;
+      if (grants && grants.length > 0) {
+        const items: PushSourceRef[] = grants.map((g) => ({
+          grantId: g.grantId,
+          name: g.name,
+          size: g.size,
+        }));
         if (targetDeviceId) {
-          void pushFilesToTarget(paths, targetDeviceId);
+          void pushFilesToTarget(items, targetDeviceId);
         } else {
-          startSendToPhone(paths);
+          startSendToPhone(items);
         }
       }
     },
@@ -1130,9 +1134,7 @@ export function useDropLanController(): DropLanController {
         )
       );
       if (serverInfo?.port) {
-        await localFetch(`http://127.0.0.1:${serverInfo.port}/api/push/${push.token}`, {
-          method: 'DELETE',
-        }).catch(() => {});
+        await ipcFetch(`/api/push/${push.token}`, { method: 'DELETE' }).catch(() => {});
         useUIStore.getState().addToast({
           variant: 'info',
           message: `Cancelled sending ${push.name}`,
@@ -1160,9 +1162,7 @@ export function useDropLanController(): DropLanController {
       if (serverInfo?.port) {
         await Promise.all(
           tokens.map((token) =>
-            localFetch(`http://127.0.0.1:${serverInfo.port}/api/push/${token}`, {
-              method: 'DELETE',
-            }).catch(() => {})
+            ipcFetch(`/api/push/${token}`, { method: 'DELETE' }).catch(() => {})
           )
         );
         useUIStore.getState().addToast({
@@ -1209,10 +1209,9 @@ export function useDropLanController(): DropLanController {
           ? crypto.randomUUID()
           : `msg-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       try {
-        const res = await localFetch(`http://127.0.0.1:${serverInfo.port}/api/messages`, {
+        const res = await ipcFetch('/api/messages', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id, text, targetDeviceId }),
+          body: { id, text, targetDeviceId },
         });
         const data = (await res.json().catch(() => ({}))) as {
           message?: SharedMessage;
@@ -1337,10 +1336,9 @@ export function useDropLanController(): DropLanController {
     async (id: string) => {
       if (!serverInfo?.port) return;
       try {
-        const res = await localFetch(
-          `http://127.0.0.1:${serverInfo.port}/api/devices/trusted/${encodeURIComponent(id)}`,
-          { method: 'DELETE' }
-        );
+        const res = await ipcFetch(`/api/devices/trusted/${encodeURIComponent(id)}`, {
+          method: 'DELETE',
+        });
         if (res.ok) {
           connectionNotifierRef.current?.markIntentionalDisconnect(id, true);
           setRemovedDeviceIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
@@ -1367,9 +1365,7 @@ export function useDropLanController(): DropLanController {
 
   const clearAllMessages = useCallback(async () => {
     if (!serverInfo?.port) return;
-    await localFetch(`http://127.0.0.1:${serverInfo.port}/api/messages`, {
-      method: 'DELETE',
-    }).catch(() => {});
+    await ipcFetch('/api/messages', { method: 'DELETE' }).catch(() => {});
     setMessages([]);
     setUnreadMessages(0);
   }, [serverInfo?.port]);

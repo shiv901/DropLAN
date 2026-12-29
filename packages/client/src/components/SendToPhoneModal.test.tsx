@@ -13,7 +13,7 @@ describe('SendToPhoneModal', () => {
     const html = renderToStaticMarkup(
       <SendToPhoneModal
         open={false}
-        filePaths={['/tmp/photo.jpg']}
+        items={[{ grantId: 'mp_1', name: 'photo.jpg' }]}
         devices={devices}
         sending={false}
         onSelectTarget={() => {}}
@@ -23,11 +23,11 @@ describe('SendToPhoneModal', () => {
     expect(html).toBe('');
   });
 
-  it('renders single file basename, all devices, and broadcast option when >1 devices', () => {
+  it('renders single file name, all devices, and broadcast option when >1 devices', () => {
     const html = renderToStaticMarkup(
       <SendToPhoneModal
         open
-        filePaths={['/Users/test/Desktop/vacation.mov']}
+        items={[{ grantId: 'mp_1', name: 'vacation.mov' }]}
         devices={devices}
         sending={false}
         onSelectTarget={() => {}}
@@ -51,7 +51,11 @@ describe('SendToPhoneModal', () => {
     const html = renderToStaticMarkup(
       <SendToPhoneModal
         open
-        filePaths={['/tmp/a.png', '/tmp/b.png', '/tmp/c.png']}
+        items={[
+          { grantId: 'mp_1', name: 'a.png' },
+          { grantId: 'mp_2', name: 'b.png' },
+          { grantId: 'mp_3', name: 'c.png' },
+        ]}
         devices={[singleDevice]}
         sending
         onSelectTarget={() => {}}

@@ -107,10 +107,18 @@ async function pushFilesFromMac(
   targetDeviceId = 'all'
 ): Promise<Array<{ token: string; name: string }>> {
   const h = getHarness();
+  const grantRes = await fetch(`${h.baseUrl}/api/admin/push-grants`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-droplan-token': h.localSecret },
+    body: JSON.stringify({ filePaths }),
+  });
+  expect(grantRes.status).toBe(200);
+  const { grants } = (await grantRes.json()) as { grants: Array<{ grantId: string }> };
+
   const res = await fetch(`${h.baseUrl}/api/push`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-droplan-token': h.localSecret },
-    body: JSON.stringify({ filePaths, targetDeviceId }),
+    body: JSON.stringify({ grantIds: grants.map((g) => g.grantId), targetDeviceId }),
   });
   expect(res.status).toBe(200);
   const data = (await res.json()) as { pushes: Array<{ token: string; name: string }> };

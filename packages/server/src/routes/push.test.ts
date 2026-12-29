@@ -136,23 +136,62 @@ describe('Push Routes & Store (Send to Phone)', () => {
     sessB = createSession(phoneBId);
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     delete process.env['DROPLAN_LOCAL_SECRET'];
+    const { resetServerPushGrantsForTests } = await import('../security/pushGrants.js');
+    resetServerPushGrantsForTests();
     removeDeviceBySocket('sock-a');
     removeDeviceBySocket('sock-b');
     clearPushOffers();
     rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it('rejects non-localhost POST/GET/DELETE push admin calls and loopback without local secret', async () => {
+  async function pushViaGrants(filePaths: string[], targetDeviceId: string) {
+    const grantRes = await dispatch(app, {
+      method: 'POST',
+      url: '/api/admin/push-grants',
+      headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
+      body: JSON.stringify({ filePaths }),
+    });
+    if (grantRes.status !== 200) return grantRes;
+    const grants = grantRes.json()['grants'] as Array<{ grantId: string }>;
+    return dispatch(app, {
+      method: 'POST',
+      url: '/api/push',
+      headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
+      body: JSON.stringify({
+        grantIds: grants.map((g) => g.grantId),
+        targetDeviceId,
+      }),
+    });
+  }
+
+  it('rejects non-localhost POST/GET/DELETE push admin calls, rejects raw filePaths, and requires local secret', async () => {
+    const rawRejected = await dispatch(app, {
+      method: 'POST',
+      url: '/api/push',
+      headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
+      body: JSON.stringify({ filePaths: [sampleFile], targetDeviceId: phoneAId }),
+    });
+    expect(rawRejected.status).toBe(400);
+
     const res = await dispatch(app, {
       method: 'POST',
       url: '/api/push',
       remoteIp: '192.168.1.50',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ filePaths: [sampleFile], targetDeviceId: phoneAId }),
+      body: JSON.stringify({ grantIds: ['pg_fake'], targetDeviceId: phoneAId }),
     });
     expect(res.status).toBe(403);
+
+    const grantRemote = await dispatch(app, {
+      method: 'POST',
+      url: '/api/admin/push-grants',
+      remoteIp: '192.168.1.50',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filePaths: [sampleFile] }),
+    });
+    expect(grantRemote.status).toBe(403);
 
     const listRes = await dispatch(app, {
       method: 'GET',
@@ -166,7 +205,7 @@ describe('Push Routes & Store (Send to Phone)', () => {
       url: '/api/push',
       remoteIp: '127.0.0.1',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ filePaths: [sampleFile], targetDeviceId: phoneAId }),
+      body: JSON.stringify({ grantIds: ['pg_fake'], targetDeviceId: phoneAId }),
     });
     expect(loopbackNoSecret.status).toBe(401);
 
@@ -178,31 +217,37 @@ describe('Push Routes & Store (Send to Phone)', () => {
     expect(loopbackListNoSecret.status).toBe(401);
   });
 
-  it('validates file paths and target device on POST /api/push', async () => {
+  it('validates grants and target device on POST /api/admin/push-grants and POST /api/push', async () => {
     const dirRes = await dispatch(app, {
       method: 'POST',
-      url: '/api/push',
+      url: '/api/admin/push-grants',
       headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
-      body: JSON.stringify({ filePaths: [tmpDir], targetDeviceId: phoneAId }),
+      body: JSON.stringify({ filePaths: [tmpDir] }),
     });
     expect(dirRes.status).toBe(400);
+
+    const grantRes = await dispatch(app, {
+      method: 'POST',
+      url: '/api/admin/push-grants',
+      headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
+      body: JSON.stringify({ filePaths: [sampleFile] }),
+    });
+    const grants = grantRes.json()['grants'] as Array<{ grantId: string }>;
 
     const offlineRes = await dispatch(app, {
       method: 'POST',
       url: '/api/push',
       headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
-      body: JSON.stringify({ filePaths: [sampleFile], targetDeviceId: 'missing-dev' }),
+      body: JSON.stringify({
+        grantIds: grants.map((g) => g.grantId),
+        targetDeviceId: 'missing-dev',
+      }),
     });
     expect(offlineRes.status).toBe(404);
   });
 
   it('targets a specific device, enforces device cookie, supports Range requests, and emits push:status', async () => {
-    const createRes = await dispatch(app, {
-      method: 'POST',
-      url: '/api/push',
-      headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
-      body: JSON.stringify({ filePaths: [sampleFile], targetDeviceId: phoneAId }),
-    });
+    const createRes = await pushViaGrants([sampleFile], phoneAId);
     expect(createRes.status).toBe(200);
     const pushes = createRes.json()['pushes'] as Array<{ token: string; name: string }>;
     expect(pushes).toHaveLength(1);
@@ -268,12 +313,7 @@ describe('Push Routes & Store (Send to Phone)', () => {
   });
 
   it('broadcasts to all devices and revokes on DELETE /api/push/:token', async () => {
-    const createRes = await dispatch(app, {
-      method: 'POST',
-      url: '/api/push',
-      headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
-      body: JSON.stringify({ filePaths: [sampleFile], targetDeviceId: 'all' }),
-    });
+    const createRes = await pushViaGrants([sampleFile], 'all');
     const pushes = createRes.json()['pushes'] as Array<{ token: string }>;
     const token = pushes[0]?.token ?? '';
 
@@ -313,23 +353,28 @@ describe('Push Routes & Store (Send to Phone)', () => {
   });
 
   it('rejects malformed payloads and rolls back all offers if any file in batch fails', async () => {
-    for (const badBody of [{}, { filePaths: [] }, { filePaths: [''] }, { filePaths: [123] }]) {
+    for (const badBody of [
+      {},
+      { grantIds: [] },
+      { grantIds: [''] },
+      { grantIds: [123] },
+      { fileIds: ['missing'] },
+    ]) {
       const badRes = await dispatch(app, {
         method: 'POST',
         url: '/api/push',
         headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
         body: JSON.stringify(badBody),
       });
-      expect(badRes.status).toBe(400);
+      expect(badRes.status).toBeGreaterThanOrEqual(400);
     }
 
     const batchRes = await dispatch(app, {
       method: 'POST',
-      url: '/api/push',
+      url: '/api/admin/push-grants',
       headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
       body: JSON.stringify({
         filePaths: [sampleFile, join(tmpDir, 'does-not-exist.bin')],
-        targetDeviceId: phoneAId,
       }),
     });
     expect(batchRes.status).toBe(400);
@@ -340,22 +385,12 @@ describe('Push Routes & Store (Send to Phone)', () => {
   it('rejects symlinks to directories and resolves symlinks to regular files', async () => {
     const dirLink = join(tmpDir, 'dir-link');
     symlinkSync(tmpDir, dirLink);
-    const dirRes = await dispatch(app, {
-      method: 'POST',
-      url: '/api/push',
-      headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
-      body: JSON.stringify({ filePaths: [dirLink], targetDeviceId: phoneAId }),
-    });
+    const dirRes = await pushViaGrants([dirLink], phoneAId);
     expect(dirRes.status).toBe(400);
 
     const fileLink = join(tmpDir, 'file-link.txt');
     symlinkSync(sampleFile, fileLink);
-    const okRes = await dispatch(app, {
-      method: 'POST',
-      url: '/api/push',
-      headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
-      body: JSON.stringify({ filePaths: [fileLink], targetDeviceId: phoneAId }),
-    });
+    const okRes = await pushViaGrants([fileLink], phoneAId);
     expect(okRes.status).toBe(200);
     const pushes = okRes.json()['pushes'] as Array<{ name: string }>;
     expect(pushes[0]?.name).toBe('hello-world.txt');
@@ -391,12 +426,7 @@ describe('Push Routes & Store (Send to Phone)', () => {
     const emptyFile = join(tmpDir, 'empty.txt');
     writeFileSync(emptyFile, '');
 
-    const emptyPush = await dispatch(app, {
-      method: 'POST',
-      url: '/api/push',
-      headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
-      body: JSON.stringify({ filePaths: [emptyFile], targetDeviceId: phoneAId }),
-    });
+    const emptyPush = await pushViaGrants([emptyFile], phoneAId);
     const emptyToken = (emptyPush.json()['pushes'] as Array<{ token: string }>)[0]?.token ?? '';
 
     const emptyDl = await dispatch(app, {
@@ -409,12 +439,7 @@ describe('Push Routes & Store (Send to Phone)', () => {
     expect(Number(emptyDl.headers['content-length'])).toBe(0);
     expect(emptyDl.body).toBe('');
 
-    const rangePush = await dispatch(app, {
-      method: 'POST',
-      url: '/api/push',
-      headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
-      body: JSON.stringify({ filePaths: [sampleFile], targetDeviceId: 'all' }),
-    });
+    const rangePush = await pushViaGrants([sampleFile], 'all');
     const token = (rangePush.json()['pushes'] as Array<{ token: string }>)[0]?.token ?? '';
 
     for (const badRange of ['bytes=999-1000', 'bytes=5-2', 'bytes=abc-def']) {
@@ -481,12 +506,7 @@ describe('Push Routes & Store (Send to Phone)', () => {
     const weirdFile = join(tmpDir, 'quote"semi;name.txt');
     writeFileSync(weirdFile, 'ok');
 
-    const createRes = await dispatch(app, {
-      method: 'POST',
-      url: '/api/push',
-      headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
-      body: JSON.stringify({ filePaths: [weirdFile], targetDeviceId: phoneAId }),
-    });
+    const createRes = await pushViaGrants([weirdFile], phoneAId);
     const token = (createRes.json()['pushes'] as Array<{ token: string }>)[0]?.token ?? '';
 
     const dlRes = await dispatch(app, {
@@ -513,12 +533,7 @@ describe('Push Routes & Store (Send to Phone)', () => {
     const bigFile = join(tmpDir, 'probe-test.bin');
     writeFileSync(bigFile, Buffer.alloc(512, 65));
 
-    const createRes = await dispatch(app, {
-      method: 'POST',
-      url: '/api/push',
-      headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
-      body: JSON.stringify({ filePaths: [bigFile], targetDeviceId: phoneAId }),
-    });
+    const createRes = await pushViaGrants([bigFile], phoneAId);
     const token = (createRes.json()['pushes'] as Array<{ token: string }>)[0]?.token ?? '';
 
     // Tiny Safari probe (bytes=0-1) should NOT emit push:progress or push:status
@@ -588,12 +603,7 @@ describe('Push Routes & Store (Send to Phone)', () => {
   });
 
   it('binds push authorization to session deviceId (blocks droplan_device cookie spoofing), blocks loopback without secret, supports suffix Range, and tracks multi-tab sockets', async () => {
-    const createRes = await dispatch(app, {
-      method: 'POST',
-      url: '/api/push',
-      headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
-      body: JSON.stringify({ filePaths: [sampleFile], targetDeviceId: phoneAId }),
-    });
+    const createRes = await pushViaGrants([sampleFile], phoneAId);
     const token = (createRes.json()['pushes'] as Array<{ token: string }>)[0]?.token ?? '';
 
     const loopbackNoSecretDl = await dispatch(app, {

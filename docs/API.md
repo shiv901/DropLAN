@@ -216,14 +216,26 @@ Live security controls (no server restart):
 - `POST /api/admin/pin-length`: `{ "pinLength": 4 | 6 }` — switches PIN length, rotates PIN, invalidates QR tokens, keeps approved sessions, and emits `session:pin-changed`.
 - `POST /api/admin/require-approval`: `{ "requireApproval": boolean }` — toggles whether new phones require Mac approval.
 
-### `POST /api/push`
+### `POST /api/admin/push-grants`
 
-Create push offer(s) for selected Mac file(s) and notify target connected phone(s) via `file:push`. Returns `401` on loopback without valid `X-DropLAN-Token`, `403` off-loopback.
+Mint single-use opaque path grants (`pg_...`, 5-minute TTL, max 200) for validated regular files on Mac before creating push offers. Requires **localhost + `X-DropLAN-Token`** (`401` missing, `403` off-loopback).
 
 **Request body:**
 
 ```json
-{ "filePaths": ["/Users/user/Desktop/slide.pdf"], "targetDeviceId": "device-uuid-or-all" }
+{ "filePaths": ["/Users/user/Desktop/slide.pdf"] }
+```
+
+**Response:** `{ "grants": [{ "grantId": "pg_...", "name": "slide.pdf", "size": 204800 }] }` (`400` if any path is missing or not a regular file).
+
+### `POST /api/push`
+
+Create push offer(s) for authorized Mac file grants or contained download-folder `fileIds` and notify target connected phone(s) via `file:push`. Rejects raw `filePaths` (`400`), returns `401` on loopback without valid `X-DropLAN-Token`, and `403` off-loopback.
+
+**Request body:**
+
+```json
+{ "grantIds": ["pg_..."], "fileIds": ["received-file-id"], "targetDeviceId": "device-uuid-or-all" }
 ```
 
 **Success (200):**

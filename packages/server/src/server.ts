@@ -82,9 +82,7 @@ import {
   getConfiguredLocalSecret,
   isLocalhost,
   isValidLocalSecret,
-  LOCAL_SECRET_HEADER,
   markHttpsRequest,
-  normalizeDevOrigin,
   readRouteParam,
   requireLocalAdmin,
   validateHostHeader,
@@ -194,7 +192,7 @@ function applyHostAndOriginGuard(
     end: (chunk?: string) => void;
   },
   expectedPort: number,
-  allowedMethods: string,
+  _allowedMethods: string,
   getClientAddress?: (req: IncomingMessage) => string | undefined
 ): boolean {
   const mdnsHost = osHostname();
@@ -216,24 +214,13 @@ function applyHostAndOriginGuard(
     remoteIp,
     expectedPort,
     mdnsHostname: mdnsHost,
-    devOrigin: normalizeDevOrigin(process.env['VITE_DEV_SERVER_URL']),
   });
 
+  // Zero-CORS: no cross-origin requests or preflights are ever permitted
   if (req.method === 'OPTIONS') {
-    if (!req.headers.origin || !originCheck.allowedForNonGet) {
-      res.statusCode = 403;
-      res.setHeader('Content-Type', 'application/json');
-      res.end(JSON.stringify({ error: 'Forbidden' }));
-      return false;
-    }
-    if (originCheck.corsOrigin !== null) {
-      res.setHeader('Vary', 'Origin');
-      res.setHeader('Access-Control-Allow-Origin', originCheck.corsOrigin);
-      res.setHeader('Access-Control-Allow-Methods', allowedMethods);
-      res.setHeader('Access-Control-Allow-Headers', `Content-Type, ${LOCAL_SECRET_HEADER}`);
-    }
-    res.statusCode = 204;
-    res.end();
+    res.statusCode = 403;
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ error: 'Forbidden' }));
     return false;
   }
 
@@ -243,13 +230,6 @@ function applyHostAndOriginGuard(
     res.setHeader('Content-Type', 'application/json');
     res.end(JSON.stringify({ error: 'Forbidden' }));
     return false;
-  }
-
-  if (originCheck.corsOrigin !== null) {
-    res.setHeader('Vary', 'Origin');
-    res.setHeader('Access-Control-Allow-Origin', originCheck.corsOrigin);
-    res.setHeader('Access-Control-Allow-Methods', allowedMethods);
-    res.setHeader('Access-Control-Allow-Headers', `Content-Type, ${LOCAL_SECRET_HEADER}`);
   }
 
   return true;
@@ -1052,7 +1032,6 @@ export function createSocketAllowRequest(
       remoteIp: resolveClientAddress(req, options?.getClientAddress),
       expectedPort,
       mdnsHostname: mdnsHost,
-      devOrigin: normalizeDevOrigin(process.env['VITE_DEV_SERVER_URL']),
     });
     if (req.headers.origin !== undefined && !originCheck.allowedForNonGet) {
       callback('Forbidden', false);

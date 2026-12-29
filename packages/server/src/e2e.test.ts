@@ -339,21 +339,45 @@ describe('End-to-End Real Server, Socket.IO & Edge-Case Flows', () => {
     });
     expect(delChunk.status).toBe(200);
 
-    // 5. Push-to-Phone: broadcast, revoke (push:cancelled event), and offline target (404)
+    // 5. Push-to-Phone: raw filePaths rejected, grant-based broadcast, revoke (push:cancelled event), and offline target (404)
     const srcFile = join(srcDir, 'push-doc.txt');
     writeFileSync(srcFile, 'mac-push-content');
 
-    const badTarget = await fetch(`${baseUrl}/api/push`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
-      body: JSON.stringify({ filePaths: [srcFile], targetDeviceId: 'nonexistent-device' }),
-    });
-    expect(badTarget.status).toBe(404);
-
-    const pushAll = await fetch(`${baseUrl}/api/push`, {
+    const rawRejected = await fetch(`${baseUrl}/api/push`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
       body: JSON.stringify({ filePaths: [srcFile], targetDeviceId: 'all' }),
+    });
+    expect(rawRejected.status).toBe(400);
+
+    const mintGrant = async (filePaths: string[]) => {
+      const gRes = await fetch(`${baseUrl}/api/admin/push-grants`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
+        body: JSON.stringify({ filePaths }),
+      });
+      return { res: gRes, body: (await gRes.json()) as { grants?: Array<{ grantId: string }> } };
+    };
+
+    const gBad = await mintGrant([srcFile]);
+    const badTarget = await fetch(`${baseUrl}/api/push`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
+      body: JSON.stringify({
+        grantIds: (gBad.body.grants ?? []).map((g) => g.grantId),
+        targetDeviceId: 'nonexistent-device',
+      }),
+    });
+    expect(badTarget.status).toBe(404);
+
+    const gAll = await mintGrant([srcFile]);
+    const pushAll = await fetch(`${baseUrl}/api/push`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
+      body: JSON.stringify({
+        grantIds: (gAll.body.grants ?? []).map((g) => g.grantId),
+        targetDeviceId: 'all',
+      }),
     });
     expect(pushAll.status).toBe(200);
     const token = ((await pushAll.json()) as { pushes: Array<{ token: string }> }).pushes[0]?.token;
@@ -654,11 +678,11 @@ describe('End-to-End Real Server, Socket.IO & Edge-Case Flows', () => {
     const devA = devices.find((d) => cookieA.includes(d.id));
     expect(devA).toBeDefined();
 
-    // Folder push rejected with 400; malformed push token rejected with 404
-    const dirPush = await fetch(`${baseUrl}/api/push`, {
+    // Folder push grant rejected with 400; malformed push token rejected with 404
+    const dirPush = await fetch(`${baseUrl}/api/admin/push-grants`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
-      body: JSON.stringify({ filePaths: [srcDir], targetDeviceId: devA?.id }),
+      body: JSON.stringify({ filePaths: [srcDir] }),
     });
     expect(dirPush.status).toBe(400);
     expect(
@@ -689,10 +713,20 @@ describe('End-to-End Real Server, Socket.IO & Edge-Case Flows', () => {
       });
     });
 
+    const targetGrantRes = await fetch(`${baseUrl}/api/admin/push-grants`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
+      body: JSON.stringify({ filePaths: [targetedFile] }),
+    });
+    expect(targetGrantRes.status).toBe(200);
+    const targetGrants = (
+      (await targetGrantRes.json()) as { grants: Array<{ grantId: string }> }
+    ).grants.map((g) => g.grantId);
+
     const pushRes = await fetch(`${baseUrl}/api/push`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-droplan-token': localSecret },
-      body: JSON.stringify({ filePaths: [targetedFile], targetDeviceId: devA?.id }),
+      body: JSON.stringify({ grantIds: targetGrants, targetDeviceId: devA?.id }),
     });
     expect(pushRes.status).toBe(200);
     const { token } = await phoneAGotPush;

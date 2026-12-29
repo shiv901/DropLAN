@@ -156,6 +156,12 @@ describe('multi-select and batch delete helpers', () => {
       expect(invoke).toHaveBeenCalledWith('app:previewFile', 'file-id-1');
       expect(invoke).toHaveBeenCalledWith('app:showItemInFolder', 'file-id-1');
       expect(invoke).toHaveBeenCalledWith('app:trashFile', 'file-id-1');
+      expect(invoke).toHaveBeenCalledWith('app:apiRequest', {
+        method: 'DELETE',
+        path: '/api/files/file-id-1?registryOnly=1',
+        body: undefined,
+      });
+      expect(globalThis.fetch).not.toHaveBeenCalled();
       expect(invoke).not.toHaveBeenCalledWith(
         expect.anything(),
         '/Users/demo/Downloads/DropLAN/demo.pdf'

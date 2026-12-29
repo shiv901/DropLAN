@@ -1,4 +1,4 @@
-import { localFetch } from './localAuth';
+import { ipcFetch } from './ipcTransport';
 
 export interface FileDeleteTarget {
   id: string;
@@ -16,7 +16,7 @@ const isElectron = (): boolean => typeof window !== 'undefined' && Boolean(windo
 
 /** Move file to macOS Trash (when in Electron) then remove from server registry without double-unlinking. */
 export async function trashAndRemoveOne(
-  baseUrl: string,
+  _baseUrl: string,
   target: FileDeleteTarget
 ): Promise<{ ok: boolean; error?: string }> {
   const useTrashIpc = isElectron() && Boolean(target.id);
@@ -38,7 +38,7 @@ export async function trashAndRemoveOne(
 
   try {
     const qs = useTrashIpc ? '?registryOnly=1' : '';
-    const res = await localFetch(`${baseUrl}/api/files/${target.id}${qs}`, { method: 'DELETE' });
+    const res = await ipcFetch(`/api/files/${target.id}${qs}`, { method: 'DELETE' });
     if (!res.ok) {
       const body = (await res.json().catch(() => ({}))) as { error?: string };
       return { ok: false, error: body.error ?? `HTTP ${res.status}` };

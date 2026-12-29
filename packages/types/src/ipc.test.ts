@@ -59,6 +59,10 @@ describe('IPC Types', () => {
       'app:openDevTools',
       'app:openFile',
       'app:previewFile',
+      'app:apiRequest',
+      'app:pushFiles',
+      'app:socketConnect',
+      'app:socketDisconnect',
       'app:selectFiles',
       'app:readClipboard',
       'app:writeClipboard',
@@ -69,7 +73,7 @@ describe('IPC Types', () => {
       'app:showItemInFolder',
       'app:openExternal',
     ];
-    expect(channels).toHaveLength(15);
+    expect(channels).toHaveLength(19);
   });
 
   it('should have correct IPC send channels', () => {
@@ -78,7 +82,8 @@ describe('IPC Types', () => {
       'transfer:progress',
       'transfer:complete',
       'error:fatal',
+      'server:event',
     ];
-    expect(channels).toHaveLength(4);
+    expect(channels).toHaveLength(5);
   });
 });
