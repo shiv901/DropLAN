@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
@@ -91,33 +93,26 @@ fun ConnectionStatusPill(state: ConnectionState) {
         ConnectionState.ONLINE -> "Connected" to DropLanColors.Green
         ConnectionState.CONNECTING -> "Connecting" to DropLanColors.Amber
         ConnectionState.RECONNECTING -> "Reconnecting" to DropLanColors.Amber
-        ConnectionState.UNREACHABLE -> "Can't reach Mac" to DropLanColors.Red
-        ConnectionState.DISCONNECTED_BY_MAC, ConnectionState.DISCONNECTED_BY_USER ->
-            "Disconnected" to DropLanColors.TextMuted
-        ConnectionState.STOPPED -> "Offline" to DropLanColors.TextMuted
+        ConnectionState.UNREACHABLE -> "Offline" to DropLanColors.Amber
+        ConnectionState.DISCONNECTED_BY_MAC, ConnectionState.DISCONNECTED_BY_USER, ConnectionState.STOPPED ->
+            "Offline" to DropLanColors.TextMuted
     }
-    Surface(
-        color = DropLanColors.SurfaceElevated,
-        shape = RoundedCornerShape(999.dp),
-        border = BorderStroke(1.dp, DropLanColors.Border)
+    Row(
+        modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(dotColor)
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = DropLanColors.TextPrimary
-            )
-        }
+        Box(
+            modifier = Modifier
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(dotColor)
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = if (state == ConnectionState.UNREACHABLE) DropLanColors.Amber else DropLanColors.TextPrimary
+        )
     }
 }
 
@@ -130,7 +125,8 @@ fun BannerAlertCard(
     onAction: (() -> Unit)? = null,
     actionIcon: ImageVector? = Icons.Default.Close,
     secondaryLabel: String? = null,
-    onSecondary: (() -> Unit)? = null
+    onSecondary: (() -> Unit)? = null,
+    secondaryIcon: ImageVector? = Icons.Default.Close
 ) {
     val bg = if (isError) DropLanColors.RedContainer else DropLanColors.AmberContainer
     val border = if (isError) DropLanColors.Red else DropLanColors.Amber
@@ -166,17 +162,25 @@ fun BannerAlertCard(
                 if (secondaryLabel != null && onSecondary != null) {
                     TextButton(
                         onClick = onSecondary,
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                            horizontal = 0.dp,
-                            vertical = 2.dp
-                        )
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                     ) {
+                        if (secondaryIcon != null) {
+                            Icon(
+                                imageVector = secondaryIcon,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                        }
                         Text(secondaryLabel, style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }
             if (actionLabel != null && onAction != null) {
-                OutlinedButton(onClick = onAction) {
+                OutlinedButton(
+                    onClick = onAction,
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) {
                     if (actionIcon != null) {
                         Icon(
                             imageVector = actionIcon,
@@ -329,6 +333,12 @@ fun PushGroupCard(
                 )
                 if (pendingTokens.isNotEmpty()) {
                     OutlinedButton(onClick = { onSaveAll(pendingTokens) }) {
+                        Icon(
+                            imageVector = Icons.Default.Download,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
                         Text("Save all")
                     }
                 }
@@ -449,16 +459,34 @@ private fun OfferActionButton(
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (isSavedUriAvailable) {
                     OutlinedButton(onClick = onOpenSaved) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
                         Text("Open")
                     }
                 }
                 TextButton(onClick = onSave) {
+                    Icon(
+                        imageVector = Icons.Default.Download,
+                        contentDescription = null,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
                     Text("Save again")
                 }
             }
         }
         OfferSaveState.FAILED -> {
             OutlinedButton(onClick = onSave) {
+                Icon(
+                    imageVector = Icons.Default.Refresh,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(4.dp))
                 Text("Retry")
             }
         }
@@ -652,6 +680,12 @@ fun UploadGroupCard(
                                     Icon(Icons.Default.Close, contentDescription = "Cancel", tint = DropLanColors.TextSecondary)
                                 }
                                 UploadStatus.FAILED -> TextButton(onClick = { onRetry(item.id) }) {
+                                    Icon(
+                                        imageVector = Icons.Default.Refresh,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
                                     Text("Retry")
                                 }
                                 else -> Unit
@@ -734,6 +768,12 @@ fun SharedTextCard(
                 }
                 if (isToMac && item.status == TextStatus.FAILED) {
                     OutlinedButton(onClick = onRetry) {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
                         Text("Retry")
                     }
                 }

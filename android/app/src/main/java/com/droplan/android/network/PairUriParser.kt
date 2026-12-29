@@ -5,6 +5,13 @@ import com.droplan.android.security.SpkiPinningTls
 import java.net.URI
 import java.net.URLDecoder
 
+sealed interface QrScanClassification {
+    data class Valid(val data: PairUriData) : QrScanClassification
+    data class BrowserQr(val url: String) : QrScanClassification
+    data class InvalidPairing(val message: String) : QrScanClassification
+    data class WrongQr(val raw: String) : QrScanClassification
+}
+
 /**
  * Strict parser for DropLAN Android pairing QR payloads:
  * `droplan://pair?host=<lanIp>&port=<httpsPort>&fp=<base64url>&token=<token>&name=<hostname>&sid=<serverId>`
@@ -12,6 +19,39 @@ import java.net.URLDecoder
 object PairUriParser {
     private val TOKEN_RE = Regex("^[A-Za-z0-9_-]{16,256}$")
     private val SERVER_ID_RE = Regex("^[A-Za-z0-9-]{8,64}$")
+    private val IPV4_RE = Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")
+
+    fun classify(raw: String): QrScanClassification {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return QrScanClassification.WrongQr(trimmed)
+
+        if (trimmed.startsWith("droplan://", ignoreCase = true)) {
+            return parse(trimmed).fold(
+                onSuccess = { QrScanClassification.Valid(it) },
+                onFailure = { QrScanClassification.InvalidPairing(it.message ?: "Invalid pairing QR code") }
+            )
+        }
+
+        if (trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true)
+        ) {
+            val uri = runCatching { URI(trimmed) }.getOrNull()
+            if (uri != null) {
+                val params = uri.rawQuery?.let(::parseQueryParams).orEmpty()
+                val host = uri.host.orEmpty()
+                val isBrowserTokenUrl = params.containsKey("q") || params.containsKey("c")
+                val isLanHost =
+                    host.equals("localhost", ignoreCase = true) ||
+                        host.endsWith(".local", ignoreCase = true) ||
+                        (IPV4_RE.matches(host) && (uri.port == 3000 || uri.path.isNullOrEmpty() || uri.path == "/"))
+                if (isBrowserTokenUrl || (trimmed.startsWith("http://", ignoreCase = true) && isLanHost)) {
+                    return QrScanClassification.BrowserQr(trimmed)
+                }
+            }
+        }
+
+        return QrScanClassification.WrongQr(trimmed)
+    }
 
     fun parse(raw: String): Result<PairUriData> {
         val trimmed = raw.trim()

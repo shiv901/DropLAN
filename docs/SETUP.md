@@ -104,8 +104,8 @@ The native Kotlin + Jetpack Compose Android client (`minSdk 29`, `compileSdk`/`t
 - **Build / install APKs from repo root**:
 
   ```bash
-  npm run android:build           # builds debug APK (includes debug-only "Paste pairing link")
-  npm run android:build:release   # builds R8-minified signed release APK (camera QR only)
+  npm run android:build           # builds debug APK (debuggable)
+  npm run android:build:release   # builds R8-minified signed release APK (`debuggable = false`)
   npm run android:install         # builds & installs debug APK onto a connected phone via ADB
   npm run android:install:release # builds & installs signed release APK onto a connected phone via ADB
   ```

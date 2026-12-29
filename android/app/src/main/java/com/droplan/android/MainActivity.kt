@@ -11,7 +11,10 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.view.HapticFeedbackConstants
+import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -22,20 +25,33 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PowerSettingsNew
-import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -43,6 +59,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -63,7 +80,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -72,9 +91,11 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.droplan.android.data.ConnectionState
 import com.droplan.android.data.DropLanRepository
+import com.droplan.android.data.OfferSaveState
 import com.droplan.android.data.ShareIntentParser
 import com.droplan.android.data.UploadStatus
 import com.droplan.android.ui.ConnectionStatusPill
+import com.droplan.android.ui.DoubleBackExitTracker
 import com.droplan.android.ui.MacFilesScreen
 import com.droplan.android.ui.PairingScreen
 import com.droplan.android.ui.SavedMacsScreen
@@ -86,8 +107,10 @@ private const val PERMISSION_ACCESS_LOCAL_NETWORK = "android.permission.ACCESS_L
 
 class MainActivity : ComponentActivity() {
     private lateinit var repository: DropLanRepository
+    private val backExitTracker = DoubleBackExitTracker()
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        setTheme(R.style.Theme_DropLAN)
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         repository = (application as DropLanApp).repository
@@ -98,6 +121,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             DropLanTheme {
                 val context = LocalContext.current
+                val view = LocalView.current
                 val uiState by repository.uiState.collectAsStateWithLifecycle()
                 val snackbarHostState = remember { SnackbarHostState() }
 
@@ -113,7 +137,8 @@ class MainActivity : ComponentActivity() {
                 var hasNotificationPermission by remember {
                     mutableStateOf(checkNotificationPermission(context))
                 }
-                var askedNotifications by rememberSaveable { mutableStateOf(false) }
+                var askedNotificationsOnBoot by rememberSaveable { mutableStateOf(false) }
+                var showNotificationRationale by rememberSaveable { mutableStateOf(false) }
                 val notificationLauncher = rememberLauncherForActivityResult(
                     ActivityResultContracts.RequestPermission()
                 ) { granted ->
@@ -124,6 +149,7 @@ class MainActivity : ComponentActivity() {
                 DisposableEffect(lifecycleOwner) {
                     val observer = LifecycleEventObserver { _, event ->
                         if (event == Lifecycle.Event.ON_RESUME) {
+                            hasLocalNetworkPermission = checkLocalNetworkPermission(context)
                             hasNotificationPermission = checkNotificationPermission(context)
                             repository.refreshBatteryOptimizationStatus()
                             repository.setScreenUiVisible(true)
@@ -138,20 +164,27 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                LaunchedEffect(Unit) {
-                    if (Build.VERSION.SDK_INT >= 37 && !hasLocalNetworkPermission) {
-                        localNetworkLauncher.launch(PERMISSION_ACCESS_LOCAL_NETWORK)
+                // Light haptic feedback when Mac approves pairing
+                LaunchedEffect(uiState.pairingSucceededTick) {
+                    if (uiState.pairingSucceededTick > 0) {
+                        val feedback = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            HapticFeedbackConstants.CONFIRM
+                        } else {
+                            HapticFeedbackConstants.VIRTUAL_KEY
+                        }
+                        view.performHapticFeedback(feedback)
                     }
                 }
 
-                LaunchedEffect(uiState.pairing != null) {
-                    if (uiState.pairing != null &&
-                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                // Permission explanation + request on boot (local network -> notifications)
+                LaunchedEffect(hasLocalNetworkPermission) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        hasLocalNetworkPermission &&
                         !hasNotificationPermission &&
-                        !askedNotifications
+                        !askedNotificationsOnBoot
                     ) {
-                        askedNotifications = true
-                        notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        askedNotificationsOnBoot = true
+                        showNotificationRationale = true
                     }
                 }
 
@@ -185,11 +218,11 @@ class MainActivity : ComponentActivity() {
                             localNetworkLauncher.launch(PERMISSION_ACCESS_LOCAL_NETWORK)
                         },
                         onOpenSettings = {
-                            val intent = Intent(
+                            val settingsIntent = Intent(
                                 Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                                 Uri.fromParts("package", packageName, null)
                             )
-                            startActivity(intent)
+                            runCatching { startActivity(settingsIntent) }
                         },
                         onRecheck = {
                             hasLocalNetworkPermission = checkLocalNetworkPermission(context)
@@ -198,30 +231,110 @@ class MainActivity : ComponentActivity() {
                     return@DropLanTheme
                 }
 
+                if (showNotificationRationale &&
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    !hasNotificationPermission
+                ) {
+                    AlertDialog(
+                        onDismissRequest = { showNotificationRationale = false },
+                        containerColor = DropLanColors.Surface,
+                        titleContentColor = DropLanColors.TextPrimary,
+                        textContentColor = DropLanColors.TextSecondary,
+                        title = { Text("Allow transfer notifications?") },
+                        text = {
+                            Text(
+                                "DropLAN uses notifications to keep background transfers alive and alert you when files or texts arrive while your screen is locked."
+                            )
+                        },
+                        confirmButton = {
+                            Button(
+                                onClick = {
+                                    showNotificationRationale = false
+                                    notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = DropLanColors.Purple,
+                                    contentColor = DropLanColors.TextPrimary
+                                ),
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.NotificationsActive,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("Allow notifications")
+                            }
+                        },
+                        dismissButton = {
+                            OutlinedButton(
+                                onClick = { showNotificationRationale = false },
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("Not now")
+                            }
+                        }
+                    )
+                }
+
+                val requestNotificationsWithRecovery: () -> Unit = {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        if (shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) {
+                            notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        } else {
+                            openNotificationSettings(context)
+                        }
+                    }
+                }
+
+                val handleTopLevelBack: () -> Unit = {
+                    if (backExitTracker.onBackPressed()) {
+                        finish()
+                    } else {
+                        Toast.makeText(context, "Press back again to exit", Toast.LENGTH_SHORT).show()
+                    }
+                }
+
                 val showDisconnectedHome =
                     uiState.pairing == null ||
                         uiState.connectionState == ConnectionState.DISCONNECTED_BY_MAC ||
                         uiState.connectionState == ConnectionState.DISCONNECTED_BY_USER
 
-                if (uiState.showQrScanner || (uiState.pairing == null && uiState.savedPairings.isEmpty())) {
+                if (uiState.showQrScanner) {
+                    BackHandler {
+                        repository.closeQrScanner()
+                    }
                     PairingScreen(
                         pairingUiState = uiState.pairingUiState,
+                        savedPairings = uiState.savedPairings,
                         forgottenNotice = uiState.forgottenNotice,
                         pendingShare = uiState.pendingShare,
-                        canGoBack = uiState.savedPairings.isNotEmpty(),
                         onBack = repository::closeQrScanner,
-                        onScanUri = repository::startPairing,
+                        onStartPairing = repository::startPairing,
                         onCancelWaiting = repository::cancelPairing,
                         onRetryScan = repository::resetPairingPrompt,
                         onDismissForgottenNotice = repository::dismissForgottenNotice,
                         onDismissPendingShare = repository::dismissPendingShare
                     )
                 } else if (showDisconnectedHome) {
+                    BackHandler {
+                        handleTopLevelBack()
+                    }
                     SavedMacsScreen(
                         uiState = uiState,
+                        hasNotificationPermission = hasNotificationPermission,
+                        snackbarHostState = snackbarHostState,
                         onReconnectMac = repository::reconnectToSavedMac,
                         onRemoveSavedMac = repository::removeSavedMac,
                         onScanNewMac = repository::openQrScanner,
+                        onRequestNotifications = requestNotificationsWithRecovery,
                         onDismissForgottenNotice = repository::dismissForgottenNotice,
                         onDismissPendingShare = repository::dismissPendingShare
                     )
@@ -257,22 +370,12 @@ class MainActivity : ComponentActivity() {
                         onDisconnect = repository::disconnectByUser,
                         onReconnect = repository::reconnectManually,
                         onPairNewMac = repository::pairNewMac,
-                        onRequestNotifications = {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                if (!askedNotifications ||
-                                    shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)
-                                ) {
-                                    askedNotifications = true
-                                    notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                } else {
-                                    openNotificationSettings(context)
-                                }
-                            }
-                        },
+                        onRequestNotifications = requestNotificationsWithRecovery,
                         onRequestBatteryOptimization = {
                             openBatteryOptimizationPrompt(context)
                         },
-                        onDismissBatteryPrompt = repository::dismissBatteryPrompt
+                        onDismissBatteryPrompt = repository::dismissBatteryPrompt,
+                        onTopLevelBack = handleTopLevelBack
                     )
                 }
             }
@@ -382,7 +485,8 @@ private fun ConnectedMainScaffold(
     onPairNewMac: () -> Unit,
     onRequestNotifications: () -> Unit,
     onRequestBatteryOptimization: () -> Unit,
-    onDismissBatteryPrompt: () -> Unit
+    onDismissBatteryPrompt: () -> Unit,
+    onTopLevelBack: () -> Unit
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var showDisconnectConfirm by remember { mutableStateOf(false) }
@@ -392,12 +496,26 @@ private fun ConnectedMainScaffold(
             selectedTab = 0
         }
     }
+
+    // Back on Mac files switches to Transfers first; Back on Transfers triggers 2s double-back exit
+    BackHandler {
+        if (selectedTab == 1) {
+            selectedTab = 0
+        } else {
+            onTopLevelBack()
+        }
+    }
+
     val isManuallyDisconnected =
         uiState.connectionState == ConnectionState.DISCONNECTED_BY_MAC ||
             uiState.connectionState == ConnectionState.DISCONNECTED_BY_USER
     val activeSendCount = uiState.uploads.count {
         it.status == UploadStatus.UPLOADING || it.status == UploadStatus.WAITING_FOR_CONNECTION
     }
+    val activeReceiveCount =
+        uiState.pushOffers.count { it.saveState == OfferSaveState.SAVING } +
+            uiState.savingMacFileIds.size
+    val activeTransferCount = activeSendCount + activeReceiveCount
 
     if (showDisconnectConfirm) {
         AlertDialog(
@@ -405,36 +523,41 @@ private fun ConnectedMainScaffold(
             containerColor = DropLanColors.Surface,
             titleContentColor = DropLanColors.TextPrimary,
             textContentColor = DropLanColors.TextSecondary,
-            title = { Text("Disconnect from ${uiState.macName}?") },
+            title = { Text("Disconnect during transfer?") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("You can reconnect anytime without scanning the QR code again.")
-                    if (activeSendCount > 0) {
-                        Surface(
-                            color = DropLanColors.RedContainer,
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, DropLanColors.Red.copy(alpha = 0.6f))
-                        ) {
-                            Text(
-                                text = if (activeSendCount == 1) {
-                                    "1 active transfer will be interrupted and cancelled."
-                                } else {
-                                    "$activeSendCount active transfers will be interrupted and cancelled."
-                                },
-                                color = DropLanColors.Red,
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.padding(10.dp)
-                            )
-                        }
+                    Surface(
+                        color = DropLanColors.RedContainer,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, DropLanColors.Red.copy(alpha = 0.6f))
+                    ) {
+                        Text(
+                            text = if (activeTransferCount == 1) {
+                                "1 active transfer will be interrupted and cancelled."
+                            } else {
+                                "$activeTransferCount active transfers will be interrupted and cancelled."
+                            },
+                            color = DropLanColors.Red,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(10.dp)
+                        )
                     }
                     OutlinedButton(
                         onClick = {
                             showDisconnectConfirm = false
                             onPairNewMac()
                         },
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
                     ) {
-                        Text("Disconnect & pair new Mac")
+                        Icon(
+                            imageVector = Icons.Default.QrCodeScanner,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Disconnect & add a Mac")
                     }
                 }
             },
@@ -447,18 +570,42 @@ private fun ConnectedMainScaffold(
                     colors = ButtonDefaults.buttonColors(
                         containerColor = DropLanColors.Red,
                         contentColor = DropLanColors.TextPrimary
-                    )
+                    ),
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                 ) {
+                    Icon(
+                        imageVector = Icons.Default.PowerSettingsNew,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
                     Text("Disconnect")
                 }
             },
             dismissButton = {
-                OutlinedButton(onClick = { showDisconnectConfirm = false }) {
+                OutlinedButton(
+                    onClick = { showDisconnectConfirm = false },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
                     Text("Cancel")
                 }
             }
         )
     }
+
+    val navColors = NavigationBarItemDefaults.colors(
+        selectedIconColor = DropLanColors.Purple,
+        selectedTextColor = DropLanColors.Purple,
+        indicatorColor = DropLanColors.SurfaceSentTint,
+        unselectedIconColor = DropLanColors.TextSecondary,
+        unselectedTextColor = DropLanColors.TextSecondary
+    )
 
     Scaffold(
         containerColor = DropLanColors.Background,
@@ -477,21 +624,32 @@ private fun ConnectedMainScaffold(
                             color = DropLanColors.TextPrimary
                         )
                         Text(
-                            text = "Paired with ${uiState.macName}",
+                            text = uiState.macName,
                             style = MaterialTheme.typography.labelMedium,
-                            color = DropLanColors.TextSecondary
+                            color = DropLanColors.TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 },
                 actions = {
                     Row(
-                        modifier = Modifier.padding(end = 8.dp),
+                        modifier = Modifier.padding(end = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         ConnectionStatusPill(uiState.connectionState)
                         if (!isManuallyDisconnected) {
-                            IconButton(onClick = { showDisconnectConfirm = true }) {
+                            IconButton(
+                                onClick = {
+                                    if (activeTransferCount > 0) {
+                                        showDisconnectConfirm = true
+                                    } else {
+                                        onDisconnect()
+                                    }
+                                },
+                                modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                            ) {
                                 Icon(
                                     imageVector = Icons.Default.PowerSettingsNew,
                                     contentDescription = "Disconnect",
@@ -508,14 +666,16 @@ private fun ConnectedMainScaffold(
                 NavigationBarItem(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
-                    icon = { Icon(Icons.Default.SwapVert, contentDescription = null) },
-                    label = { Text("Transfers") }
+                    icon = { Icon(Icons.Default.ArrowUpward, contentDescription = null) },
+                    label = { Text("Transfers") },
+                    colors = navColors
                 )
                 NavigationBarItem(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
                     icon = { Icon(Icons.Default.Folder, contentDescription = null) },
-                    label = { Text("Mac files") }
+                    label = { Text("Mac files") },
+                    colors = navColors
                 )
             }
         }
@@ -573,6 +733,9 @@ private fun LocalNetworkPermissionScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
                 .padding(24.dp),
             contentAlignment = Alignment.Center
         ) {
@@ -600,28 +763,43 @@ private fun LocalNetworkPermissionScreen(
                         textAlign = TextAlign.Center
                     )
                     Text(
-                        text = "Android requires local network permission so DropLAN can find and connect to your Mac over Wi-Fi.",
+                        text = "Android requires local network permission so DropLAN can find and connect to your Mac over Wi-Fi without cloud servers.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = DropLanColors.TextSecondary,
                         textAlign = TextAlign.Center
                     )
                     Button(
                         onClick = onRequest,
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(containerColor = DropLanColors.Purple)
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = DropLanColors.Purple,
+                            contentColor = DropLanColors.TextPrimary
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
                     ) {
+                        Icon(Icons.Default.Wifi, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
                         Text("Allow local network")
                     }
                     OutlinedButton(
                         onClick = onOpenSettings,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
                     ) {
+                        Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
                         Text("Open settings")
                     }
                     OutlinedButton(
                         onClick = onRecheck,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
                     ) {
+                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
                         Text("I enabled it")
                     }
                 }

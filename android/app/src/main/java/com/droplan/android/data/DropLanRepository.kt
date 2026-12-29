@@ -74,6 +74,7 @@ data class DropLanUiState(
     val savedDownloadUris: Map<String, Uri> = emptyMap(),
     val pendingShare: ParsedSharePayload? = null,
     val shareNavigationTick: Int = 0,
+    val pairingSucceededTick: Int = 0,
     val snackMessage: String? = null
 ) {
     val timeline: List<TimelineEntry>
@@ -377,7 +378,10 @@ class DropLanRepository(
             }
             return
         }
+        startPairing(parsed)
+    }
 
+    fun startPairing(parsed: PairUriData) {
         pairingPollJob?.cancel()
         pairingPollJob = scope.launch {
             _uiState.update {
@@ -506,6 +510,7 @@ class DropLanRepository(
                                     macName = pairing.macName,
                                     pairingUiState = PairingUiState.IdleScan,
                                     connectionState = ConnectionState.CONNECTING,
+                                    pairingSucceededTick = state.pairingSucceededTick + 1,
                                     pinMismatchWarning = null,
                                     pushOffers = if (isSwitchingMac) emptyList() else state.pushOffers,
                                     uploads = if (isSwitchingMac) emptyList() else state.uploads,

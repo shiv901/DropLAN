@@ -56,4 +56,36 @@ class PairUriParserTest {
                 .isFailure
         )
     }
+
+    @Test
+    fun classifiesBrowserQrWrongQrAndInvalidPairingQr() {
+        val valid =
+            "droplan://pair?host=192.168.1.10&port=3443&fp=$validFp&token=$validToken&name=Mac&sid=$validServerId"
+        assertTrue(PairUriParser.classify(valid) is QrScanClassification.Valid)
+
+        assertTrue(
+            PairUriParser.classify("http://192.168.1.5:3000/?q=abc123token")
+                is QrScanClassification.BrowserQr
+        )
+        assertTrue(
+            PairUriParser.classify("http://192.168.1.5:3000/")
+                is QrScanClassification.BrowserQr
+        )
+        assertTrue(
+            PairUriParser.classify("http://devbox.local:3000/?c=9141")
+                is QrScanClassification.BrowserQr
+        )
+        assertTrue(
+            PairUriParser.classify("droplan://pair?host=192.168.1.5&port=3443")
+                is QrScanClassification.InvalidPairing
+        )
+        assertTrue(
+            PairUriParser.classify("WIFI:T:WPA;S:Home;P:secret;;")
+                is QrScanClassification.WrongQr
+        )
+        assertTrue(
+            PairUriParser.classify("https://example.com/menu")
+                is QrScanClassification.WrongQr
+        )
+    }
 }

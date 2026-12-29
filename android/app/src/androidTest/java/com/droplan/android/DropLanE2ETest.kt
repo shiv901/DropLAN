@@ -189,27 +189,47 @@ class DropLanE2ETest {
     }
 
     private fun runFullE2eFlow() {
-        // 1. Verify PairingScreen loads cleanly
+        // 1. Cold launch with 0 saved Macs lands on Home (no camera scanner auto-open)
+        waitUntilNodeExists("Send between this phone and your Mac")
+        waitUntilNodeExists("Before you connect")
+        waitUntilNodeExists("What you can do")
+        composeRule.onNodeWithText("About DropLAN").performScrollTo().assertIsDisplayed()
+
+        // Tap Add a Mac -> opens Scanner
+        composeRule.onNodeWithText("Add a Mac").performScrollTo().performClick()
+        waitUntilNodeExists("Scan the Android app code")
         waitUntilNodeExists("Paste pairing link")
 
-        // 2. Wrong SPKI fingerprint fails TLS and does NOT store pairing
+        // 1b. Pasting Browser QR shows clear Android app direction
+        composeRule.onNodeWithText("Paste pairing link").performClick()
+        composeRule.onNodeWithText("droplan://pair?...").performTextInput("http://192.168.1.5:3000/?q=browser1234567890")
+        composeRule.onNodeWithText("Continue").performClick()
+        waitUntilNodeExists("That's the browser code. Choose Android app on your Mac.")
+        composeRule.onNodeWithText("Cancel").performClick()
+
+        // 2. Wrong SPKI fingerprint: Paste confirmation displays Mac name/address, fails TLS cleanly
         val wrongFp = "B".repeat(43)
         val mintedBad = json.decodeFromString(MintQrResponse.serializer(), callCtrlPost("/test/mint-qr"))
         val badUri = mintedBad.uri.replace(fingerprint, wrongFp)
 
         composeRule.onNodeWithText("Paste pairing link").performClick()
         composeRule.onNodeWithText("droplan://pair?...").performTextInput(badUri)
+        composeRule.onNodeWithText("Continue").performClick()
+        waitUntilNodeExists("Pair with Test Mac?")
+        waitUntilNodeExists("127.0.0.1:")
         composeRule.onNodeWithText("Pair").performClick()
 
         waitUntilNodeExists("Could not pair")
         assertNull(KeystoreTokenStore(targetContext).loadPairing())
         composeRule.onNodeWithText("Scan again").performClick()
 
-        // 3. Real QR pairing -> Waiting -> Approved by host
+        // 3. Real QR pairing -> Confirm -> Waiting -> Approved by host
         val mintedGood = json.decodeFromString(MintQrResponse.serializer(), callCtrlPost("/test/mint-qr"))
         waitUntilNodeExists("Paste pairing link")
         composeRule.onNodeWithText("Paste pairing link").performClick()
         composeRule.onNodeWithText("droplan://pair?...").performTextInput(mintedGood.uri)
+        composeRule.onNodeWithText("Continue").performClick()
+        waitUntilNodeExists("Pair with Test Mac?")
         composeRule.onNodeWithText("Pair").performClick()
 
         waitUntilNodeExists("Approve on ")
@@ -248,7 +268,7 @@ class DropLanE2ETest {
             snap.files.any { it.name == bigName && it.size == bigBytes.toLong() && it.sha256 == bigSha }
         }
 
-        // 7. Cancel an in-flight chunked upload cleanly
+        // 7. Disconnect during active transfer shows confirmation dialog; Cancel keeps upload going, then Cancel upload
         val cancelName = "slow-cancel-17mb.bin"
         val (cancelUri, _) = createDownloadsTestFile(cancelName, bigBytes)
         composeRule.runOnIdle {
@@ -257,6 +277,10 @@ class DropLanE2ETest {
         composeRule.waitUntil(10_000L) {
             composeRule.onAllNodesWithContentDescription("Cancel").fetchSemanticsNodes().isNotEmpty()
         }
+        composeRule.onNodeWithContentDescription("Disconnect").performClick()
+        waitUntilNodeExists("Disconnect during transfer?")
+        composeRule.onNodeWithText("Cancel").performClick()
+
         composeRule.onNodeWithContentDescription("Cancel").performClick()
         waitUntilNodeExists("Cancelled")
 
@@ -282,7 +306,13 @@ class DropLanE2ETest {
         composeRule.onNodeWithText("Save").performScrollTo().performClick()
         waitUntilNodeExists("Saved to Downloads/DropLAN")
 
-        // 10. Verify Mac files tab shows uploaded files
+        // 10. Mac files tab shows uploaded files; system Back switches back to Transfers first
+        composeRule.onNodeWithText("Mac files").performClick()
+        waitUntilNodeExists(emojiName)
+        composeRule.activityRule.scenario.onActivity { act ->
+            act.onBackPressedDispatcher.onBackPressed()
+        }
+        waitUntilNodeExists("Photos")
         composeRule.onNodeWithText("Mac files").performClick()
         waitUntilNodeExists(emojiName)
 
@@ -345,20 +375,21 @@ class DropLanE2ETest {
                 snap.files.none { it.name == "blocked.txt" }
         }
 
-        // 10d. Verify user Disconnect confirmation prompt opens & cancels cleanly
+        // 10d. Idle Disconnect skips prompt and goes straight to Saved Macs Home
         composeRule.onNodeWithContentDescription("Disconnect").performClick()
-        waitUntilNodeExists("Disconnect from ")
-        composeRule.onNodeWithText("Cancel").performClick()
-
-        // 11. Disconnect from Mac persists across recreate, queues Share Sheet text & sends on Reconnect
-        composeRule.onNodeWithText("Transfers").performClick()
-        callCtrlPost("/test/disconnect-all")
-        waitUntilNodeExists("Disconnected by ")
+        waitUntilNodeExists("Send between this phone and your Mac")
         waitUntilNodeExists("Reconnect")
         assertNotNull(KeystoreTokenStore(targetContext).loadPairing())
 
+        // 11. Recreate preserves saved Mac on Home; test ⋮ -> Forget confirmation (Cancel) & queued Share Sheet
         composeRule.activityRule.scenario.recreate()
-        waitUntilNodeExists("Disconnected by ")
+        waitUntilNodeExists("Send between this phone and your Mac")
+
+        composeRule.onNodeWithContentDescription("More actions for Test Mac").performClick()
+        waitUntilNodeExists("Forget")
+        composeRule.onNodeWithText("Forget").performClick()
+        waitUntilNodeExists("Forget Test Mac?")
+        composeRule.onNodeWithText("Cancel").performClick()
 
         val queuedShareText = "Queued while disconnected"
         composeRule.activityRule.scenario.onActivity { act ->
@@ -377,10 +408,10 @@ class DropLanE2ETest {
             callCtrlGet("/test/messages").contains(queuedShareText)
         }
 
-        // 12. Forget from Mac revokes Bearer token & clears stored pairing
+        // 12. Forget from Mac revokes Bearer token, clears stored pairing & returns to Home ("Add a Mac")
         callCtrlPost("/test/forget-all")
         waitUntilNodeExists("Pairing removed")
-        composeRule.onNodeWithText("Scan the pairing QR code shown on your Mac").assertIsDisplayed()
+        composeRule.onNodeWithText("Add a Mac").assertIsDisplayed()
         assertNull(KeystoreTokenStore(targetContext).loadPairing())
     }
 }

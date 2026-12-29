@@ -21,14 +21,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.BatteryChargingFull
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PhotoLibrary
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -47,8 +46,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.droplan.android.data.ConnectionState
@@ -120,7 +126,7 @@ fun TransfersScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             if (!uiState.pinMismatchWarning.isNullOrBlank()) {
                 BannerAlertCard(
@@ -135,8 +141,10 @@ fun TransfersScreen(
                     isError = false,
                     actionLabel = "Reconnect",
                     onAction = onReconnect,
+                    actionIcon = Icons.Default.Refresh,
                     secondaryLabel = "Switch Mac",
-                    onSecondary = onSwitchMac
+                    onSecondary = onSwitchMac,
+                    secondaryIcon = Icons.Default.Computer
                 )
             } else if (uiState.connectionState == ConnectionState.DISCONNECTED_BY_USER) {
                 BannerAlertCard(
@@ -145,29 +153,33 @@ fun TransfersScreen(
                     isError = false,
                     actionLabel = "Reconnect",
                     onAction = onReconnect,
+                    actionIcon = Icons.Default.Refresh,
                     secondaryLabel = "Switch Mac",
-                    onSecondary = onSwitchMac
+                    onSecondary = onSwitchMac,
+                    secondaryIcon = Icons.Default.Computer
                 )
             } else if (uiState.connectionState == ConnectionState.UNREACHABLE) {
-                BannerAlertCard(
-                    title = "Can't reach ${uiState.macName}",
-                    body = "Waiting for connection · uploads will resume automatically on the same Wi-Fi.",
-                    isError = false,
-                    actionLabel = "Retry now",
-                    onAction = onRetryNow,
-                    secondaryLabel = "Switch Mac",
-                    onSecondary = onSwitchMac
+                UnreachableMacCard(
+                    macName = uiState.macName,
+                    onRetry = onRetryNow,
+                    onSwitchMac = onSwitchMac
                 )
             }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Button(
                     onClick = onPickPhotos,
-                    modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColors(containerColor = DropLanColors.Purple)
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = DropLanColors.Purple,
+                        contentColor = DropLanColors.TextPrimary
+                    )
                 ) {
                     Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
@@ -175,11 +187,20 @@ fun TransfersScreen(
                 }
                 OutlinedButton(
                     onClick = onPickFiles,
-                    modifier = Modifier.weight(1f)
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.dp, DropLanColors.Border),
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp)
                 ) {
-                    Icon(Icons.Default.AttachFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(
+                        Icons.Default.AttachFile,
+                        contentDescription = null,
+                        tint = DropLanColors.TextPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
                     Spacer(Modifier.width(6.dp))
-                    Text("Files")
+                    Text("Files", color = DropLanColors.TextPrimary)
                 }
             }
         }
@@ -198,7 +219,8 @@ fun TransfersScreen(
                         body = "DropLAN shows a quiet status notification so Android keeps your connection and transfers active in the background.",
                         isError = false,
                         actionLabel = "Allow",
-                        onAction = onRequestNotifications
+                        onAction = onRequestNotifications,
+                        actionIcon = Icons.Default.NotificationsActive
                     )
                 }
             }
@@ -214,8 +236,10 @@ fun TransfersScreen(
                         isError = false,
                         actionLabel = "Turn off",
                         onAction = onRequestBatteryOptimization,
+                        actionIcon = Icons.Default.BatteryChargingFull,
                         secondaryLabel = "Later",
-                        onSecondary = onDismissBatteryPrompt
+                        onSecondary = onDismissBatteryPrompt,
+                        secondaryIcon = Icons.Default.Close
                     )
                 }
             }
@@ -352,7 +376,7 @@ fun TransfersScreen(
                         ),
                         modifier = Modifier
                             .fillMaxHeight()
-                            .defaultMinSize(minHeight = 48.dp)
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                             .semantics { contentDescription = "Send" }
                     ) {
                         Icon(
@@ -361,6 +385,80 @@ fun TransfersScreen(
                             modifier = Modifier.size(18.dp)
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UnreachableMacCard(
+    macName: String,
+    onRetry: () -> Unit,
+    onSwitchMac: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = DropLanColors.AmberContainer,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, DropLanColors.Amber.copy(alpha = 0.55f))
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Can't reach $macName",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = DropLanColors.TextPrimary
+                )
+                Text(
+                    text = "Uploads resume on the same Wi-Fi.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = DropLanColors.TextSecondary
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Button(
+                    onClick = onRetry,
+                    shape = RoundedCornerShape(999.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = DropLanColors.Purple,
+                        contentColor = DropLanColors.TextPrimary
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Refresh,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("Retry")
+                }
+                OutlinedButton(
+                    onClick = onSwitchMac,
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.dp, DropLanColors.Border),
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Computer,
+                        contentDescription = null,
+                        tint = DropLanColors.TextPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("Switch Mac", color = DropLanColors.TextPrimary)
                 }
             }
         }

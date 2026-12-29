@@ -124,7 +124,8 @@ droplan/
 │   │   ├── network/               ← DropLanHttpClient, DropLanSocketClient, PairUriParser, MdnsDiscovery, NetworkMonitor, ReconnectController, UploadSpeedTracker, UploadRetryPolicy, DeviceNameProvider
 │   │   ├── security/              ← SpkiPinningTls, KeystoreTokenStore, FilenameSanitizer
 │   │   ├── service/               ← DropLanConnectionService (FGS + transfer locks), TransferNotificationManager (background/sleep transfer alerts)
-│   │   ├── ui/                    ← PairingScreen (CameraX+ZXing), SavedMacsScreen (Home reconnect/switch), TransfersScreen, MacFilesScreen, Components, DropLanTheme
+│   │   ├── ui/                    ← PairingScreen (CameraX+ZXing), SavedMacsScreen (Home), TransfersScreen, MacFilesScreen, DoubleBackExitTracker, Components, DropLanTheme
+│   │   └── res/                   ← splash_background, adaptive icons, themes (incl. values-v31 splash)
 │   ├── app/src/test/              ← JVM unit tests (SPKI pinning, URI parsing, sanitizer, Keystore store, reconnect, grouping)
 │   └── app/src/androidTest/       ← Keystore hardware encryption & emulator DropLanE2ETest against real Node server
 │
