@@ -178,7 +178,7 @@ jobs:
           cp "$APK_SRC" "dist-artifacts/DropLAN-${{ needs.check-release.outputs.version }}-android.apk"
 
       - name: Upload Android APK artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: droplan-android-apk
           path: dist-artifacts/*.apk
@@ -231,7 +231,7 @@ jobs:
           cp "${{ runner.temp }}/droplan-android/DropLAN-${{ needs.check-release.outputs.version }}-android.apk" dist-release/
 
       - name: Upload macOS & Android bundle artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: droplan-release-bundles
           path: dist-release/*
