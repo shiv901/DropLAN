@@ -271,7 +271,7 @@ jobs:
 
       - name: Create GitHub Release
         if: steps.existing.outputs.exists != 'true'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.check-release.outputs.tag }}
           target_commitish: ${{ github.sha }}
